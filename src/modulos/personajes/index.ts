@@ -1,0 +1,30 @@
+// Personajes: crearlos charlando con la IA o importar hojas en PDF, guardarlos en una sala y tirar desde la hoja.
+import { importarHoja } from "./importar";
+import { leerCamposPdf } from "./pdf";
+
+export { guardarPersonaje } from "./guardar";
+export {
+  bonoDeTirada,
+  fichaDesdeFila,
+  tirarDesdeHoja,
+  verHoja,
+  type Hoja,
+  type ResultadoTirada,
+  type Tirable,
+} from "./hoja";
+export { ErrorImportacion, MAX_BYTES_PDF } from "./pdf";
+export {
+  borradorDesdeEleccion,
+  charlarCreacion,
+  esquemaCharla,
+  esquemaEleccion,
+  type Charla,
+  type Eleccion,
+  type RespuestaGuia,
+} from "./guiada";
+export type { Aviso, Borrador, Importacion } from "./importar";
+
+/** Lee una hoja de personaje en PDF rellenable y devuelve el borrador con sus avisos. */
+export async function importarPdf(bytes: Uint8Array) {
+  return importarHoja(await leerCamposPdf(bytes));
+}

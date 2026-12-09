@@ -1,0 +1,593 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>dnd-ia — alternativas del panel</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Crimson+Pro:wght@500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Cinzel:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+      }
+      body {
+        font-family: "Atkinson Hyperlegible", system-ui, sans-serif;
+        background: #1b1b1f;
+        color: #e7e5e4;
+        padding: 24px;
+      }
+      .tope {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        flex-wrap: wrap;
+        margin-bottom: 20px;
+      }
+      .tope h1 {
+        font:
+          600 22px "Crimson Pro",
+          serif;
+      }
+      .tope p {
+        color: #a8a29e;
+        font-size: 14px;
+        flex: 1;
+        min-width: 260px;
+      }
+      .tope button {
+        font: inherit;
+        font-size: 14px;
+        padding: 10px 16px;
+        min-height: 44px;
+        border-radius: 8px;
+        border: 1px solid #44403c;
+        background: #292524;
+        color: #e7e5e4;
+        cursor: pointer;
+      }
+      .tope button[aria-pressed="true"] {
+        background: #f59e0b;
+        color: #1c1917;
+        border-color: #f59e0b;
+      }
+      #alts {
+        display: grid;
+        gap: 28px;
+      }
+      #alts.lado {
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+      }
+      #alts.lado .pantallas {
+        zoom: var(--z, 0.28);
+      }
+      #alts:not(.lado) .pantallas {
+        zoom: var(--zu, 1);
+      }
+      #alts.lado .alt {
+        cursor: zoom-in;
+      }
+      .alt > h2 {
+        font:
+          600 20px "Crimson Pro",
+          serif;
+        margin-bottom: 4px;
+      }
+      .alt > p {
+        font-size: 14px;
+        color: #a8a29e;
+        margin-bottom: 12px;
+        max-width: 900px;
+      }
+      .pantallas {
+        display: flex;
+        gap: 28px;
+        align-items: flex-start;
+        width: max-content;
+      }
+      .mesa {
+        width: 1200px;
+        height: 720px;
+        border-radius: 14px;
+        overflow: hidden;
+        position: relative;
+        background: var(--bg);
+        color: var(--fg);
+        font-size: 15px;
+      }
+      .cel {
+        width: 360px;
+        height: 740px;
+        border-radius: 36px;
+        border: 10px solid #0c0a09;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--fg);
+        display: flex;
+        flex-direction: column;
+        font-size: 15px;
+        position: relative;
+      }
+      svg.i {
+        width: 18px;
+        height: 18px;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        flex: none;
+      }
+      .tit {
+        font-family: var(--fh);
+        font-weight: var(--fhw, 600);
+        letter-spacing: var(--fhls, 0);
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        white-space: nowrap;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 13px;
+      }
+      .barra {
+        height: 8px;
+        border-radius: 99px;
+        background: var(--track);
+        overflow: hidden;
+      }
+      .barra > i {
+        display: block;
+        height: 100%;
+        background: var(--hp);
+      }
+      /* mapa */
+      .mapa {
+        position: relative;
+        background-color: var(--map);
+        background-image:
+          linear-gradient(var(--grid) 1px, transparent 1px),
+          linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+        background-size: 48px 48px;
+        overflow: hidden;
+      }
+      .ficha {
+        position: absolute;
+        width: 40px;
+        height: 40px;
+        margin: 4px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        font-weight: 700;
+        font-size: 13px;
+        border: 3px solid var(--tok-b);
+        background: var(--tok);
+        color: #fff;
+      }
+      .ficha.enemigo {
+        --tok: #7f1d1d;
+        --tok-b: #f87171;
+      }
+      .ficha.turno {
+        box-shadow: 0 0 0 4px var(--accent);
+      }
+      .niebla {
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(circle at 34% 55%, transparent 210px, var(--fog) 330px);
+        pointer-events: none;
+      }
+      .escena {
+        background: linear-gradient(180deg, #1e293b 0%, #334155 45%, #3f2e1e 46%, #1c1410 100%);
+        position: relative;
+        overflow: hidden;
+      }
+      .escena::before {
+        content: "";
+        position: absolute;
+        left: 30%;
+        bottom: 46%;
+        width: 40%;
+        height: 38%;
+        background: #0b0f19;
+        clip-path: polygon(
+          0 100%,
+          0 30%,
+          20% 0,
+          80% 0,
+          100% 30%,
+          100% 100%,
+          62% 100%,
+          62% 45%,
+          38% 45%,
+          38% 100%
+        );
+      }
+      .escena::after {
+        content: "Imagen de escena (generada)";
+        position: absolute;
+        right: 10px;
+        bottom: 8px;
+        font-size: 11px;
+        color: #cbd5e1;
+        opacity: 0.75;
+      }
+      .hablar {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        border: 0;
+        border-radius: 18px;
+        min-height: 72px;
+        font: 700 20px "Atkinson Hyperlegible";
+        cursor: pointer;
+        background: var(--cta);
+        color: var(--on-cta);
+        width: 100%;
+      }
+      .hablar svg.i {
+        width: 26px;
+        height: 26px;
+      }
+      .sug {
+        display: block;
+        width: 100%;
+        text-align: left;
+        font: inherit;
+        font-size: 14px;
+        padding: 10px 12px;
+        min-height: 44px;
+        border-radius: 10px;
+        border: 1px solid var(--line);
+        background: var(--card2);
+        color: var(--fg);
+        cursor: pointer;
+      }
+      .tirar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        width: 100%;
+        font: inherit;
+        padding: 8px 12px;
+        min-height: 44px;
+        border-radius: 10px;
+        border: 1px solid var(--line);
+        background: var(--card2);
+        color: var(--fg);
+        cursor: pointer;
+      }
+      .tirar b {
+        font-variant-numeric: tabular-nums;
+      }
+      .secreto {
+        border: 1px dashed var(--accent);
+        border-radius: 12px;
+        padding: 10px 12px;
+        font-size: 14px;
+        display: flex;
+        gap: 8px;
+      }
+      .caret {
+        display: inline-block;
+        width: 2px;
+        height: 1em;
+        background: currentColor;
+        vertical-align: -2px;
+        animation: p 1s steps(2) infinite;
+      }
+      @keyframes p {
+        50% {
+          opacity: 0;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .caret {
+          animation: none;
+        }
+      }
+
+      /* A · Mesa de taberna */
+      .alt-a {
+        --bg: #0e1512;
+        --fg: #f3efe6;
+        --muted: #a3b3aa;
+        --card: #16211c;
+        --card2: #1c2a23;
+        --line: rgba(255, 255, 255, 0.09);
+        --accent: #f59e0b;
+        --primary: #15803d;
+        --cta: #f59e0b;
+        --on-cta: #1c1206;
+        --hp: #22c55e;
+        --track: #0a100d;
+        --map: #1d2b22;
+        --grid: rgba(255, 255, 255, 0.07);
+        --fog: rgba(6, 10, 8, 0.92);
+        --tok: #15803d;
+        --tok-b: #86efac;
+        --fh: "Crimson Pro", serif;
+      }
+      /* B · Pergamino */
+      .alt-b {
+        --bg: #efe4cc;
+        --fg: #2b1d12;
+        --muted: #6b5845;
+        --card: #f8f1df;
+        --card2: #f3e9d2;
+        --line: rgba(43, 29, 18, 0.18);
+        --accent: #8b1e1e;
+        --primary: #5b4636;
+        --cta: #8b1e1e;
+        --on-cta: #fff7ed;
+        --hp: #3f7d3a;
+        --track: #e2d4b5;
+        --map: #e6d8b8;
+        --grid: rgba(43, 29, 18, 0.14);
+        --fog: rgba(120, 98, 68, 0.85);
+        --tok: #5b4636;
+        --tok-b: #f8f1df;
+        --fh: "Crimson Pro", serif;
+        --fhw: 700;
+      }
+      /* C · Nocturno */
+      .alt-c {
+        --bg: #07070a;
+        --fg: #ececf1;
+        --muted: #9a9aab;
+        --card: rgba(17, 17, 26, 0.9);
+        --card2: rgba(30, 30, 44, 0.85);
+        --line: rgba(255, 255, 255, 0.1);
+        --accent: #fbbf24;
+        --primary: #8b5cf6;
+        --cta: #8b5cf6;
+        --on-cta: #fff;
+        --hp: #34d399;
+        --track: rgba(255, 255, 255, 0.08);
+        --map: #101018;
+        --grid: rgba(139, 92, 246, 0.12);
+        --fog: rgba(4, 4, 8, 0.94);
+        --tok: #6d28d9;
+        --tok-b: #c4b5fd;
+        --fh: "Cinzel", serif;
+        --fhw: 700;
+        --fhls: 0.04em;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="tope">
+      <h1>Panel de juego: 3 alternativas</h1>
+      <p>
+        Cada una muestra la pantalla de la mesa (compartida) y el panel personal en un celular, con los mismos
+        datos. Tocá una para verla en grande.
+      </p>
+      <button id="b-lado" aria-pressed="true">Lado a lado</button>
+      <button id="b-una" aria-pressed="false">Una por una</button>
+    </div>
+    <main id="alts" class="lado"></main>
+
+    <script>
+      const ic = {
+        mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>',
+        heart:
+          '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
+        shield:
+          '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+        d20: '<path d="M12 2 21 7v10l-9 5-9-5V7z"/><path d="m12 7 4.5 7.5h-9z"/>',
+        lock: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+        spark: '<path d="M12 3l1.9 5.8L20 10l-6.1 1.2L12 17l-1.9-5.8L4 10l6.1-1.2z"/>',
+        swords: '<path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="m13 19 6-6"/><path d="m16 16 4 4"/>',
+        vote: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="m9 12 2 2 4-4"/>',
+        vol: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>',
+      };
+      const I = (n, extra = "") =>
+        `<svg class="i" viewBox="0 0 24 24" aria-hidden="true" ${extra}>${ic[n]}</svg>`;
+
+      const narr =
+        "La puerta de la cripta cede con un crujido. El olor a tierra húmeda les golpea la cara y, entre las sombras, tres goblins levantan la vista de un cofre abierto. El más grande, con una corona de hueso, sonríe y desenvaina una cimitarra oxidada.";
+      const vivo = "«¿Quién se atreve a molestar al rey Grishnak?», gruñe, mientras sus secuaces";
+      const chat = [
+        ["Franco", "voz", "Me pongo delante de Mira y levanto el escudo."],
+        ["Mira", "voz", "Le tiro un rayo de escarcha al de la corona."],
+        ["DM", "tirada", "Mira ataca: 17 contra CA 15. Impacta: 7 de daño de frío."],
+      ];
+      const ini = [
+        ["Mira", 18, "pj", 1],
+        ["Grishnak", 15, "en"],
+        ["Franco", 14, "pj"],
+        ["Goblin", 11, "en"],
+        ["Toren", 9, "pj"],
+        ["Goblin", 7, "en"],
+      ];
+      const grupo = [
+        ["Franco", 12, 12],
+        ["Mira", 6, 8],
+        ["Toren", 9, 10],
+        ["Lía", 7, 9],
+        ["Bram", 11, 13],
+        ["Sol", 8, 8],
+      ];
+      const fichas = [
+        ["F", 3, 4, 0],
+        ["M", 2, 5, 1],
+        ["T", 4, 6, 0],
+        ["L", 2, 3, 0],
+        ["B", 3, 6, 0],
+        ["S", 1, 4, 0],
+        ["G", 7, 4, 0, 1],
+        ["g", 8, 3, 0, 1],
+        ["g", 8, 6, 0, 1],
+      ];
+      const habil = [
+        ["Atletismo", "+4"],
+        ["Percepción", "+2"],
+        ["Persuasión", "+3"],
+        ["Supervivencia", "+2"],
+        ["Sigilo", "+2"],
+        ["Historia", "+1"],
+      ];
+      const sugs = [
+        "Atacar a Grishnak con la espada larga (+4)",
+        "Ponerte al lado de Mira para protegerla",
+        "Intimidar a los goblins (Intimidación +1)",
+      ];
+
+      const mapa = (w, h, extra = "") => `<div class="mapa" style="width:${w}px;height:${h}px;${extra}">
+  ${fichas.map(([l, x, y, t, e]) => `<div class="ficha ${e ? "enemigo" : ""} ${t ? "turno" : ""}" style="left:${x * 48}px;top:${y * 48}px" title="${l}">${l}</div>`).join("")}
+  <div class="niebla"></div></div>`;
+      const iniLista = (horiz) =>
+        ini
+          .map(
+            ([n, v, t, act]) =>
+              `<div class="pill" style="background:${act ? "var(--accent)" : "var(--card2)"};color:${act ? "var(--on-cta)" : "var(--fg)"};border:1px solid ${t === "en" ? "#f87171" : "var(--line)"};${horiz ? "" : "justify-content:space-between;width:100%;border-radius:10px;padding:8px 12px"}"><span>${t === "en" ? I("swords", 'style="width:14px;height:14px"') : ""} ${n}</span><b>${v}</b></div>`,
+          )
+          .join("");
+      const grupoLista = grupo
+        .map(
+          ([n, a, m]) =>
+            `<div><div style="display:flex;justify-content:space-between;font-size:13px"><span>${n}</span><span class="muted">${a}/${m}</span></div><div class="barra"><i style="width:${(a / m) * 100}%"></i></div></div>`,
+        )
+        .join("");
+      const chatLista = chat
+        .map(
+          ([q, t, txt]) =>
+            `<div style="font-size:14px;padding:8px 10px;border-radius:10px;background:${t === "tirada" ? "transparent" : "var(--card2)"};border:${t === "tirada" ? "1px solid var(--accent)" : "0"}">${t === "tirada" ? I("d20", 'style="width:14px;height:14px;color:var(--accent)"') : ""} <b>${q}</b> <span class="muted">${t === "voz" ? "(voz)" : ""}</span><br>${txt}</div>`,
+        )
+        .join("");
+      const votacion = `<div class="card" style="background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px">
+  <div class="tit" style="display:flex;gap:6px;align-items:center;margin-bottom:8px">${I("vote")} Votación</div>
+  <div style="font-size:14px;margin-bottom:8px">¿Abren el cofre o persiguen a Grishnak?</div>
+  <div style="font-size:13px;display:grid;gap:6px"><div>Abrir el cofre · 3<div class="barra"><i style="width:60%;background:var(--accent)"></i></div></div><div>Perseguirlo · 2<div class="barra"><i style="width:40%;background:var(--accent)"></i></div></div></div></div>`;
+      const panel = (t, cont, extra = "") =>
+        `<div class="card" style="background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;${extra}"><div class="tit" style="margin-bottom:8px;font-size:17px">${t}</div>${cont}</div>`;
+
+      // A · Mesa de taberna: tres columnas, el mapa al centro.
+      const mesaA =
+        () => `<div style="display:grid;grid-template-columns:330px 1fr 250px;gap:12px;padding:12px;height:100%">
+  <div style="display:flex;flex-direction:column;gap:12px;min-height:0">
+    ${panel("El DM narra", `<p style="font-family:'Crimson Pro',serif;font-size:19px;line-height:1.45">${narr}</p><p style="font-family:'Crimson Pro',serif;font-size:19px;line-height:1.45;margin-top:8px;color:var(--accent)">${vivo}<span class="caret"></span></p><div class="muted" style="display:flex;gap:6px;align-items:center;margin-top:8px;font-size:13px">${I("vol")} Voz del DM sonando en esta pantalla</div>`, "flex:1")}
+    <div style="display:grid;gap:8px">${chatLista}</div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:12px">
+    <div class="escena" style="height:170px;border-radius:12px"></div>
+    <div style="border-radius:12px;overflow:hidden;border:1px solid var(--line);flex:1">${mapa(594, 500)}</div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:12px">
+    ${panel("Iniciativa · ronda 2", `<div style="display:grid;gap:6px">${iniLista(false)}</div>`)}
+    ${panel("El grupo", `<div style="display:grid;gap:8px">${grupoLista}</div>`)}
+    ${votacion}
+  </div></div>`;
+
+      // B · Pergamino: la narración es la página de un libro; el mapa va al costado.
+      const mesaB = () => `<div style="display:grid;grid-template-columns:1fr 420px;height:100%">
+  <div style="padding:28px 40px;display:flex;flex-direction:column;gap:16px;border-right:1px solid var(--line)">
+    <div style="display:flex;gap:10px;flex-wrap:wrap">${iniLista(true)}</div>
+    <div class="escena" style="height:220px;border-radius:6px;border:6px solid #f8f1df;box-shadow:0 2px 0 var(--line)"></div>
+    <div class="tit" style="font-size:30px;color:var(--accent)">Capítulo 3 · La cripta del rey goblin</div>
+    <p style="font-family:'Newsreader',serif;font-size:21px;line-height:1.55">${narr} <span style="color:var(--accent)">${vivo}<span class="caret"></span></span></p>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:auto">${chatLista}</div>
+  </div>
+  <div style="padding:20px;display:flex;flex-direction:column;gap:14px;background:var(--card)">
+    <div style="border:6px solid #f8f1df;border-radius:6px;overflow:hidden;box-shadow:0 0 0 1px var(--line)">${mapa(368, 300)}</div>
+    ${panel("El grupo", `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 14px">${grupoLista}</div>`, "background:var(--card2)")}
+    ${votacion.replace("var(--card)", "var(--card2)")}
+  </div></div>`;
+
+      // C · Nocturno: el mapa ocupa todo y lo demás flota encima.
+      const mesaC =
+        () => `<div style="position:absolute;inset:0">${mapa(1200, 720, "background-size:60px 60px")}</div>
+  <div style="position:absolute;top:14px;left:50%;transform:translateX(-50%);display:flex;gap:8px;padding:8px;border-radius:999px;background:var(--card);border:1px solid var(--line)" class="card">${iniLista(true)}</div>
+  <div class="card escena" style="position:absolute;top:70px;right:16px;width:300px;height:170px;border-radius:14px;border:1px solid var(--line)"></div>
+  <div class="card" style="position:absolute;right:16px;top:256px;width:300px;display:grid;gap:10px">${panel("Grupo", `<div style="display:grid;gap:8px">${grupoLista}</div>`)}${votacion}</div>
+  <div class="card" style="position:absolute;left:16px;bottom:16px;width:760px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 20px">
+    <div class="tit" style="font-size:13px;color:var(--accent);margin-bottom:6px">EL DM NARRA</div>
+    <p style="font-size:17px;line-height:1.5">${narr} <span style="color:var(--accent)">${vivo}<span class="caret"></span></span></p>
+    <div style="display:flex;gap:8px;margin-top:10px">${chat.map(([q, t, x]) => `<div style="font-size:13px;flex:1;padding:6px 10px;border-radius:10px;background:var(--card2)"><b>${q}</b> ${x}</div>`).join("")}</div>
+  </div>`;
+
+      // Panel personal (igual estructura, distinto estilo).
+      const cel = (alt) => `
+  <div style="padding:16px 16px 10px;background:${alt === "b" ? "var(--card)" : "var(--card)"};border-bottom:1px solid var(--line)">
+    <div style="display:flex;justify-content:space-between;align-items:baseline"><div class="tit" style="font-size:24px">Franco</div><span class="muted" style="font-size:13px">Guerrero 1 · Alto elfo</span></div>
+    <div style="display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;margin-top:10px">
+      <div><div style="display:flex;gap:6px;align-items:center;font-size:14px">${I("heart", 'style="color:#ef4444"')} <b>12 / 12</b> PV</div><div class="barra" style="margin-top:4px"><i style="width:100%"></i></div></div>
+      <div class="pill" style="background:var(--card2);border:1px solid var(--line)" title="Clase de armadura">${I("shield")}<b>16</b></div>
+      <div class="pill" style="background:var(--card2);border:1px solid var(--line)" title="Iniciativa">Ini <b>+2</b></div>
+    </div>
+  </div>
+  <div style="padding:12px 16px;display:grid;gap:10px;overflow:hidden;flex:1;align-content:start">
+    <div class="secreto">${I("lock", 'style="color:var(--accent);margin-top:2px"')}<div><b>Solo para vos:</b> notás una runa de alarma tallada en el cofre.</div></div>
+    <div class="muted" style="display:flex;gap:6px;align-items:center;font-size:13px">${I("spark", 'style="width:14px;height:14px"')} ¿Qué podés hacer?</div>
+    ${sugs.map((s) => `<button class="sug">${s}</button>`).join("")}
+    <div style="display:flex;gap:6px;margin-top:4px">${["Ficha", "Ataques", "Inventario"].map((t, i) => `<span class="pill" style="${i === 0 ? "background:var(--accent);color:var(--on-cta)" : "background:var(--card2)"}">${t}</span>`).join("")}</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${habil.map(([h, b]) => `<button class="tirar" title="Tirar ${h}"><span style="font-size:13px">${h}</span><b>${b}</b></button>`).join("")}</div>
+  </div>
+  <div style="padding:12px 16px 18px;border-top:1px solid var(--line);background:var(--card)">
+    <button class="hablar" aria-label="Hablar con el DM">${I("mic")} Hablar</button>
+    <div class="muted" style="text-align:center;font-size:12px;margin-top:6px">Mantené apretado, o tocá una vez para empezar y otra para terminar</div>
+  </div>`;
+
+      const alts = [
+        [
+          "a",
+          "A · Mesa de taberna",
+          'Oscuro con verde de paño y dorado. Tres columnas: el DM a la izquierda, el mapa al centro, iniciativa y grupo a la derecha. Títulos en Crimson Pro, texto en Atkinson Hyperlegible (hecha para leerse fácil). Paleta "Card & Board Game" de la base de la skill.',
+          mesaA,
+        ],
+        [
+          "b",
+          "B · Pergamino",
+          "Claro, como un libro de aventuras: la narración es la protagonista y el mapa queda al costado. Tinta marrón y rojo lacre. Se ve bien en un televisor con luz de día, cuando juegan todos juntos. Narración en Newsreader (pensada para leer textos largos).",
+          mesaB,
+        ],
+        [
+          "c",
+          "C · Nocturno",
+          "Negro con violeta arcano y dorado. El mapa ocupa toda la pantalla y lo demás flota encima: lo más inmersivo para combates, pero con menos lugar para leer. Títulos en Cinzel (elegida por mí, no viene de la base de la skill).",
+          mesaC,
+        ],
+      ];
+      document.getElementById("alts").innerHTML = alts
+        .map(
+          ([k, t, d, mesa]) => `
+  <section class="alt alt-${k}" data-k="${k}"><h2>${t}</h2><p>${d}</p>
+  <div class="pantallas"><div class="mesa">${mesa()}</div><div class="cel">${cel(k)}</div></div></section>`,
+        )
+        .join("");
+
+      const cont = document.getElementById("alts");
+      const modo = (lado) => {
+        cont.classList.toggle("lado", lado);
+        document.getElementById("b-lado").setAttribute("aria-pressed", lado);
+        document.getElementById("b-una").setAttribute("aria-pressed", !lado);
+      };
+      // Las pantallas miden 1588 px de ancho: se achican para entrar en la columna.
+      const ajustar = () => {
+        const alt = cont.querySelector(".alt");
+        cont.style.setProperty("--z", Math.min(1, alt.clientWidth / 1588));
+        cont.style.setProperty("--zu", Math.min(1, cont.clientWidth / 1588));
+      };
+      addEventListener("resize", ajustar);
+      ajustar();
+      document.getElementById("b-lado").onclick = () => modo(true);
+      document.getElementById("b-una").onclick = () => modo(false);
+      cont.addEventListener("click", (e) => {
+        const s = e.target.closest(".alt");
+        if (!s || !cont.classList.contains("lado")) return;
+        modo(false);
+        s.scrollIntoView({ block: "start" });
+      });
+    </script>
+  </body>
+</html>

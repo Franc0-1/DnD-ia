@@ -1,0 +1,107 @@
+// Contra la base local de Supabase (npx supabase start). Sin DATABASE_URL se saltea, como en CI.
+import { afterAll, describe, expect, it } from "vitest";
+import { crearSala, guardarPerfil } from "@/modulos/campania";
+import { db } from "@/modulos/db";
+import { crearRng } from "@/modulos/reglas";
+import { ErrorImportacion, guardarPersonaje, tirarDesdeHoja, verHoja, type Borrador } from "./index";
+
+const franco: Borrador = {
+  nombre: "Franco",
+  raza: "Alto Elfo",
+  clase: "guerrero",
+  nivel: 1,
+  xp: 0,
+  trasfondo: "Noble",
+  alineamiento: "",
+  atributos: { fue: 15, des: 15, con: 14, intel: 9, sab: 10, car: 12 },
+  pvMax: 12,
+  pvActual: 12,
+  pvTemp: 0,
+  ca: 14,
+  velocidad: 30,
+  competencias: ["salvacion:fue", "habilidad:atletismo"],
+  rasgos: ["Visión en la oscuridad"],
+  monedas: { cobre: 12, plata: 0, electro: 0, oro: 0, platino: 0 },
+  historia: "Había una vez…",
+  inspiracion: false,
+};
+
+describe.skipIf(!process.env.DATABASE_URL)("guardar personaje (base real)", () => {
+  const ana = crypto.randomUUID();
+  const ajeno = crypto.randomUUID();
+  let salaDeAna = "";
+
+  afterAll(async () => {
+    await db()`delete from campania where duenio_id = ${ana}`;
+    await db()`delete from perfil where id in (${ana}, ${ajeno})`;
+    await db().end();
+    delete (globalThis as { sqlDndIa?: unknown }).sqlDndIa;
+  });
+
+  it("guarda, y al volver a importar reemplaza el mismo personaje", async () => {
+    await guardarPerfil(ana, "Ana");
+    await guardarPerfil(ajeno, "Ajeno");
+    const codigo = await crearSala({ perfilId: ana, nombre: "La cripta", modoMuerte: "suave" });
+
+    await guardarPersonaje(ana, codigo, franco);
+    await guardarPersonaje(ana, codigo, {
+      ...franco,
+      nivel: 2,
+      pvMax: 20,
+      pvActual: 0,
+      alineamiento: "Neutral",
+    });
+
+    const filas = await db()`select p.nivel, p.pv_max, p.pv_actual, p.estado, p.alineamiento, p.trasfondo,
+        p.competencias, p.rasgos, p.mo_cobre, p.fue, p.origen, p.version
+      from personaje p join campania c on c.id = p.campania_id
+      where c.codigo_sala = ${codigo} and p.perfil_id = ${ana}`;
+    expect(filas).toEqual([
+      {
+        nivel: 2,
+        pv_max: 20,
+        pv_actual: 0,
+        estado: "inconsciente",
+        alineamiento: "Neutral",
+        trasfondo: "Noble",
+        competencias: ["salvacion:fue", "habilidad:atletismo"],
+        rasgos: ["Visión en la oscuridad"],
+        mo_cobre: 12,
+        fue: 15,
+        origen: "pdf",
+        version: 2,
+      },
+    ]);
+
+    await expect(guardarPersonaje(ajeno, codigo, franco)).rejects.toThrow(ErrorImportacion);
+    salaDeAna = codigo;
+  });
+
+  it("la hoja se lee con sus bonos y una tirada queda en el registro", async () => {
+    await guardarPersonaje(ana, salaDeAna, franco);
+    const hoja = await verHoja(ana, salaDeAna);
+    expect(hoja).toMatchObject({ nombre: "Franco", pvActual: 12, ca: 14 });
+    expect(hoja?.calculo.habilidades.atletismo).toBe(4);
+    expect(await verHoja(ajeno, salaDeAna)).toBeNull();
+
+    const r = await tirarDesdeHoja(
+      ana,
+      salaDeAna,
+      { tipo: "habilidad", habilidad: "atletismo" },
+      crearRng(7),
+    );
+    expect(r).toMatchObject({ nombre: "Atletismo", bono: 4 });
+    expect(r.tirada.total).toBe(r.tirada.natural + 4);
+    const [evento] = await db()`select e.tipo, e.actor, e.datos from evento e
+      join campania c on c.id = e.campania_id where c.codigo_sala = ${salaDeAna}`;
+    expect(evento).toMatchObject({
+      tipo: "tirada",
+      actor: hoja!.id,
+      datos: { nombre: "Atletismo", total: r.tirada.total },
+    });
+
+    await expect(
+      tirarDesdeHoja(ajeno, salaDeAna, { tipo: "atributo", atributo: "fue" }, crearRng(1)),
+    ).rejects.toThrow(ErrorImportacion);
+  });
+});

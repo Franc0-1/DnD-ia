@@ -1,0 +1,59 @@
+// Acceso a datos del servidor: conexión directa a Postgres (transacciones reales) y cliente de Supabase con la sesión.
+import "server-only";
+import { createServerClient } from "@supabase/ssr";
+import { io } from "next/cache";
+import { cookies } from "next/headers";
+import postgres from "postgres";
+
+type Sql = ReturnType<typeof postgres>;
+// En desarrollo Next recarga los módulos: se guarda la conexión en globalThis para no abrir una por recarga.
+const global = globalThis as { sqlDndIa?: Sql };
+
+/** Postgres directo. Saltea RLS: cada función que lo use tiene que chequear permisos. */
+export function db(): Sql {
+  if (global.sqlDndIa) return global.sqlDndIa;
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error("Falta DATABASE_URL (ver .env.example).");
+  // prepare: false porque el pooler de Supabase en modo transacción no admite sentencias preparadas.
+  global.sqlDndIa = postgres(url, { prepare: false, max: 5 });
+  return global.sqlDndIa;
+}
+
+/** Cliente de Supabase con la sesión del jugador (cookies). Solo para auth del lado del servidor. */
+export async function supabaseServidor() {
+  const almacen = await cookies();
+  return createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
+    {
+      cookies: {
+        getAll: () => almacen.getAll(),
+        setAll(lista) {
+          // En un Server Component no se pueden escribir cookies; el proxy ya refresca la sesión.
+          try {
+            for (const { name, value, options } of lista) almacen.set(name, value, options);
+          } catch {}
+        },
+      },
+    },
+  );
+}
+
+/** Id del jugador con sesión, o null. */
+export async function idJugador(): Promise<string | null> {
+  // getUser() mira el reloj (vencimiento del token): con Cache Components eso no puede ir al prerender.
+  await io();
+  const { data } = await (await supabaseServidor()).auth.getUser();
+  return data.user?.id ?? null;
+}
+
+/** Id del jugador; si no tiene sesión, entra como anónimo. Solo en Server Actions (escribe cookies). */
+export async function entrarComoJugador(): Promise<string> {
+  const supabase = await supabaseServidor();
+  const { data } = await supabase.auth.getUser();
+  if (data.user) return data.user.id;
+  // shortcut: el tope de entradas anónimas por IP es el de Supabase (30/hora); sumar captcha si se publica abierto.
+  const nuevo = await supabase.auth.signInAnonymously();
+  if (nuevo.error || !nuevo.data.user) throw new Error(`No se pudo entrar: ${nuevo.error?.message}`);
+  return nuevo.data.user.id;
+}
