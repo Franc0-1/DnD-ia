@@ -8,6 +8,7 @@ import {
   comprar,
   enviarMensaje,
   llmDelDm,
+  moverMiFicha,
   procesarMesa,
   proponerVotacion,
   tirarPedida,
@@ -136,6 +137,22 @@ export async function proponerVotacionAccion(
   if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
   try {
     await proponerVotacion(id, sala.data, p.data.pregunta, p.data.opciones);
+    return { ok: true };
+  } catch (e) {
+    if (e instanceof ErrorSala) return { ok: false, error: e.message };
+    throw e;
+  }
+}
+
+/** El jugador mueve su ficha en la grilla, en su turno. No pasa por el DM. */
+export async function moverAccion(codigo: string, x: unknown, y: unknown): Promise<RespuestaHablar> {
+  const sala = codigoSala.safeParse(codigo);
+  const casilla = z.object({ x: z.int().min(0).max(99), y: z.int().min(0).max(99) }).safeParse({ x, y });
+  if (!sala.success || !casilla.success) return { ok: false, error: "Esa casilla no existe." };
+  const id = await idJugador();
+  if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
+  try {
+    await moverMiFicha(id, sala.data, casilla.data);
     return { ok: true };
   } catch (e) {
     if (e instanceof ErrorSala) return { ok: false, error: e.message };

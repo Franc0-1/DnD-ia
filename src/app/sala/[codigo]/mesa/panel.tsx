@@ -4,10 +4,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import type { Mesa } from "@/modulos/dm";
+import { alcanzables, nombreCasilla, OBSTACULO, type Casilla } from "@/modulos/reglas";
 import { abrirCanalSala } from "../canal";
+import { D20 } from "../dado";
 import {
   comprarAccion,
   hablarAccion,
+  moverAccion,
   proponerVotacionAccion,
   tirarPedidaAccion,
   votarAccion,
@@ -77,9 +80,6 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
             <Link href={`/sala/${mesa.codigo}/cronica`} className="text-tinta-suave underline">
               Crónica
             </Link>
-            <Link href={`/sala/${mesa.codigo}`} className="text-tinta-suave underline">
-              Volver a la sala
-            </Link>
           </nav>
         </header>
 
@@ -88,6 +88,28 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
           <p className="font-titulo text-2xl font-bold">{mesa.mision.titulo}</p>
           {mesa.mision.descripcion && <p className="mt-1">{mesa.mision.descripcion}</p>}
         </div>
+
+        {mesa.acertijo && (
+          <section aria-labelledby="acertijo-titulo" className="rounded-xl border-2 border-oro bg-papel p-4">
+            <p className="text-sm font-bold tracking-wide text-oro uppercase">Acertijo</p>
+            <h2 id="acertijo-titulo" className="font-titulo text-2xl font-bold">
+              {mesa.acertijo.titulo}
+            </h2>
+            <p className="mt-1 font-narracion text-lg leading-relaxed whitespace-pre-line">
+              {mesa.acertijo.enunciado}
+            </p>
+            {mesa.acertijo.pistas.length > 0 && (
+              <ol className="mt-2 list-inside list-decimal text-tinta-suave">
+                {mesa.acertijo.pistas.map((pista) => (
+                  <li key={pista}>Pista: {pista}</li>
+                ))}
+              </ol>
+            )}
+            <p className="mt-2 text-sm text-tinta-suave">
+              Decile al DM tu respuesta, o qué revisás para buscar una pista.
+            </p>
+          </section>
+        )}
 
         {mesa.misionesPersonales.length > 0 && (
           <div className="flex flex-col gap-3 rounded-xl border-2 border-dashed border-oro bg-papel p-4">
@@ -122,6 +144,10 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
           </p>
         )}
 
+        {mesa.combate?.participantes.some((p) => p.pos) && (
+          <Mapa codigo={mesa.codigo} combate={mesa.combate} />
+        )}
+
         <ol className="flex flex-col gap-4" aria-live="polite" aria-label="Narración">
           {mesa.mensajes.length === 0 && (
             <li className="text-tinta-suave">Todavía nadie habló. Contale al DM qué hace tu personaje.</li>
@@ -142,6 +168,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
         <div ref={finRef} />
 
         <Pendientes codigo={mesa.codigo} pendientes={mesa.pendientes} />
+        <DadoDeLaMesa tiradas={mesa.tiradas} />
         {mesa.tiendas.map((t) => (
           <Tienda
             key={t.pnjId}
@@ -259,7 +286,12 @@ function Combate({ combate }: { combate: NonNullable<Mesa["combate"]> }) {
           >
             <span>
               <span className="font-bold">{p.nombre}</span>
-              {p.enemigo && <span className="text-enemigo"> · enemigo</span>}
+              {p.enemigo && (
+                <span className="text-enemigo">
+                  {" "}
+                  · {p.jefe ? (p.fase === 2 ? "jefe, furioso" : "jefe") : "enemigo"}
+                </span>
+              )}
               {p.actual && <span className="text-lacre"> · su turno</span>}
             </span>
             <span className="text-tinta-suave">
@@ -269,6 +301,216 @@ function Combate({ combate }: { combate: NonNullable<Mesa["combate"]> }) {
         ))}
       </ol>
     </section>
+  );
+}
+
+/** Lo que dice la ficha: "Goblin 2" → "G2", "Lía" → "Lí". */
+const sigla = (nombre: string) => {
+  const numero = / (\d+)$/.exec(nombre)?.[1];
+  return numero ? `${nombre[0]}${numero}` : nombre.slice(0, 2);
+};
+
+/**
+ * La grilla del combate. En tu turno se marcan las casillas a las que llegás: tocá una (o arrastrá tu ficha)
+ * para moverte. El servidor valida el movimiento; acá solo se marca para ayudar.
+ */
+function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["combate"]> }) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [moviendo, startTransition] = useTransition();
+  const fichas = combate.participantes.filter((p) => p.pos && p.estado !== "muerto" && p.estado !== "caído");
+  const mia = combate.miTurno ? fichas.find((p) => p.mio && p.actual) : undefined;
+  const { tipo, filas, vista } = combate.mapa;
+  // Solo se marca adonde se llega por terreno conocido: lo sin explorar cuenta como pared.
+  const conocido = { tipo, filas: filas.map((f) => f.replaceAll("?", "#")) };
+  const destinos =
+    mia && !moviendo
+      ? alcanzables(
+          mia.pos!,
+          combate.restantes,
+          fichas.filter((p) => p !== mia).map((p) => p.pos!),
+          conocido,
+        )
+      : [];
+  const clave = (c: Casilla) => `${c.x},${c.y}`;
+  const libres = new Set(destinos.map(clave));
+  const enCasilla = new Map(fichas.map((p) => [clave(p.pos!), p]));
+
+  function mover(c: Casilla) {
+    startTransition(async () => {
+      const r = await moverAccion(codigo, c.x, c.y).catch(() => ({
+        ok: false as const,
+        error: "No hay conexión: no te moviste. Probá de nuevo en un rato.",
+      }));
+      setError(r.ok ? null : r.error);
+      router.refresh();
+    });
+  }
+
+  return (
+    <section aria-labelledby="mapa-titulo" className="flex flex-col gap-2">
+      <h2 id="mapa-titulo" className="font-titulo text-2xl font-bold">
+        Mapa del combate{tipo !== "llano" && ` · ${tipo}`}
+      </h2>
+      <p className="text-sm text-tinta-suave">
+        {mia
+          ? `Es tu turno: te quedan ${combate.restantes} pies (${combate.restantes / 5} casillas). Tocá una casilla marcada o arrastrá tu ficha para moverte; después contale al DM qué hacés.`
+          : `Cada casilla son 5 pies. Turno de ${combate.turnoDe}.`}
+      </p>
+      <div className="overflow-x-auto">
+        <div
+          role="grid"
+          aria-label="Grilla del combate"
+          className="grid w-max gap-px rounded-lg border-2 border-cuero bg-linea"
+          style={{ gridTemplateColumns: `1.5rem repeat(${combate.ancho}, 2.75rem)` }}
+        >
+          <span aria-hidden className="bg-papel" />
+          {Array.from({ length: combate.ancho }, (_, x) => (
+            <span key={x} aria-hidden className="bg-papel text-center text-xs text-tinta-suave">
+              {nombreCasilla({ x, y: 0 }).slice(0, 1)}
+            </span>
+          ))}
+          {Array.from({ length: combate.alto }, (_, y) => (
+            <div key={y} role="row" className="contents">
+              <span
+                aria-hidden
+                className="flex items-center justify-center bg-papel text-xs text-tinta-suave"
+              >
+                {y + 1}
+              </span>
+              {Array.from({ length: combate.ancho }, (_, x) => {
+                const c = { x, y };
+                const p = enCasilla.get(clave(c));
+                const libre = libres.has(clave(c));
+                const nombre = nombreCasilla(c);
+                const terreno = filas[y]![x];
+                const fondo =
+                  terreno === "?"
+                    ? "bg-tinta"
+                    : terreno === "#"
+                      ? tipo === "bosque"
+                        ? "bg-vida"
+                        : "bg-tinta-suave"
+                      : libre
+                        ? "bg-vida/30"
+                        : "bg-mapa";
+                return (
+                  <div
+                    key={x}
+                    role="gridcell"
+                    aria-label={
+                      terreno === "?"
+                        ? `${nombre}, sin explorar`
+                        : terreno === "#"
+                          ? `${nombre}, ${OBSTACULO[tipo]}`
+                          : undefined
+                    }
+                    className={`flex size-11 items-center justify-center ${fondo} ${
+                      terreno !== "?" && vista[y]![x] !== "1" ? "brightness-75" : ""
+                    }`}
+                    onDragOver={libre ? (e) => e.preventDefault() : undefined}
+                    onDrop={libre ? () => mover(c) : undefined}
+                  >
+                    {p ? (
+                      <span
+                        draggable={p === mia}
+                        title={`${p.nombre} · ${nombre}`}
+                        aria-label={`${p.nombre}${p.enemigo ? ", enemigo" : ""}, ${p.estado}, en ${nombre}${p.actual ? ", tiene el turno" : ""}`}
+                        className={`flex size-9 items-center justify-center rounded-full border-2 text-xs font-bold ${
+                          p.enemigo
+                            ? "border-enemigo bg-enemigo text-sobre-lacre"
+                            : "border-cuero bg-cuero text-sobre-lacre"
+                        } ${p.actual ? "ring-2 ring-oro ring-offset-1" : ""} ${p === mia ? "cursor-grab" : ""} ${
+                          p.estado !== "consciente" && !p.enemigo ? "opacity-60" : ""
+                        }`}
+                      >
+                        {sigla(p.nombre)}
+                      </span>
+                    ) : libre ? (
+                      <button
+                        type="button"
+                        onClick={() => mover(c)}
+                        aria-label={`Moverte a ${nombre}`}
+                        className="size-full cursor-pointer hover:bg-vida/40 focus-visible:outline-2 focus-visible:outline-lacre"
+                      />
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </div>
+      <p className="flex flex-wrap gap-3 text-xs text-tinta-suave">
+        <span>
+          <span className="mr-1 inline-block size-3 rounded-full bg-cuero align-middle" /> personajes
+        </span>
+        <span>
+          <span className="mr-1 inline-block size-3 rounded-full bg-enemigo align-middle" /> enemigos
+        </span>
+        <span>
+          <span className="mr-1 inline-block size-3 rounded-full ring-2 ring-oro align-middle" /> tiene el
+          turno
+        </span>
+        {tipo !== "llano" && (
+          <>
+            <span>
+              <span
+                className={`mr-1 inline-block size-3 align-middle ${tipo === "bosque" ? "bg-vida" : "bg-tinta-suave"}`}
+              />{" "}
+              {OBSTACULO[tipo].replace(/^una? /, "")}
+            </span>
+            <span>
+              <span className="mr-1 inline-block size-3 bg-tinta align-middle" /> sin explorar
+            </span>
+            <span>
+              <span className="mr-1 inline-block size-3 bg-mapa brightness-75 align-middle" /> fuera de la
+              vista
+            </span>
+          </>
+        )}
+        {mia && (
+          <span>
+            <span className="mr-1 inline-block size-3 bg-vida/30 align-middle" /> adonde llegás
+          </span>
+        )}
+      </p>
+      {error && (
+        <p role="alert" className="text-enemigo">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Cuando alguien de la mesa tira un d20, aparece el dado rodando con lo que sacó (lo tiró el servidor).
+ * Las tiradas que ya estaban al abrir la mesa no se animan.
+ */
+function DadoDeLaMesa({ tiradas }: { tiradas: Mesa["tiradas"] }) {
+  const ultima = tiradas[0];
+  const [vista, setVista] = useState(ultima?.id);
+  const [actual, setActual] = useState<Mesa["tiradas"][number] | null>(null);
+  // Ajustar el estado al cambiar las props, durante el render (el patrón de React para esto).
+  if (ultima && ultima.id !== vista) {
+    setVista(ultima.id);
+    if (ultima.dado != null) setActual(ultima);
+  }
+  useEffect(() => {
+    if (!actual) return;
+    const t = setTimeout(() => setActual(null), 4000);
+    return () => clearTimeout(t);
+  }, [actual]);
+  if (!actual) return null;
+  return (
+    <div
+      role="status"
+      className="fixed bottom-4 left-1/2 z-30 flex w-[min(28rem,calc(100%-2rem))] -translate-x-1/2 items-center gap-3 rounded-2xl border-2 border-cuero bg-papel p-3 shadow-xl"
+    >
+      <D20 key={actual.id} valor={actual.dado!} exito={actual.exito} tamanio="size-16" />
+      <p className="text-sm">{actual.texto}</p>
+    </div>
   );
 }
 

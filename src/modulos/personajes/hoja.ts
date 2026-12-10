@@ -19,7 +19,9 @@ import {
   type Monedas,
   type Rng,
   type TiradaD20,
+  xpParaNivel,
 } from "@/modulos/reglas";
+import { preparacionDe, subidaDe, type Preparacion, type Subida } from "./nivel";
 import { ErrorImportacion } from "./pdf";
 
 export type Tirable =
@@ -33,6 +35,16 @@ export interface Hoja {
   raza: string;
   clase: string;
   nivel: number;
+  xp: number;
+  /** XP para el próximo nivel; null en el 20. */
+  xpSiguiente: number | null;
+  /** Si ya le alcanza la XP: lo que trae el nivel nuevo, para guiar la subida. null si no (o si la clase no es del SRD). */
+  subida: Subida | null;
+  /** Clérigo, druida y paladín: los conjuros que pueden preparar y los que tienen preparados. */
+  prepara: Preparacion | null;
+  subclase: string | null;
+  /** Rasgos de clase, de raza y dotes, como texto. */
+  rasgos: string[];
   pvActual: number;
   pvMax: number;
   pvTemp: number;
@@ -144,6 +156,21 @@ export async function verHoja(perfilId: string, codigoSala: string): Promise<Hoj
     raza: p.raza,
     clase: p.clase,
     nivel: p.nivel,
+    xp: p.xp,
+    xpSiguiente: p.nivel < 20 ? xpParaNivel(p.nivel + 1) : null,
+    subida: subidaDe({
+      clase: p.clase,
+      nivel: p.nivel,
+      xp: p.xp,
+      subclase: p.subclase,
+      atributos,
+      conjuros: p.conjuros,
+      competencias: p.competencias,
+      rasgos: p.rasgos,
+    }),
+    prepara: preparacionDe({ clase: p.clase, nivel: p.nivel, atributos, conjuros: p.conjuros }),
+    subclase: p.subclase,
+    rasgos: p.rasgos ?? [],
     pvActual: p.pv_actual,
     pvMax: p.pv_max,
     pvTemp: p.pv_temp,

@@ -35,8 +35,15 @@ describe("definiciones de herramientas", () => {
       "cambiar_escena",
       "iniciar_combate",
       "atacar",
+      "mover",
       "pasar_turno",
       "terminar_combate",
+      "poner_trampa",
+      "disparar_trampa",
+      "marcar_trampa",
+      "plantear_acertijo",
+      "dar_pista",
+      "cerrar_acertijo",
     ]);
     for (const d of definicionesHerramientas) {
       expect(d.name).toMatch(/^[a-zA-Z0-9_-]{1,64}$/);

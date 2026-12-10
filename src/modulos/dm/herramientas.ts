@@ -2,8 +2,11 @@ import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { db } from "@/modulos/db";
-import { HERRAMIENTAS_COMBATE } from "./combate";
+import { HERRAMIENTAS_ACERTIJOS } from "./acertijos";
+import { HERRAMIENTAS_COMBATE, revisarFinDelCombate } from "./combate";
+import { HERRAMIENTAS_TRAMPAS } from "./trampas";
 import {
+  bonoDe,
   dados,
   ErrorHerramienta,
   guardarMonedas,
@@ -24,7 +27,7 @@ import {
 import { cerrarVotacion, votacionAbierta } from "./votaciones";
 import { tiendasAbiertas } from "./tienda";
 import { asegurarEscena } from "./sesiones";
-import { bonoDeTirada, fichaDesdeFila, type Tirable } from "@/modulos/personajes";
+import type { Tirable } from "@/modulos/personajes";
 import {
   aplicarDanio,
   ATRIBUTOS,
@@ -85,11 +88,7 @@ const HERRAMIENTAS = [
     }),
     async (c, e) => {
       const p = await personaje(c, e.personaje);
-      const atributos = Object.fromEntries(ATRIBUTOS.map((a) => [a, p[a]])) as Record<Atributo, number>;
-      const { nombre, bono } = bonoDeTirada(
-        fichaDesdeFila(p.nivel, atributos, p.competencias, (await c.tx`select magia(${p.id}) as m`)[0]!.m),
-        tirable(e.tirada),
-      );
+      const { nombre, bono } = await bonoDe(c, p, tirable(e.tirada));
       await pedirTirada(c, p.id, { tipo: "prueba", nombre, bono, cd: e.cd, modo: e.modo });
       return { pendiente: true, personaje: p.nombre, tirada: nombre, bono, cd: e.cd };
     },
@@ -109,7 +108,16 @@ const HERRAMIENTAS = [
       const danio = Math.max(0, t.total);
       const v = aplicarDanio(vidaDe(p), danio, { modo: p.modo_muerte as ModoMuerte, critico: e.critico });
       await guardarVida(c, p.id, v);
-      return { personaje: p.nombre, danio, tipo: e.tipo, pv: v.pv, pvMax: v.pvMax, estado: v.estado };
+      const fin = await revisarFinDelCombate(c);
+      return {
+        personaje: p.nombre,
+        danio,
+        tipo: e.tipo,
+        pv: v.pv,
+        pvMax: v.pvMax,
+        estado: v.estado,
+        ...(fin && { fin_del_combate: fin }),
+      };
     },
   ),
   herramienta(
@@ -571,6 +579,8 @@ const HERRAMIENTAS = [
     },
   ),
   ...HERRAMIENTAS_COMBATE,
+  ...HERRAMIENTAS_TRAMPAS,
+  ...HERRAMIENTAS_ACERTIJOS,
 ];
 
 /** Las definiciones que se le pasan a Claude en `tools`. Orden fijo, para no romper la caché del prompt. */

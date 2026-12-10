@@ -20,6 +20,24 @@
   --font-titulo: var(--font-crimson), Georgia, serif;
   --font-narracion: var(--font-newsreader), Georgia, serif;
   --font-sans: var(--font-atkinson), system-ui, sans-serif;
+
+  /* El d20 que rueda: cae girando en 3D y rebota un poco al frenar. */
+  --animate-rodar: rodar 0.9s cubic-bezier(0.2, 0.7, 0.3, 1);
+  @keyframes rodar {
+    0% {
+      transform: perspective(500px) translateY(-60px) rotateX(0) rotateY(0) rotateZ(0) scale(0.6);
+      opacity: 0;
+    }
+    15% {
+      opacity: 1;
+    }
+    70% {
+      transform: perspective(500px) translateY(4px) rotateX(640deg) rotateY(320deg) rotateZ(20deg) scale(1.05);
+    }
+    100% {
+      transform: perspective(500px) translateY(0) rotateX(720deg) rotateY(360deg) rotateZ(0) scale(1);
+    }
+  }
 }
 
 body {

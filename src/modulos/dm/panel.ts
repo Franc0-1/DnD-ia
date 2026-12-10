@@ -1,12 +1,20 @@
 import "server-only";
 import { db } from "@/modulos/db";
 import { verHoja } from "@/modulos/personajes";
-import { verCombate } from "./combate";
+import { verCombate, type VistaCombate } from "./combate";
 import { nivelReputacion, signo, textoPedido, type Pedido } from "./herramienta";
 import { sugerirAcciones, type Sugerencia } from "./sugerencias";
 import { votacionAbierta } from "./votaciones";
 import { tiendasAbiertas } from "./tienda";
-import { enCobre, textoMonedas, textoPrecio } from "@/modulos/reglas";
+import {
+  aLaVista,
+  enCobre,
+  explorar,
+  tamanio,
+  textoMonedas,
+  textoPrecio,
+  type TipoMapa,
+} from "@/modulos/reglas";
 
 const MENSAJES = 50;
 const TIRADAS = 15;
@@ -32,15 +40,41 @@ export interface Mesa {
   /** Del más viejo al más nuevo. */
   mensajes: MensajeMesa[];
   /** De la más nueva a la más vieja. */
-  tiradas: { id: string; texto: string; exito: boolean | null }[];
+  /** `dado`: el d20 que salió, para animarlo (solo en las tiradas de d20). */
+  tiradas: { id: string; texto: string; exito: boolean | null; dado?: number | null }[];
   /** El DM está procesando un turno. */
   pensando: boolean;
   /** Sin los PV exactos de los enemigos: los jugadores ven solo "herido", "muy herido". */
   combate: {
     ronda: number;
     turnoDe: string;
-    /** En orden de iniciativa. `pv` ("7/12") solo de los personajes. */
-    participantes: { nombre: string; enemigo: boolean; pv: string | null; estado: string; actual: boolean }[];
+    /** Es el turno de tu personaje: podés mover tu ficha. */
+    miTurno: boolean;
+    /** Pies de movimiento que le quedan a quien tiene el turno. */
+    restantes: number;
+    ancho: number;
+    alto: number;
+    /**
+     * El mapa con niebla: en `filas`, "#" es pared (o roca, o árbol), "." piso y "?" lo que nadie exploró;
+     * en `vista`, "1" lo que el grupo ve ahora.
+     */
+    mapa: { tipo: TipoMapa; filas: string[]; vista: string[] };
+    /**
+     * En orden de iniciativa. `pv` ("7/12") solo de los personajes; `pos` null si el combate no tiene grilla
+     * o si es un enemigo que el grupo no ve.
+     */
+    participantes: {
+      nombre: string;
+      enemigo: boolean;
+      pv: string | null;
+      estado: string;
+      actual: boolean;
+      mio: boolean;
+      jefe: boolean;
+      /** 2: el jefe pasó a su segunda fase. */
+      fase: number;
+      pos: { x: number; y: number } | null;
+    }[];
   } | null;
   /** Ideas de qué hacer, desde la ficha del jugador. En combate, solo en su turno. */
   sugerencias: Sugerencia[];
@@ -66,6 +100,8 @@ export interface Mesa {
   }[];
   /** Con una tienda abierta: lo que lleva y se puede vender, a la mitad de su precio. */
   vendibles: { id: string; nombre: string; cantidad: number; paga: string }[];
+  /** El acertijo abierto: lo que ven y las pistas que ya dio el DM (la solución, nunca). */
+  acertijo: { titulo: string; enunciado: string; pistas: string[] } | null;
   /** La votación abierta: cada opción con quién la votó, tu voto y quién falta. */
   votacion: {
     pregunta: string;
@@ -92,7 +128,7 @@ export function describirEvento(
   tipo: string,
   actor: string | null,
   d: Datos,
-): { texto: string; exito: boolean | null } | null {
+): { texto: string; exito: boolean | null; dado?: number | null } | null {
   const r: Datos = d.resultado ?? {};
   switch (tipo) {
     case "tirada":
@@ -101,9 +137,10 @@ export function describirEvento(
           ? `${actor} tiró ${d.nombre}: ${d.total} (dados ${d.d20.join(" y ")}, ${signo(d.bono)}) · con inspiración`
           : `${actor} tiró ${d.nombre}: ${d.total} (dado ${d.d20}, ${signo(d.bono)})`,
         exito: null,
+        dado: d.natural ?? null,
       };
     case "tiro":
-      return { texto: d.texto, exito: d.exito };
+      return { texto: d.texto, exito: d.exito, dado: d.dado ?? null };
     case "pedir_tirada":
       // Ahora la tira el jugador (evento "tiro"); las de antes del cambio las tiraba el servidor en el acto.
       if (r.pendiente) return null;
@@ -144,7 +181,11 @@ export function describirEvento(
     case "compra":
       return { texto: d.texto, exito: null };
     case "pocion":
+    case "nivel":
       return { texto: d.texto, exito: true };
+    case "mover":
+      // La ficha que mueve el jugador trae su texto; la que mueve el DM, su resultado.
+      return { texto: d.texto ?? `${r.quien} se movió a ${r.a} (${r.pies} pies)`, exito: null };
     case "dar_monedas":
       return r.cobro
         ? { texto: `${r.personaje} pagó ${r.cambio} (${r.motivo})`, exito: null }
@@ -156,6 +197,24 @@ export function describirEvento(
       };
     case "abrir_tienda":
       return { texto: `${r.mercader} abrió su tienda`, exito: null };
+    case "disparar_trampa":
+      return {
+        texto: `¡Se activó una trampa: ${r.trampa}! Tiran su salvación: ${r.tiran.join(", ")}`,
+        exito: false,
+      };
+    case "marcar_trampa":
+      return {
+        texto: `${r.estado === "desarmada" ? "Desarmaron" : "Encontraron"} una trampa: ${r.trampa}`,
+        exito: true,
+      };
+    case "plantear_acertijo":
+      return { texto: `Nuevo acertijo: ${r.acertijo}`, exito: null };
+    case "dar_pista":
+      return { texto: `Pista para ${r.acertijo}: ${r.pista}`, exito: null };
+    case "cerrar_acertijo":
+      return r.resuelto
+        ? { texto: `¡Resolvieron el acertijo ${r.acertijo}! Era: ${r.solucion}`, exito: true }
+        : { texto: `Dejaron sin resolver el acertijo ${r.acertijo}`, exito: false };
     case "abrir_votacion":
       return { texto: `El DM abrió una votación: ${r.pregunta}`, exito: null };
     case "dar_inspiracion":
@@ -207,7 +266,7 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
     left join personaje pj on pj.id::text = e.actor
     where e.campania_id = ${c.id}
       and (e.datos->>'para' is null or e.datos->>'para' = ${c.personaje_id ?? ""})
-      and e.tipo in ('tirada', 'tiro', 'pedir_tirada', 'aplicar_danio', 'curar', 'tirar_dados', 'anotar_pnj', 'anotar_faccion', 'mision_personal', 'dar_inspiracion', 'abrir_votacion', 'compra', 'pocion', 'aviso', 'dar_monedas', 'abrir_tienda', 'tirar_botin', 'dar_objeto', 'quitar_objeto')
+      and e.tipo in ('tirada', 'tiro', 'pedir_tirada', 'aplicar_danio', 'curar', 'tirar_dados', 'anotar_pnj', 'anotar_faccion', 'mision_personal', 'dar_inspiracion', 'abrir_votacion', 'compra', 'pocion', 'nivel', 'aviso', 'mover', 'dar_monedas', 'abrir_tienda', 'tirar_botin', 'dar_objeto', 'quitar_objeto', 'disparar_trampa', 'marcar_trampa', 'plantear_acertijo', 'dar_pista', 'cerrar_acertijo')
     order by e.created_at desc limit ${TIRADAS}`;
   const pendientes = await sql`select t.datos, p.nombre, p.perfil_id = ${perfilId} as mia from tirada t
     join personaje p on p.id = t.personaje_id
@@ -231,6 +290,9 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
     and not exists (select 1 from mensaje m where m.turno_id = t.id and m.destinatario_id is not null
       and m.destinatario_id is distinct from ${c.personaje_id})`;
   const combate = await verCombate(c.id);
+  const [acertijo] = await sql<{ titulo: string; enunciado: string; pistas: string[] }[]>`
+    select titulo, enunciado, pistas[1:pistas_dadas] as pistas from acertijo
+    where campania_id = ${c.id} and estado = 'abierto'`;
   const hoja = c.personaje_id ? await verHoja(perfilId, codigoSala) : null;
   const objetos = hoja
     ? await sql`select o.nombre, o.tipo from inventario i join objeto o on o.id = i.objeto_id
@@ -267,10 +329,11 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
     combate: combate && {
       ronda: combate.ronda,
       turnoDe: combate.turnoDe,
-      participantes: combate.participantes.map(({ pv, pvMax, ...p }) => ({
-        ...p,
-        pv: p.enemigo ? null : `${pv}/${pvMax}`,
-      })),
+      miTurno: combate.participantes.some((p) => p.actual && p.personajeId === c.personaje_id),
+      restantes: combate.restantes,
+      ancho: combate.ancho,
+      alto: combate.alto,
+      ...conNiebla(combate, c.personaje_id),
     },
     sugerencias: hoja
       ? sugerirAcciones(
@@ -312,6 +375,7 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
       cantidad: v.cantidad,
       paga: textoPrecio(v.paga),
     })),
+    acertijo: acertijo ?? null,
     votacion: votacion && {
       pregunta: votacion.pregunta,
       opciones: votacion.opciones,
@@ -330,6 +394,36 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
       descripcion: f.descripcion ?? "",
       reputacion: f.reputacion,
       nivel: nivelReputacion(f.reputacion),
+    })),
+  };
+}
+
+/**
+ * Lo que el grupo sabe del mapa: lo explorado se ve (el resto queda en "?") y los enemigos que nadie ve
+ * no aparecen en la grilla. shortcut: el grupo comparte lo que ve; separarlo por jugador si hace falta.
+ */
+function conNiebla(co: VistaCombate, miPersonaje: string | null) {
+  const ojos = co.participantes.filter((p) => !p.enemigo && p.estado === "consciente" && p.pos);
+  const vista = aLaVista(
+    co.mapa,
+    ojos.map((p) => p.pos!),
+  );
+  const visto = explorar(co.explorado, vista);
+  const { ancho } = tamanio(co.mapa);
+  const seVe = (c: { x: number; y: number }) => vista[c.y * ancho + c.x] === "1";
+  return {
+    mapa: {
+      tipo: co.mapa.tipo,
+      filas: co.mapa.filas.map((f, y) =>
+        [...f].map((ch, x) => (visto[y * ancho + x] === "1" ? ch : "?")).join(""),
+      ),
+      vista: co.mapa.filas.map((_, y) => vista.slice(y * ancho, (y + 1) * ancho)),
+    },
+    participantes: co.participantes.map(({ pv, pvMax, personajeId, pos, ...p }) => ({
+      ...p,
+      pos: pos && (!p.enemigo || seVe(pos)) ? pos : null,
+      mio: personajeId !== null && personajeId === miPersonaje,
+      pv: p.enemigo ? null : `${pv}/${pvMax}`,
     })),
   };
 }

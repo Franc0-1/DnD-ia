@@ -23,10 +23,11 @@ const uso = (id: string, name: string, input: unknown) =>
 describe("registro de tiradas", () => {
   it("la tirada del jugador sale con su texto; el pedido del DM sin tirar, no", () => {
     expect(
-      describirEvento("tiro", "x", { texto: "Ana tiró Sigilo: 9 contra 12 · fallo", exito: false }),
+      describirEvento("tiro", "x", { texto: "Ana tiró Sigilo: 9 contra 12 · fallo", exito: false, dado: 7 }),
     ).toEqual({
       texto: "Ana tiró Sigilo: 9 contra 12 · fallo",
       exito: false,
+      dado: 7, // el d20, para animarlo en la mesa
     });
     expect(
       describirEvento("pedir_tirada", null, { resultado: { pendiente: true, personaje: "Ana" } }),
@@ -47,9 +48,12 @@ describe("registro de tiradas", () => {
         },
       }),
     ).toEqual({ texto: "Ana tiró Atletismo: 13 contra 15 (dado 9, +4) · no le salió", exito: false });
-    expect(describirEvento("tirada", "Beto", { nombre: "Sigilo", bono: -1, d20: 12, total: 11 })).toEqual({
+    expect(
+      describirEvento("tirada", "Beto", { nombre: "Sigilo", bono: -1, d20: [12], natural: 12, total: 11 }),
+    ).toEqual({
       texto: "Beto tiró Sigilo: 11 (dado 12, -1)",
       exito: null,
+      dado: 12,
     });
     expect(
       describirEvento("aplicar_danio", null, {

@@ -1,9 +1,17 @@
 import "server-only";
 import { ErrorSala } from "@/modulos/campania";
 import { db } from "@/modulos/db";
-import { rngDelSistema, tirarD20, type Rng } from "@/modulos/reglas";
-import { tirarAtaque, tirarDanioPedido } from "./combate";
-import { ErrorHerramienta, signo, type Contexto, type Pedido } from "./herramienta";
+import { aplicarDanio, rngDelSistema, tirar, tirarD20, type ModoMuerte, type Rng } from "@/modulos/reglas";
+import { revisarFinDelCombate, tirarAtaque, tirarDanioPedido } from "./combate";
+import {
+  ErrorHerramienta,
+  guardarVida,
+  personaje,
+  signo,
+  vidaDe,
+  type Contexto,
+  type Pedido,
+} from "./herramienta";
 
 const dado = (d20: number[]) => (d20.length === 1 ? `dado ${d20[0]}` : `dados ${d20.join(" y ")}`);
 
@@ -43,15 +51,19 @@ export async function tirarPedida(
 
     let detalle: string;
     let exito: boolean | null = null;
+    /** El d20 con el que se quedó (para animarlo en la mesa); null en el daño. */
+    let dado20: number | null = null;
     let avisarDm = true;
     try {
       if (p.tipo === "prueba") {
         const d = tirarD20(p.bono, p.modo, rng);
         exito = d.total >= p.cd;
+        dado20 = d.natural;
         detalle = `${p.nombre}: ${d.total} contra ${p.cd} (${dado(d.d20)}, ${signo(p.bono)}) · ${exito ? "éxito" : "fallo"}`;
       } else if (p.tipo === "ataque") {
         const r = await tirarAtaque(c, t.personaje_id, p);
         exito = r.impacta;
+        dado20 = r.tirada.natural;
         avisarDm = !r.impacta;
         const cierre = r.critico
           ? "¡crítico! Falta tirar el daño"
@@ -59,6 +71,18 @@ export async function tirarPedida(
             ? "pega. Falta tirar el daño"
             : "falla";
         detalle = `ataque a ${p.objetivo}: ${r.tirada.total} contra CA ${r.ca} (${dado(r.tirada.d20)}, ${signo(p.bono)}) · ${cierre}`;
+      } else if (p.tipo === "salvacion") {
+        const d = tirarD20(p.bono, p.modo, rng);
+        exito = d.total >= p.cd;
+        dado20 = d.natural;
+        const tirado = Math.max(0, tirar(p.danio, rng).total);
+        const danio = exito ? Math.floor(tirado / 2) : tirado;
+        const pj = await personaje(c, t.nombre);
+        const v = aplicarDanio(vidaDe(pj), danio, { modo: pj.modo_muerte as ModoMuerte });
+        await guardarVida(c, pj.id, v);
+        const queda = v.estado === "consciente" ? `le quedan ${v.pv} de ${v.pvMax} PV` : `queda ${v.estado}`;
+        const fin = await revisarFinDelCombate(c);
+        detalle = `${p.nombre} contra ${p.contra}: ${d.total} contra ${p.cd} (${dado(d.d20)}, ${signo(p.bono)}) · ${exito ? "la pasa: la mitad del daño" : "fallo"} · ${danio} de daño ${p.tipoDanio}, ${queda}${fin ? " · cayeron todos los personajes" : ""}`;
       } else {
         const r = await tirarDanioPedido(c, p);
         const fin = !r.fin
@@ -66,7 +90,7 @@ export async function tirarPedida(
           : r.fin.resultado === "victoria"
             ? ` · ¡Ganaron el combate! ${r.fin.xp_por_personaje} XP cada uno`
             : " · cayeron todos los personajes";
-        detalle = `daño a ${p.objetivo}: ${r.danio} ${p.tipoDanio} (${p.danio}${p.critico ? ", crítico" : ""}) · ${r.estado === "caído" ? "cae" : `queda ${r.estado}`}${fin}`;
+        detalle = `daño a ${p.objetivo}: ${r.danio} ${p.tipoDanio} (${p.danio}${p.critico ? ", crítico" : ""}) · ${r.estado === "caído" ? "cae" : `queda ${r.estado}`}${r.fase ? ` · ¡${r.fase}!` : ""}${fin}`;
       }
     } catch (e) {
       if (!(e instanceof ErrorHerramienta)) throw e;
@@ -78,7 +102,7 @@ export async function tirarPedida(
     // Pedida en un turno privado: el resultado solo lo ven el jugador y el DM.
     const para = (t.datos as { para?: string }).para ?? null;
     await tx`insert into evento (campania_id, tipo, actor, datos) values (${t.campania_id}, 'tiro', ${t.personaje_id},
-      ${tx.json({ texto: `${t.nombre} tiró ${detalle}`, exito, pedido: p, ...(para && { para }) } as never)})`;
+      ${tx.json({ texto: `${t.nombre} tiró ${detalle}`, exito, dado: dado20, pedido: p, ...(para && { para }) } as never)})`;
     if (avisarDm)
       await tx`insert into mensaje (campania_id, autor_tipo, personaje_id, destinatario_id, contenido)
         values (${t.campania_id}, 'jugador', ${t.personaje_id}, ${para}, ${`Tiré ${detalle}`})`;

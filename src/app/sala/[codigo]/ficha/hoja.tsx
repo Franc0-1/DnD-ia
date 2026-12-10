@@ -13,7 +13,10 @@ import {
   type Atributo,
   type Habilidad,
 } from "@/modulos/reglas";
+import { D20 } from "../dado";
 import { tirarAccion, tomarPocionAccion } from "./acciones";
+import { PrepararConjuros } from "./preparar";
+import { SubirNivel } from "./subir";
 
 const SIGLA: Record<Atributo, string> = {
   fue: "FUE",
@@ -80,6 +83,9 @@ export function HojaPersonaje({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
             {h.clase} {h.nivel} · {h.raza || "raza sin completar"}
           </p>
         </div>
+        <p className="text-sm text-tinta-suave">
+          {h.xp} XP{h.xpSiguiente !== null && ` · el nivel ${h.nivel + 1} llega con ${h.xpSiguiente}`}
+        </p>
         <div>
           <p>
             <b>
@@ -111,6 +117,9 @@ export function HojaPersonaje({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
           ))}
         </dl>
       </header>
+
+      <SubirNivel hoja={h} sala={sala} />
+      {h.prepara && <PrepararConjuros prepara={h.prepara} sala={sala} />}
 
       {h.pociones.length > 0 && (
         <section aria-label="Pociones" className={`${tarjeta} flex flex-col gap-2`}>
@@ -248,6 +257,7 @@ export function HojaPersonaje({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
       {(
         [
           ["Ataques", h.ataques],
+          ["Rasgos", h.subclase ? [`Subclase: ${h.subclase}`, ...h.rasgos] : h.rasgos],
           ["Conjuros", h.conjuros],
           ["Lo que llevás", [`Monedas: ${textoMonedas(h.monedas)}`, ...h.lleva]],
         ] as const
@@ -304,7 +314,8 @@ function Resultado({ t }: { t: Tirada }) {
   return (
     <div className={`${tarjeta} flex flex-col gap-2 border-cuero`}>
       <p className="text-tinta-suave">{t.nombre}</p>
-      <p className="flex items-baseline gap-3">
+      <p className="flex items-center gap-3">
+        <D20 valor={natural} />
         <span className="font-titulo text-6xl font-bold text-lacre">{total}</span>
         <span className="text-lg">
           {t.tirada.d20.length > 1 ? (

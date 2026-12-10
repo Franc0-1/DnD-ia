@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { codigoSala } from "@/modulos/campania";
@@ -28,9 +27,6 @@ async function Contenido({ params }: { params: Promise<{ codigo: string }> }) {
   if (!hoja) redirect(`/sala/${codigo.data}/personaje`);
   return (
     <>
-      <Link href={`/sala/${codigo.data}`} className="text-tinta-suave underline">
-        ← Volver a la sala
-      </Link>
       <HojaPersonaje hoja={hoja} sala={codigo.data} />
     </>
   );

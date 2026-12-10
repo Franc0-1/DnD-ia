@@ -9,7 +9,10 @@ import { verCombate } from "./combate";
 import { monedasDe, nivelReputacion, signo } from "./herramienta";
 import {
   ATRIBUTOS,
+  distanciaPies,
   lineaAtaqueMagico,
+  nombreCasilla,
+  OBSTACULO,
   textoMonedas,
   textoPrecio,
   type ArmaMagica,
@@ -17,6 +20,7 @@ import {
 } from "@/modulos/reglas";
 import { fichaDesdeFila, type Magia } from "@/modulos/personajes";
 import { votacionAbierta } from "./votaciones";
+import { acertijoAbierto } from "./acertijos";
 import { tiendasAbiertas } from "./tienda";
 import { registrarUso } from "./uso";
 
@@ -56,6 +60,10 @@ Mecánicas: nunca inventes un resultado de dados, usá siempre las herramientas.
 - Cuando el grupo se va a otro lugar o pasa bastante tiempo, usá cambiar_escena: la escena anterior queda resumida en tu memoria.
 - Lo que lleva cada personaje, sus ataques y conjuros están en el estado: respetalo (no tiene lo que no figura ahí, salvo que lo consiga jugando) y usá esos ataques para el bono y los dados de atacar.
 - Si empieza una pelea, usá iniciar_combate con monstruos del catálogo. En combate, resolvé solo la acción del personaje que tiene el turno. Si ataca, usá atacar: el jugador tira el ataque y el daño desde su panel, así que pedíselo y terminá ahí; cuando te llegue su mensaje con el resultado ("Tiré ataque a…" si falló, "Tiré daño a…" si pegó), narralo y usá pasar_turno. Si hace otra cosa, resolvela y usá pasar_turno. pasar_turno hace jugar solos a los enemigos y te devuelve lo que hicieron, para que lo narres. Lo que intenten los demás espera a su turno.
+- El combate es en una grilla de casillas de 5 pies (columnas con letra, filas con número: "C4"). Cada uno se mueve en su turno hasta su velocidad: los jugadores mueven su ficha desde el panel; si un jugador dice que se acerca o se aleja, usá mover (con 'hacia' alguien, o 'a' una casilla). Un ataque cuerpo a cuerpo solo llega a 5 pies: si atacar te dice que está lejos, movelo primero; para armas a distancia y conjuros pasá alcance_pies. Los enemigos se mueven y atacan solos en pasar_turno; si no llegan, se acercan (narralo). Al usar iniciar_combate elegí el mapa según dónde están: mazmorra, cueva, bosque o llano. Las paredes, la roca y los árboles cortan el paso y la vista: para atacar hay que ver al objetivo, y los jugadores solo ven en su mapa lo que su grupo exploró, así que no describas lo que hay detrás de algo que no vieron.
+- Para el enemigo principal de un encuentro, marcá jefe en iniciar_combate: tiene el doble de vida y, cuando llega a la mitad, entra en su segunda fase. Elegí fase2 según el monstruo: furia (ataca dos veces por turno), refuerzos (llegan aliados del catálogo) o aguante (se cura y se cubre mejor). Cuando un resultado traiga "fase", narrá el cambio con todo (se enfurece, se transforma, ruge).
+- Trampas: en lugares peligrosos (mazmorras, tesoros, puertas cerradas) usá poner_trampa; el servidor elige los números. Si alguien busca trampas, pedí Percepción o Investigación contra su CD y, si la encuentra, marcar_trampa; para desarmarla, Destreza contra la misma CD. Si la activan sin verla, disparar_trampa con los que quedan en el área: cada uno tira su salvación y el servidor aplica el daño. No adelantes la trampa en la narración: que la descubran o la sufran.
+- Acertijos: de vez en cuando plantealos con plantear_acertijo (una inscripción, un mecanismo, una esfinge), con todo lo necesario para resolverlos y pistas de la más sutil a la más clara. Si alguien pasa una prueba de Investigación, Historia o Arcanos, o se traban, usá dar_pista. Cuando lo resuelvan (aunque lo digan con otras palabras) o lo abandonen, cerrar_acertijo. Nunca digas la solución.
 - Nunca digas los PV exactos de un enemigo: contá si está ileso, herido o muy herido. El combate termina solo cuando caen todos de un bando; si huyen o se rinden, usá terminar_combate.
 - Si una herramienta devuelve error, corregí el pedido o seguí narrando sin ella. No le muestres el error a los jugadores.
 
@@ -85,6 +93,32 @@ export interface Contexto {
 const escenaActual = (campaniaId: string) => db()`select e.id, e.titulo from escena e
   join sesion s on s.id = e.sesion_id where s.campania_id = ${campaniaId}
   order by s.numero desc, e.orden desc limit 1`;
+
+/** Quién está pegado a quién en la grilla: personajes contra enemigos en pie, a 5 pies. */
+/** El mapa para el DM: "#" es pared, roca o árbol; las fichas van con la inicial y el número ("G2"). */
+function mapaEnTexto(co: NonNullable<Awaited<ReturnType<typeof verCombate>>>) {
+  const filas = co.mapa.filas.map((f) => [...f]);
+  for (const p of co.participantes)
+    if (p.pos && p.estado !== "muerto" && p.estado !== "caído")
+      filas[p.pos.y]![p.pos.x] = p.enemigo ? "E" : (p.nombre[0] ?? "P").toLowerCase();
+  const letras = filas[0]!.map((_, x) => nombreCasilla({ x, y: 0 })[0]).join("");
+  return [
+    `Mapa (${co.mapa.tipo}; "#" es ${OBSTACULO[co.mapa.tipo]}, "E" un enemigo y la minúscula la inicial de un personaje):`,
+    `   ${letras}`,
+    ...filas.map((f, y) => `${String(y + 1).padStart(2)} ${f.join("")}`),
+  ].join("\n");
+}
+
+function cuerpoACuerpo(co: NonNullable<Awaited<ReturnType<typeof verCombate>>>) {
+  const enPie = co.participantes.filter((p) => p.pos && p.pv > 0);
+  return enPie
+    .filter((p) => !p.enemigo)
+    .flatMap((p) => {
+      const cerca = enPie.filter((e) => e.enemigo && distanciaPies(p.pos!, e.pos!) <= 5).map((e) => e.nombre);
+      return cerca.length > 0 ? [`${p.nombre} con ${cerca.join(" y ")}`] : [];
+    })
+    .join("; ");
+}
 
 /** Los ataques de su hoja más los de sus armas mágicas, calculados con sus números (y su magia). */
 function ataquesCon(p: Row): string[] {
@@ -173,6 +207,9 @@ export async function armarContexto(llm: Llm, campaniaId: string): Promise<Conte
   const tiendas = await tiendasAbiertas(sql, campaniaId);
   const [escena] = await escenaActual(campaniaId);
   const combate = await verCombate(campaniaId);
+  const trampas = await sql`select nombre, estado, datos from trampa
+    where campania_id = ${campaniaId} and estado in ('oculta', 'descubierta') order by created_at`;
+  const acertijo = await acertijoAbierto(sql, campaniaId);
   const [mision] = await sql<{ titulo: string }[]>`select titulo from mision
     where campania_id = ${campaniaId} and tipo = 'principal' and estado = 'activa' order by created_at desc limit 1`;
   const estado = [
@@ -189,9 +226,23 @@ export async function armarContexto(llm: Llm, campaniaId: string): Promise<Conte
       p.historia && `  Historia: ${recortar(p.historia, MAX_HISTORIA)}`,
       `  Misiones personales: ${p.mision ?? "todavía ninguna (creásela desde su historia con mision_personal)"}`,
     ]),
-    combate && `Combate en curso, ronda ${combate.ronda}. Turno de ${combate.turnoDe}.`,
     combate &&
-      `Orden: ${combate.participantes.map((p) => `${p.nombre} (${p.enemigo ? "enemigo, " : ""}PV ${p.pv}/${p.pvMax}, ${p.estado})`).join(" → ")}`,
+      `Combate en curso, ronda ${combate.ronda}. Turno de ${combate.turnoDe} (le quedan ${combate.restantes} pies de movimiento).`,
+    combate &&
+      `Orden: ${combate.participantes.map((p) => `${p.nombre} (${p.enemigo ? (p.jefe ? `jefe en fase ${p.fase}, ` : "enemigo, ") : ""}PV ${p.pv}/${p.pvMax}, ${p.estado}${p.pos ? `, en ${nombreCasilla(p.pos)}` : ""})`).join(" → ")}`,
+    combate && `Cuerpo a cuerpo (a 5 pies): ${cuerpoACuerpo(combate) || "nadie todavía"}.`,
+    combate?.mapa.tipo !== "llano" && combate && mapaEnTexto(combate),
+    trampas.length > 0 && "Trampas puestas (las ocultas no las ven los jugadores):",
+    ...trampas.map(
+      (t) =>
+        `- ${t.nombre} (${t.estado}): salvación de ${t.datos.salvacion} CD ${t.datos.cd}, ${t.datos.danio} ${t.datos.tipo}; se encuentra con Percepción o Investigación CD ${t.datos.cd}`,
+    ),
+    acertijo &&
+      [
+        `Acertijo abierto: ${acertijo.titulo}. Lo que ven: ${acertijo.enunciado}`,
+        `  Solución (secreta; aceptá respuestas que digan lo mismo): ${acertijo.solucion}`,
+        `  Pistas dadas: ${acertijo.pistas_dadas} de ${acertijo.pistas.length}${acertijo.pistas_dadas < acertijo.pistas.length ? `; la próxima: ${acertijo.pistas[acertijo.pistas_dadas]}` : ""}`,
+      ].join("\n"),
     pnj.length > 0 && "PNJ que el grupo conoce (actúan según su actitud y lo que recuerdan):",
     ...pnj.map(
       (n) =>

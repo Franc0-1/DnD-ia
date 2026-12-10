@@ -1,0 +1,160 @@
+// Contra la base local de Supabase (npx supabase start). Sin DATABASE_URL se saltea, como en CI.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { crearSala, guardarPerfil, unirseASala } from "@/modulos/campania";
+import { db } from "@/modulos/db";
+import { guardarPersonaje, prepararConjuros, subirDeNivel, verHoja, type Borrador } from "./index";
+
+const ficha: Borrador = {
+  nombre: "Lía",
+  raza: "Humana",
+  clase: "Guerrero",
+  nivel: 3,
+  xp: 2700,
+  trasfondo: "",
+  alineamiento: "",
+  atributos: { fue: 16, des: 12, con: 14, intel: 10, sab: 10, car: 10 },
+  pvMax: 28,
+  pvActual: 20,
+  pvTemp: 0,
+  ca: 16,
+  velocidad: 30,
+  competencias: [],
+  rasgos: [],
+  equipo: [],
+  ataques: [],
+  conjuros: [],
+  monedas: { cobre: 0, plata: 0, electro: 0, oro: 0, platino: 0 },
+  historia: "",
+  inspiracion: false,
+};
+
+describe.skipIf(!process.env.DATABASE_URL)("subir de nivel (base real)", () => {
+  const perfil = crypto.randomUUID();
+  const maga = crypto.randomUUID();
+  const clariga = crypto.randomUUID();
+  let codigo = "";
+
+  beforeAll(async () => {
+    await guardarPerfil(perfil, "Lía");
+    codigo = await crearSala({ perfilId: perfil, nombre: "Niveles", modoMuerte: "suave" });
+    await guardarPersonaje(perfil, codigo, ficha);
+    await guardarPerfil(maga, "Ruth");
+    await unirseASala(maga, codigo);
+    await guardarPersonaje(maga, codigo, {
+      ...ficha,
+      nombre: "Ruth",
+      clase: "Mago",
+      nivel: 1,
+      xp: 300,
+      pvMax: 6,
+      pvActual: 6,
+      conjuros: ["Luz (truco)", "Proyectil mágico"],
+    });
+    await guardarPerfil(clariga, "Paz");
+    await unirseASala(clariga, codigo);
+    await guardarPersonaje(clariga, codigo, {
+      ...ficha,
+      nombre: "Paz",
+      clase: "Clérigo",
+      nivel: 1,
+      xp: 0,
+      atributos: { ...ficha.atributos, sab: 16 },
+      conjuros: ["Luz (truco)", "Bendecir"],
+    });
+  });
+
+  afterAll(async () => {
+    await db()`delete from campania where codigo_sala = ${codigo}`;
+    await db()`delete from perfil where id = any(${[perfil, maga, clariga]}::uuid[])`;
+    await db().end();
+    delete (globalThis as { sqlDndIa?: unknown }).sqlDndIa;
+  });
+
+  it("con la XP justa sube, mejora atributos, gana PV y queda en el registro de la mesa", async () => {
+    const antes = (await verHoja(perfil, codigo))!;
+    // Guerrera de nivel 3 sin subclase: se pone al día al subir.
+    expect(antes.subida).toMatchObject({
+      nivel: 4,
+      caras: 10,
+      mejora: true,
+      competencia: 2,
+      pendientes: 1,
+      subclaseSrd: { nombre: "Campeón", rasgos: ["Crítico mejorado: hacés crítico con 19 o 20"] },
+    });
+    await expect(subirDeNivel(perfil, codigo, { pv: "promedio", subclase: "Campeón" })).rejects.toThrow(
+      /elegí cuáles/,
+    );
+
+    const r = await subirDeNivel(perfil, codigo, {
+      pv: "promedio",
+      subclase: "Campeón",
+      mejora: { tipo: "dos_a_uno", atributo: "con" },
+    });
+    // Con 14 → 16 (+2 → +3): el nivel 4 da 6 + 3 = 9 y los 3 de antes, 1 más cada uno.
+    expect(r.texto).toBe("Lía subió a nivel 4: +12 PV, Constitución 16, Campeón");
+    const despues = (await verHoja(perfil, codigo))!;
+    expect(despues).toMatchObject({ nivel: 4, pvMax: 40, pvActual: 32, subida: null, xpSiguiente: 6500 });
+    expect(despues.ficha.atributos.con).toBe(16);
+    expect(despues).toMatchObject({
+      subclase: "Campeón",
+      rasgos: ["Crítico mejorado: hacés crítico con 19 o 20"],
+    });
+    const [e] =
+      await db()`select datos->>'texto' as texto from evento where tipo = 'nivel' and actor = ${despues.id}`;
+    expect(e!.texto).toBe(r.texto);
+
+    await expect(subirDeNivel(perfil, codigo, { pv: "promedio" })).rejects.toThrow(
+      "necesita 6500 XP y tiene 2700",
+    );
+  });
+
+  it("una maga aprende dos conjuros de su lista, del nivel que le toca, que no tenga", async () => {
+    const hoja = (await verHoja(maga, codigo))!;
+    expect(hoja.subida!.magia).toMatchObject({ trucos: 0, conjuros: 2, nivelMaximo: 1 });
+    expect(hoja.subida!.opciones.conjuros).toContainEqual({ nombre: "Escudo", nivel: 1 });
+    expect(hoja.subida!.opciones.conjuros.map((c) => c.nombre)).not.toContain("Proyectil mágico");
+    const subir = (conjuros: string[]) =>
+      subirDeNivel(maga, codigo, { pv: "promedio", subclase: "Escuela de Evocación", conjuros });
+    await expect(subir(["Escudo", "Proyectil mágico"])).rejects.toThrow("Ya tenés Proyectil mágico.");
+    await expect(subir(["Escudo", "Curar heridas"])).rejects.toThrow(
+      /no es un conjuro de nivel 1 que pueda aprender un mago/,
+    );
+    const r = await subir(["escudo", "Dormir"]);
+    expect(r.texto).toBe("Ruth subió a nivel 2: +6 PV, Escuela de Evocación, aprendió Escudo, Dormir");
+    const despues = (await verHoja(maga, codigo))!;
+    expect(despues.conjuros).toEqual(["Luz (truco)", "Proyectil mágico", "Escudo", "Dormir"]);
+    expect(despues.rasgos).toHaveLength(2); // Sabio de la evocación y Esculpir conjuros
+  });
+
+  it("una clériga prepara conjuros de toda su lista, hasta su límite y fuera de combate", async () => {
+    const { prepara } = (await verHoja(clariga, codigo))!;
+    // Sabiduría 16 (+3) + nivel 1 = 4 preparados, de nivel 1.
+    expect(prepara).toMatchObject({ cuantos: 4, nivelMaximo: 1, preparados: ["Bendecir"] });
+    expect(prepara!.opciones).toContainEqual({ nombre: "Santuario", nivel: 1 });
+    await expect(prepararConjuros(clariga, codigo, ["Escudo"])).rejects.toThrow(
+      /no es un conjuro de tu lista/,
+    );
+    await expect(
+      prepararConjuros(clariga, codigo, [
+        "Bendecir",
+        "Santuario",
+        "Curar heridas",
+        "Escudo de la fe",
+        "Rayo guiado",
+      ]),
+    ).rejects.toThrow("Podés tener 4 preparados, no 5.");
+    await prepararConjuros(clariga, codigo, ["curar heridas", "Santuario", "Palabra sanadora"]);
+    expect((await verHoja(clariga, codigo))!.conjuros).toEqual([
+      "Luz (truco)",
+      "Curar heridas",
+      "Santuario",
+      "Palabra sanadora",
+    ]);
+    const [c] = await db()`select id from campania where codigo_sala = ${codigo}`;
+    await db()`insert into combate (campania_id) values (${c!.id})`;
+    await expect(prepararConjuros(clariga, codigo, ["Bendecir"])).rejects.toThrow(/En pleno combate/);
+    await db()`delete from combate where campania_id = ${c!.id}`;
+    // A Lía (guerrera) no le corresponde.
+    await expect(prepararConjuros(perfil, codigo, ["Bendecir"])).rejects.toThrow(/no prepara/);
+  });
+});

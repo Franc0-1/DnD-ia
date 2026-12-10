@@ -15,3 +15,8 @@ export * from "./textos";
 export * from "./creacion";
 export * from "./monedas";
 export * from "./botin";
+export * from "./grilla";
+export * from "./trampas";
+export * from "./nivel";
+export * from "./progresion";
+export * from "./elecciones";

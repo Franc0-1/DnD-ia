@@ -2,10 +2,13 @@ import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { TransactionSql } from "postgres";
 import { z } from "zod";
+import { bonoDeTirada, fichaDesdeFila, type Tirable } from "@/modulos/personajes";
 import {
+  ATRIBUTOS,
   buscarObjetoMagico,
   PRECIO_RAREZA,
   validarVida,
+  type Atributo,
   type Modo,
   type Monedas,
   type Rng,
@@ -103,7 +106,25 @@ export type Pedido =
       danio: string;
       tipoDanio: string;
       critico: boolean;
+    }
+  // Una salvación contra algo que hace daño (una trampa): la mitad si la pasa.
+  | {
+      tipo: "salvacion";
+      nombre: string;
+      bono: number;
+      cd: number;
+      modo: Modo;
+      contra: string;
+      danio: string;
+      tipoDanio: string;
     };
+
+/** El bono de un personaje (una fila de `personaje`) para una tirada, con su magia. */
+export async function bonoDe(c: Contexto, p: Record<string, unknown>, t: Tirable) {
+  const atributos = Object.fromEntries(ATRIBUTOS.map((a) => [a, p[a]])) as Record<Atributo, number>;
+  const [{ m }] = (await c.tx`select magia(${p.id as string}) as m`) as unknown as [{ m: never }];
+  return bonoDeTirada(fichaDesdeFila(p.nivel as number, atributos, p.competencias as never, m), t);
+}
 
 /** Deja pendiente una tirada del personaje. Si tenía otra sin tirar, la reemplaza. */
 export async function pedirTirada(c: Contexto, personajeId: string, p: Pedido) {
@@ -133,6 +154,8 @@ export function textoPedido(p: Pedido): string {
     return `${p.nombre} (d20${signo(p.bono)}${p.modo === "normal" ? "" : `, con ${p.modo}`})`;
   if (p.tipo === "ataque")
     return `ataque a ${p.objetivo} (d20${signo(p.bono)}${p.modo === "normal" ? "" : `, con ${p.modo}`})`;
+  if (p.tipo === "salvacion")
+    return `${p.nombre} contra ${p.contra} (d20${signo(p.bono)}${p.modo === "normal" ? "" : `, con ${p.modo}`})`;
   return `daño a ${p.objetivo} (${p.danio}${p.critico ? ", crítico: dados dobles" : ""})`;
 }
 
