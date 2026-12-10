@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
+import { Mic } from "lucide-react";
 import type { Mesa } from "@/modulos/dm";
 import { callar, hayVoz, leer } from "../voz";
 
@@ -123,6 +124,7 @@ export function BotonHablar({
           escuchando ? "animate-pulse bg-tinta text-sobre-lacre" : "bg-lacre text-sobre-lacre"
         }`}
       >
+        <Mic aria-hidden className="mr-2 inline size-6 align-[-0.2em]" />
         {escuchando ? "Te escucho… soltá (o tocá) para mandar" : "Hablar"}
       </button>
       <p className="text-sm text-tinta-suave">

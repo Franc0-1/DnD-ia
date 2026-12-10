@@ -1,6 +1,6 @@
 import "server-only";
 import { db } from "@/modulos/db";
-import { verHoja } from "@/modulos/personajes";
+import { verHoja, type Hoja } from "@/modulos/personajes";
 import { verCombate, type VistaCombate } from "./combate";
 import { verMundo, type MapaMundo } from "./mundo";
 import { nivelReputacion, signo, textoPedido, type Pedido } from "./herramienta";
@@ -40,6 +40,10 @@ export interface Mesa {
   escena: string | null;
   /** Del más viejo al más nuevo. */
   mensajes: MensajeMesa[];
+  /** Tu personaje entero, para tu panel al lado de la mesa; null si no tenés. */
+  hoja: Hoja | null;
+  /** Los personajes de la campaña con sus PV, para «El grupo». */
+  grupo: { nombre: string; pv: number; pvMax: number; estado: string }[];
   /** El mapa del mundo como lo conoce el grupo; null mientras la campaña no tiene lugares. */
   mundo: MapaMundo | null;
   /** De la más nueva a la más vieja. */
@@ -316,6 +320,11 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
       estado: m.estado,
     })),
     escena: escena?.titulo ?? null,
+    hoja,
+    grupo: (
+      await sql`select nombre, pv_actual, pv_max, estado from personaje
+        where campania_id = ${c.id} and estado <> 'muerto' order by created_at`
+    ).map((p) => ({ nombre: p.nombre, pv: p.pv_actual, pvMax: p.pv_max, estado: p.estado })),
     mundo: await verMundo(c.id),
     mensajes: mensajes.reverse().map((m) => ({
       id: m.id,

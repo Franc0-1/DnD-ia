@@ -75,7 +75,7 @@ export function HojaPersonaje({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
   const porcentajePv = Math.round((100 * h.pvActual) / h.pvMax);
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="@container flex flex-col gap-5">
       <header className={`${tarjeta} flex flex-col gap-3`}>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h1 className="font-titulo text-4xl font-bold">{h.nombre}</h1>
@@ -191,7 +191,7 @@ export function HojaPersonaje({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
 
       <section className="flex flex-col gap-2">
         <h2 className="font-titulo text-2xl font-bold">Habilidades</h2>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2 @md:grid-cols-2">
           {habilidades.map((hab) => (
             <button
               key={hab}
@@ -224,7 +224,7 @@ export function HojaPersonaje({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
 
       <section className="flex flex-col gap-2">
         <h2 className="font-titulo text-2xl font-bold">Atributos y salvaciones</h2>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <div className="grid grid-cols-2 gap-2 @md:grid-cols-3">
           {ATRIBUTOS.map((a) => (
             <div key={a} className={`${tarjeta} flex flex-col gap-2 p-3`}>
               <p className="flex items-baseline justify-between">

@@ -139,7 +139,7 @@ export function MapaDelMundo({ mundo }: { mundo: MapaMundo }) {
       </h2>
       {/* En pantallas angostas el mapa no se achica de más: se desliza de costado, centrado en el grupo. */}
       <div ref={marco} className="overflow-x-auto rounded-lg border-2 border-cuero">
-        <div className="relative w-full min-w-[45rem]">
+        <div className="relative w-full min-w-[32rem]">
           <canvas
             ref={lienzo}
             width={mundo.ancho * T}
