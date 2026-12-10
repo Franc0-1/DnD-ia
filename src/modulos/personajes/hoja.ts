@@ -6,14 +6,17 @@ import {
   esAtributo,
   esHabilidad,
   HABILIDADES,
+  lineaAtaqueMagico,
   modificador,
   NOMBRE_ATRIBUTO,
   NOMBRE_HABILIDAD,
   rngDelSistema,
   tirarD20,
+  type ArmaMagica,
   type Atributo,
   type Ficha,
   type Habilidad,
+  type Monedas,
   type Rng,
   type TiradaD20,
 } from "@/modulos/reglas";
@@ -39,19 +42,40 @@ export interface Hoja {
   velocidad: number;
   ficha: Ficha;
   calculo: ReturnType<typeof calcularFicha>;
+  ataques: string[];
+  conjuros: string[];
+  /** El equipo de su hoja más lo que recibió jugando. */
+  lleva: string[];
+  /** Tiene inspiración para gastar en una tirada con ventaja. */
+  inspiracion: boolean;
+  monedas: Monedas;
+  /** Pociones de curación que lleva: el jugador las toma desde la ficha. */
+  pociones: { id: string; nombre: string; cantidad: number; cura: string }[];
 }
+
+/** Lo que suman sus objetos mágicos (función magia() de la base): CA, salvaciones, pruebas y mínimos de atributo. */
+export type Magia = { ca?: number; salvaciones?: number; pruebas?: number } & Partial<
+  Record<Atributo, number | null>
+>;
 
 /** Arma la ficha del motor de reglas desde la columna `competencias` (salvacion:, habilidad:, pericia:). */
 export function fichaDesdeFila(
   nivel: number,
   atributos: Record<Atributo, number>,
   competencias: string[],
+  magia: Magia = {},
 ): Ficha {
   const con = (prefijo: string) =>
     competencias.filter((c) => c.startsWith(prefijo)).map((c) => c.slice(prefijo.length));
   return {
     nivel,
-    atributos,
+    // Un cinturón de fuerza de gigante lleva la Fuerza a 25, salvo que ya sea mayor.
+    atributos: Object.fromEntries(ATRIBUTOS.map((a) => [a, Math.max(atributos[a], magia[a] ?? 0)])) as Record<
+      Atributo,
+      number
+    >,
+    bonoSalvaciones: magia.salvaciones ?? 0,
+    bonoPruebas: magia.pruebas ?? 0,
     salvacionesCompetentes: con("salvacion:").filter(esAtributo),
     habilidadesCompetentes: con("habilidad:").filter(esHabilidad),
     pericias: con("pericia:").filter(esHabilidad),
@@ -77,17 +101,31 @@ export function bonoDeTirada(f: Ficha, t: Tirable) {
   const partes = [`${NOMBRE_ATRIBUTO[atributo]} ${signo(mod)}`];
   if (veces === 1) partes.push(`competencia +${prof}`);
   if (veces === 2) partes.push(`pericia +${2 * prof}`);
+  const magia = (t.tipo === "salvacion" ? f.bonoSalvaciones : f.bonoPruebas) ?? 0;
+  if (magia) partes.push(`objetos mágicos ${signo(magia)}`);
   const nombre =
     t.tipo === "habilidad"
       ? NOMBRE_HABILIDAD[t.habilidad]
       : t.tipo === "salvacion"
         ? `Salvación de ${NOMBRE_ATRIBUTO[t.atributo]}`
         : NOMBRE_ATRIBUTO[t.atributo];
-  return { nombre, atributo, bono: mod + veces * prof, desglose: partes.join(" + ") };
+  return { nombre, atributo, bono: mod + veces * prof + magia, desglose: partes.join(" + ") };
 }
 
 async function filaPersonaje(perfilId: string, codigoSala: string) {
-  const [p] = await db()`select p.*, c.id as campania_id from personaje p
+  const [p] = await db()`select p.*, c.id as campania_id,
+      array(select o.nombre || case when i.cantidad > 1 then ' (x' || i.cantidad || ')' else '' end
+          || coalesce(': ' || (o.datos->>'efecto'), '')
+        from inventario i join objeto o on o.id = i.objeto_id where i.personaje_id = p.id order by o.nombre) as objetos,
+      magia(p.id) as magia,
+      coalesce((select jsonb_agg(jsonb_build_object('nombre', o.nombre, 'arma', o.datos->'bonos'->'arma') order by o.nombre)
+        from inventario i join objeto o on o.id = i.objeto_id
+        where i.personaje_id = p.id and o.datos->'bonos' ? 'arma'), '[]') as armas_magicas,
+      coalesce((select jsonb_agg(jsonb_build_object('id', o.id, 'nombre', o.nombre, 'cantidad', i.cantidad,
+          'cura', o.datos->>'cura') order by o.nombre)
+        from inventario i join objeto o on o.id = i.objeto_id
+        where i.personaje_id = p.id and o.datos ? 'cura'), '[]') as pociones
+    from personaje p
     join campania c on c.id = p.campania_id
     where c.codigo_sala = ${codigoSala} and c.deleted_at is null
       and p.perfil_id = ${perfilId} and p.estado <> 'muerto'`;
@@ -99,7 +137,7 @@ export async function verHoja(perfilId: string, codigoSala: string): Promise<Hoj
   const p = await filaPersonaje(perfilId, codigoSala);
   if (!p) return null;
   const atributos = Object.fromEntries(ATRIBUTOS.map((a) => [a, p[a]])) as Record<Atributo, number>;
-  const ficha = fichaDesdeFila(p.nivel, atributos, p.competencias);
+  const ficha = fichaDesdeFila(p.nivel, atributos, p.competencias, p.magia);
   return {
     id: p.id,
     nombre: p.nombre,
@@ -110,10 +148,27 @@ export async function verHoja(perfilId: string, codigoSala: string): Promise<Hoj
     pvMax: p.pv_max,
     pvTemp: p.pv_temp,
     estado: p.estado,
-    ca: p.ca,
+    ca: p.ca + p.magia.ca,
     velocidad: p.velocidad,
     ficha,
     calculo: calcularFicha(ficha),
+    ataques: [
+      ...p.ataques,
+      ...p.armas_magicas.map((a: { nombre: string; arma: ArmaMagica }) =>
+        lineaAtaqueMagico(a.nombre, a.arma, ficha),
+      ),
+    ],
+    conjuros: p.conjuros,
+    lleva: [...p.equipo, ...p.objetos],
+    inspiracion: p.inspiracion,
+    pociones: p.pociones,
+    monedas: {
+      cobre: p.mo_cobre,
+      plata: p.mo_plata,
+      electro: p.mo_electro,
+      oro: p.mo_oro,
+      platino: p.mo_platino,
+    },
   };
 }
 
@@ -124,19 +179,31 @@ export interface ResultadoTirada {
   tirada: TiradaD20;
 }
 
-/** Tira en el servidor (el jugador no elige el dado) y lo deja en el registro de la campaña. */
+/**
+ * Tira en el servidor (el jugador no elige el dado) y lo deja en el registro de la campaña.
+ * `conInspiracion`: gasta la inspiración y tira con ventaja.
+ */
 export async function tirarDesdeHoja(
   perfilId: string,
   codigoSala: string,
   que: Tirable,
   rng: Rng = rngDelSistema,
+  conInspiracion = false,
 ): Promise<ResultadoTirada> {
   const p = await filaPersonaje(perfilId, codigoSala);
   if (!p) throw new ErrorImportacion("Todavía no tenés personaje en esta sala.");
+  if (conInspiracion) {
+    // El where hace de candado: dos tiradas a la vez no gastan la misma inspiración.
+    const r = await db()`update personaje set inspiracion = false where id = ${p.id} and inspiracion`;
+    if (r.count === 0) throw new ErrorImportacion("No tenés inspiración para gastar.");
+  }
   const atributos = Object.fromEntries(ATRIBUTOS.map((a) => [a, p[a]])) as Record<Atributo, number>;
-  const { nombre, bono, desglose } = bonoDeTirada(fichaDesdeFila(p.nivel, atributos, p.competencias), que);
-  const tirada = tirarD20(bono, "normal", rng);
+  const { nombre, bono, desglose } = bonoDeTirada(
+    fichaDesdeFila(p.nivel, atributos, p.competencias, p.magia),
+    que,
+  );
+  const tirada = tirarD20(bono, conInspiracion ? "ventaja" : "normal", rng);
   await db()`insert into evento (campania_id, tipo, actor, datos) values (${p.campania_id}, 'tirada', ${p.id},
-    ${db().json({ que, nombre, bono, d20: tirada.d20, natural: tirada.natural, total: tirada.total })})`;
+    ${db().json({ que, nombre, bono, d20: tirada.d20, natural: tirada.natural, total: tirada.total, inspiracion: conInspiracion })})`;
   return { nombre, bono, desglose, tirada };
 }

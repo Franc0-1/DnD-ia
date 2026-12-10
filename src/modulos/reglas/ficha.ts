@@ -36,6 +36,9 @@ export interface Ficha {
   habilidadesCompetentes: readonly Habilidad[];
   /** Pericia: el bono de competencia se suma dos veces. */
   pericias?: readonly Habilidad[];
+  /** Lo que suman los objetos mágicos a las salvaciones y a las pruebas de atributo y habilidad. */
+  bonoSalvaciones?: number;
+  bonoPruebas?: number;
 }
 
 export function modificador(puntuacion: number): number {
@@ -75,12 +78,14 @@ export function cdConjuros(f: Ficha, atributo: Atributo): number {
 
 export function bonoSalvacion(f: Ficha, atributo: Atributo): number {
   const comp = f.salvacionesCompetentes.includes(atributo) ? bonoCompetencia(f.nivel) : 0;
-  return modificador(f.atributos[atributo]) + comp;
+  return modificador(f.atributos[atributo]) + comp + (f.bonoSalvaciones ?? 0);
 }
 
 export function bonoHabilidad(f: Ficha, habilidad: Habilidad): number {
   const veces = f.pericias?.includes(habilidad) ? 2 : f.habilidadesCompetentes.includes(habilidad) ? 1 : 0;
-  return modificador(f.atributos[HABILIDADES[habilidad]]) + veces * bonoCompetencia(f.nivel);
+  return (
+    modificador(f.atributos[HABILIDADES[habilidad]]) + veces * bonoCompetencia(f.nivel) + (f.bonoPruebas ?? 0)
+  );
 }
 
 export function percepcionPasiva(f: Ficha): number {

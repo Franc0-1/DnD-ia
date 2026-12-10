@@ -162,6 +162,21 @@ function Ficha({ b }: { b: Borrador }) {
       <p className="mt-2">
         <b>Bueno en:</b> {habilidades.join(", ")}
       </p>
+      {b.ataques.length > 0 && (
+        <p className="mt-2">
+          <b>Ataques:</b> {b.ataques.join(" · ")}
+        </p>
+      )}
+      {b.conjuros.length > 0 && (
+        <p className="mt-2">
+          <b>Conjuros:</b> {b.conjuros.join(", ")}
+        </p>
+      )}
+      {b.equipo.length > 0 && (
+        <p className="mt-2">
+          <b>Lleva:</b> {b.equipo.join(", ")}
+        </p>
+      )}
       {b.historia && <p className="mt-2 font-narracion">{b.historia}</p>}
     </section>
   );

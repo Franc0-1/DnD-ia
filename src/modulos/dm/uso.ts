@@ -47,10 +47,11 @@ export async function registrarUso(
 
 /**
  * Costo de la sesión y tope (TOPE_SESION_USD, por defecto 1 dólar).
- * shortcut: la sesión son las últimas 12 horas; cuando haya inicio y cierre de partida, contar desde sesion.iniciada_en.
+ * Cuenta desde que empezó la sesión en curso, y nunca más de 12 horas atrás.
  */
 export async function usoDeLaSesion(campaniaId: string): Promise<{ costoUsd: number; topeUsd: number }> {
   const [r] = await db()`select coalesce(sum((datos->>'costo_usd')::numeric), 0)::float8 as total from evento
-    where campania_id = ${campaniaId} and tipo = 'uso_ia' and created_at > now() - interval '12 hours'`;
+    where campania_id = ${campaniaId} and tipo = 'uso_ia' and created_at > greatest(now() - interval '12 hours',
+      (select max(iniciada_en) from sesion where campania_id = ${campaniaId}))`;
   return { costoUsd: r!.total, topeUsd: Number(process.env.TOPE_SESION_USD ?? 1) };
 }

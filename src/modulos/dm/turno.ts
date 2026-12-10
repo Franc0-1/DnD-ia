@@ -58,6 +58,13 @@ export async function correrTurno(llm: Llm, turnoId: string, rng: Rng = rngDelSi
   if (t.estado !== "en_curso") throw new Error(`El turno ${turnoId} ya está ${t.estado}.`);
   const mensajes = t.mensajes_ia;
   let rondas = t.rondas;
+  // Un turno toma solo mensajes públicos o solo los secretos de un jugador (procesarMesa). Si son secretos,
+  // la respuesta es solo para él: no se transmite en vivo, y el mensaje final y los eventos quedan para él.
+  const destinos = await sql<
+    { destinatario_id: string | null }[]
+  >`select distinct destinatario_id from mensaje
+    where turno_id = ${turnoId} and autor_tipo = 'jugador'`;
+  const privadoPara = destinos.length === 1 ? destinos[0]!.destinatario_id : null;
   // Se arma una vez por turno: el estado queda fijo entre rondas y la caché cubre también las rondas anteriores.
   const ctx = await armarContexto(llm, t.campania_id);
   // Cada paso guardado también es el latido del turno.
@@ -71,7 +78,7 @@ export async function correrTurno(llm: Llm, turnoId: string, rng: Rng = rngDelSi
   let ultimoEnvio = 0;
   let envios = Promise.resolve();
   const emitir = (previo: string, texto: string) => {
-    if (Date.now() - ultimoEnvio < CADA_MS) return;
+    if (privadoPara || Date.now() - ultimoEnvio < CADA_MS) return;
     ultimoEnvio = Date.now();
     const payload = { turno: turnoId, texto: previo ? `${previo}\n\n${texto}` : texto };
     envios = envios
@@ -88,7 +95,8 @@ export async function correrTurno(llm: Llm, turnoId: string, rng: Rng = rngDelSi
     if (pendientes.length > 0) {
       // Se ejecutan en orden y todos los resultados van juntos en un solo mensaje, como pide la API.
       const resultados: Anthropic.ToolResultBlockParam[] = [];
-      for (const uso of pendientes) resultados.push(await ejecutarHerramienta(t.campania_id, uso, rng));
+      for (const uso of pendientes)
+        resultados.push(await ejecutarHerramienta(t.campania_id, uso, rng, privadoPara));
       mensajes.push({ role: "user", content: resultados });
       await guardar();
     }
@@ -97,7 +105,7 @@ export async function correrTurno(llm: Llm, turnoId: string, rng: Rng = rngDelSi
     if (ultimo?.role === "assistant") {
       const texto = textoDelTurno(mensajes);
       return texto
-        ? terminar(turnoId, t.campania_id, "dm", texto)
+        ? terminar(turnoId, t.campania_id, "dm", texto, privadoPara)
         : terminar(turnoId, t.campania_id, "sistema", "El DM se quedó sin palabras. Probá de nuevo.");
     }
 
@@ -129,7 +137,13 @@ export async function correrTurno(llm: Llm, turnoId: string, rng: Rng = rngDelSi
 }
 
 /** Publica el mensaje para la mesa y cierra el turno, juntos. */
-async function terminar(turnoId: string, campaniaId: string, autor: "dm" | "sistema", texto: string) {
+async function terminar(
+  turnoId: string,
+  campaniaId: string,
+  autor: "dm" | "sistema",
+  texto: string,
+  destinatario: string | null = null,
+) {
   // shortcut: corta la narración a 8000 caracteres (límite de la columna); dividirla si alguna vez pasa.
   const contenido = texto.slice(0, MAX_CONTENIDO);
   await db().begin(async (tx) => {
@@ -137,8 +151,8 @@ async function terminar(turnoId: string, campaniaId: string, autor: "dm" | "sist
       where id = ${turnoId} and estado = 'en_curso'`;
     if (r.count === 0) throw new TurnoPerdido(turnoId);
     // Queda en la escena actual (la nueva, si el DM la cambió en este turno): así entra en su historial y su resumen.
-    await tx`insert into mensaje (campania_id, turno_id, autor_tipo, contenido, escena_id)
-      values (${campaniaId}, ${turnoId}, ${autor}, ${contenido}, (select e.id from escena e
+    await tx`insert into mensaje (campania_id, turno_id, autor_tipo, contenido, destinatario_id, escena_id)
+      values (${campaniaId}, ${turnoId}, ${autor}, ${contenido}, ${destinatario}, (select e.id from escena e
         join sesion s on s.id = e.sesion_id where s.campania_id = ${campaniaId}
         order by s.numero desc, e.orden desc limit 1))`;
   });

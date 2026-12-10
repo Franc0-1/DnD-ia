@@ -1,7 +1,15 @@
 // Contra la base local de Supabase (npx supabase start). Sin DATABASE_URL se saltea, como en CI.
 import { afterAll, describe, expect, it } from "vitest";
 import { db } from "@/modulos/db";
-import { crearSala, ErrorSala, guardarPerfil, unirseASala, verSala } from "./index";
+import {
+  crearSala,
+  ErrorSala,
+  gestionarCampania,
+  guardarPerfil,
+  misCampanias,
+  unirseASala,
+  verSala,
+} from "./index";
 
 describe.skipIf(!process.env.DATABASE_URL)("salas (base real)", () => {
   const ana = crypto.randomUUID();
@@ -30,6 +38,30 @@ describe.skipIf(!process.env.DATABASE_URL)("salas (base real)", () => {
       { id: beto, nombre: "Beto", rol: "jugador", personaje: null },
     ]);
     expect(await verSala(ajeno, codigo)).toBeNull();
+  });
+
+  it("cada jugador ve sus campañas guardadas, la última jugada primero", async () => {
+    const otra = await crearSala({ perfilId: ana, nombre: "El faro", modoMuerte: "reglas" });
+    const deAna = await misCampanias(ana);
+    expect(deAna.map((c) => [c.nombre, c.duenio, c.jugadores])).toEqual([
+      ["El faro", true, 1],
+      ["La cripta", true, 2],
+    ]);
+    expect((await misCampanias(beto)).map((c) => [c.nombre, c.duenio, c.personaje])).toEqual([
+      ["La cripta", false, null],
+    ]);
+    expect(await misCampanias(ajeno)).toEqual([]);
+    expect(deAna[0]!.codigo).toBe(otra);
+
+    // Solo la dueña archiva o borra; archivada sigue en la lista, borrada desaparece para todos.
+    await expect(gestionarCampania(beto, otra, "borrar")).rejects.toThrow(/Solo quien creó/);
+    await gestionarCampania(ana, otra, "archivar");
+    expect((await misCampanias(ana)).find((c) => c.codigo === otra)?.archivada).toBe(true);
+    await gestionarCampania(ana, otra, "reactivar");
+    expect((await misCampanias(ana)).find((c) => c.codigo === otra)?.archivada).toBe(false);
+    await gestionarCampania(ana, otra, "borrar");
+    expect((await misCampanias(ana)).map((c) => c.nombre)).toEqual(["La cripta"]);
+    await expect(gestionarCampania(ana, otra, "reactivar")).rejects.toThrow(ErrorSala);
   });
 
   it("un código que no existe da un error para mostrar", async () => {

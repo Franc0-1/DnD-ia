@@ -20,9 +20,12 @@ import {
   guardarVida,
   herramienta,
   normalizar,
+  pedirTirada,
   personaje,
+  textoPedido,
   vidaDe,
   type Contexto,
+  type Pedido,
 } from "./herramienta";
 
 interface Ataque {
@@ -85,7 +88,8 @@ async function cargar(
   if (!c) return null;
   const filas =
     await q`select pa.id, pa.nombre, pa.personaje_id, pa.ca, pa.pv_actual, pa.pv_max, m.datos, m.vd,
-      p.pv_actual as p_pv, p.pv_max as p_pv_max, p.estado as p_estado, p.ca as p_ca
+      p.pv_actual as p_pv, p.pv_max as p_pv_max, p.estado as p_estado,
+      p.ca + (magia(p.id)->>'ca')::int as p_ca
     from participante pa
     left join monstruo m on m.id = pa.monstruo_id
     left join personaje p on p.id = pa.personaje_id
@@ -173,17 +177,7 @@ async function resolver(
   let danio = 0;
   if (impacta) {
     danio = tirarDanio(a.danio, critico, c.rng).total;
-    if (objetivo.personajeId) {
-      const p = await personaje(c, objetivo.nombre);
-      const v = aplicarDanio(vidaDe(p), danio, { modo: co.modo, critico });
-      await guardarVida(c, p.id, v);
-      Object.assign(objetivo, { pv: v.pv, estado: v.estado });
-    } else {
-      const pv = Math.max(0, objetivo.pv - danio);
-      await c.tx`update participante set pv_actual = ${pv}, version = version + 1, updated_at = now()
-        where id = ${objetivo.id}`;
-      Object.assign(objetivo, { pv, estado: pv > 0 ? "consciente" : "caido" });
-    }
+    await daniar(c, co, objetivo, danio, critico);
   }
   return {
     atacante,
@@ -198,6 +192,26 @@ async function resolver(
     estado_objetivo: esEnemigo(objetivo) ? pvAproximado(objetivo.pv, objetivo.pvMax) : objetivo.estado,
   };
 }
+
+/** Descuenta el daño al objetivo (en la base y en memoria). */
+async function daniar(c: Contexto, co: Combate, objetivo: Participante, danio: number, critico: boolean) {
+  if (objetivo.personajeId) {
+    const p = await personaje(c, objetivo.nombre);
+    const v = aplicarDanio(vidaDe(p), danio, { modo: co.modo, critico });
+    await guardarVida(c, p.id, v);
+    Object.assign(objetivo, { pv: v.pv, estado: v.estado });
+  } else {
+    const pv = Math.max(0, objetivo.pv - danio);
+    await c.tx`update participante set pv_actual = ${pv}, version = version + 1, updated_at = now()
+      where id = ${objetivo.id}`;
+    Object.assign(objetivo, { pv, estado: pv > 0 ? "consciente" : "caido" });
+  }
+}
+
+/** Un ataque o daño sin tirar deja de valer cuando pasa el turno o termina el combate. */
+const cancelarAtaques = (c: Contexto) =>
+  c.tx`update tirada set estado = 'cancelada', updated_at = now()
+    where campania_id = ${c.campaniaId} and estado = 'pendiente' and tipo in ('ataque', 'danio')`;
 
 /** Termina el combate si cayeron todos los enemigos (reparte la XP) o todos los personajes. */
 async function verFin(c: Contexto, co: Combate) {
@@ -214,7 +228,10 @@ async function verFin(c: Contexto, co: Combate) {
   } else if (personajes.every((p) => !enPie(p))) {
     fin = { resultado: "derrota" };
   }
-  if (fin) await c.tx`update combate set estado = 'terminado', updated_at = now() where id = ${co.id}`;
+  if (fin) {
+    await c.tx`update combate set estado = 'terminado', updated_at = now() where id = ${co.id}`;
+    await cancelarAtaques(c);
+  }
   return fin;
 }
 
@@ -224,6 +241,7 @@ async function verFin(c: Contexto, co: Combate) {
  */
 async function hastaUnJugador(c: Contexto, co: Combate, avanzar: boolean) {
   const acciones: unknown[] = [];
+  if (avanzar) await cancelarAtaques(c);
   let orden = { ids: co.orden, indice: co.indice, ronda: co.ronda };
   // Juegan los enemigos en pie y los personajes que no murieron (a 0 PV, para la salvación de muerte).
   const puedeJugar = (id: string) => {
@@ -238,6 +256,7 @@ async function hastaUnJugador(c: Contexto, co: Combate, avanzar: boolean) {
     const actual = co.participantes.get(orden.ids[orden.indice]!)!;
     if (!esEnemigo(actual)) {
       if (actual.estado === "consciente") break;
+      // shortcut: la salvación de muerte (y la iniciativa) las tira el servidor; pasarlas al botón si el grupo lo pide.
       const p = await personaje(c, actual.nombre);
       const s = tirarSalvacionMuerte(vidaDe(p), c.rng, co.modo);
       await guardarVida(c, p.id, s.vida);
@@ -282,7 +301,7 @@ export const HERRAMIENTAS_COMBATE = [
       if (await cargar(c.tx, c.campaniaId, true))
         throw new ErrorHerramienta("Ya hay un combate en curso. Terminalo antes de empezar otro.");
       const catalogo = await c.tx`select id, slug, nombre, vd, datos from monstruo`;
-      const personajes = await c.tx`select id, nombre, des, ca from personaje
+      const personajes = await c.tx`select id, nombre, des, ca + (magia(id)->>'ca')::int as ca from personaje
         where campania_id = ${c.campaniaId} and estado <> 'muerto' order by created_at`;
       if (personajes.length === 0) throw new ErrorHerramienta("No hay personajes jugadores para pelear.");
 
@@ -330,7 +349,7 @@ export const HERRAMIENTAS_COMBATE = [
 
   herramienta(
     "atacar",
-    "Resuelve un ataque en el combate: tira contra la CA del objetivo y, si pega, aplica el daño. Para un personaje jugador pasá el bono de ataque y los dados de su arma o conjuro; para un enemigo se usan los de su ficha.",
+    "Ataque en el combate. Si ataca un personaje jugador, pasá el bono de ataque y los dados de su arma o conjuro: el jugador tira el ataque y el daño desde su panel y el resultado te llega como mensaje suyo (pedíselo en tu narración y no llames pasar_turno hasta que llegue). Si ataca un enemigo, se tira en el acto con los datos de su ficha.",
     z.object({
       atacante: z.string().min(1).describe("Quien ataca, tal como figura en el combate"),
       objetivo: z.string().min(1).describe("A quién ataca, tal como figura en el combate"),
@@ -366,6 +385,24 @@ export const HERRAMIENTAS_COMBATE = [
         throw new ErrorHerramienta(
           `Para que ataque ${atacante.nombre}, pasá el bono de ataque y los dados de daño.`,
         );
+      if (atacante.personajeId) {
+        const comun = {
+          objetivoId: objetivo.id,
+          objetivo: objetivo.nombre,
+          danio,
+          tipoDanio: e.tipo ?? "contundente",
+        };
+        const pedido: Pedido = e.impacto_seguro
+          ? { tipo: "danio", ...comun, critico: false }
+          : { tipo: "ataque", ...comun, bono, modo: e.modo };
+        await pedirTirada(c, atacante.personajeId, pedido);
+        return {
+          pendiente: true,
+          atacante: atacante.nombre,
+          tirada: textoPedido(pedido),
+          nota: "Tira el jugador desde su panel. Pedíselo y terminá la narración; el resultado te llega como mensaje suyo.",
+        };
+      }
       const r = await resolver(c, co, atacante.nombre, objetivo, {
         bono,
         danio,
@@ -392,10 +429,50 @@ export const HERRAMIENTAS_COMBATE = [
     async (c, e) => {
       const co = await activo(c);
       await c.tx`update combate set estado = 'terminado', updated_at = now() where id = ${co.id}`;
+      await cancelarAtaques(c);
       return { terminado: true, motivo: e.motivo };
     },
   ),
 ];
+
+/** Lo que tiene que existir para que valga un ataque o un daño que el jugador tira ahora. */
+async function objetivoEnPie(c: Contexto, p: { objetivoId: string; objetivo: string }) {
+  const co = await activo(c);
+  const objetivo = co.participantes.get(p.objetivoId);
+  if (!objetivo || !enPie(objetivo)) throw new ErrorHerramienta(`${p.objetivo} ya no está en pie.`);
+  return { co, objetivo };
+}
+
+/** El jugador tira el ataque que le pidió el DM. Si pega, le queda pendiente el daño. */
+export async function tirarAtaque(c: Contexto, personajeId: string, p: Extract<Pedido, { tipo: "ataque" }>) {
+  const { objetivo } = await objetivoEnPie(c, p);
+  const r = resolverAtaque({ bonoAtaque: p.bono, ca: objetivo.ca, rng: c.rng, modo: p.modo });
+  if (r.impacta) {
+    const { objetivoId, objetivo: nombre, danio, tipoDanio } = p;
+    await pedirTirada(c, personajeId, {
+      tipo: "danio",
+      objetivoId,
+      objetivo: nombre,
+      danio,
+      tipoDanio,
+      critico: r.critico,
+    });
+  }
+  return { tirada: r.tirada, ca: objetivo.ca, impacta: r.impacta, critico: r.critico };
+}
+
+/** El jugador tira el daño de su ataque. Devuelve cómo quedó el objetivo y si terminó el combate. */
+export async function tirarDanioPedido(c: Contexto, p: Extract<Pedido, { tipo: "danio" }>) {
+  const { co, objetivo } = await objetivoEnPie(c, p);
+  const danio = tirarDanio(p.danio, p.critico, c.rng).total;
+  await daniar(c, co, objetivo, danio, p.critico);
+  const fin = await verFin(c, co);
+  return {
+    danio,
+    estado: esEnemigo(objetivo) ? pvAproximado(objetivo.pv, objetivo.pvMax) : objetivo.estado,
+    fin,
+  };
+}
 
 export interface VistaCombate {
   ronda: number;

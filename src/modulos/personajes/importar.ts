@@ -81,6 +81,10 @@ export interface Borrador {
   /** Con el formato de la columna `personaje.competencias` (salvacion:, habilidad:, pericia:). */
   competencias: string[];
   rasgos: string[];
+  /** Lo que lleva encima, sus ataques ("Espada larga: +5, 1d8+3 cortante") y conjuros, como texto. */
+  equipo: string[];
+  ataques: string[];
+  conjuros: string[];
   monedas: Record<keyof typeof MONEDAS, number>;
   historia: string;
   inspiracion: boolean;
@@ -225,10 +229,13 @@ export function importarHoja({ textos: t, marcados }: CamposPdf): Importacion {
   }
   if (ca === null) throw new ErrorImportacion("A la hoja le falta la clase de armadura (CA).");
 
-  // Ataques: no se guardan (salen de las armas), pero si el bono no cuadra conviene avisar.
+  // Ataques: se guardan como texto para el DM y, si el bono no cuadra, se avisa.
+  const ataques: string[] = [];
   for (const n of [1, 2, 3]) {
     const arma = t[`Attack${n}`] ?? "";
     if (!arma) continue;
+    const detalle = [t[`AtkBonus${n}`], t[`Damage${n}`]].filter(Boolean).join(", ");
+    ataques.push(detalle ? `${arma}: ${detalle}` : arma);
     const opciones = { fue: bonoAtaque(ficha, "fue"), des: bonoAtaque(ficha, "des") };
     const bono = numero(t[`AtkBonus${n}`]);
     const usa = (Object.keys(opciones) as ("fue" | "des")[]).filter((a) => opciones[a] === bono);
@@ -296,6 +303,12 @@ export function importarHoja({ textos: t, marcados }: CamposPdf): Importacion {
         ...ficha.pericias.map((h) => `pericia:${h}`),
       ],
       rasgos: [...new Set([...lineas(t.FeaturesTraits), ...lineas(t.ProfsLangs)])],
+      equipo: lineas(t.Equipment),
+      ataques: [...ataques, ...lineas(t.AttacksSpellsMisc)],
+      // La hoja numera un campo por conjuro ("Spells1014", "Spells 3"…); se juntan los que tienen algo.
+      conjuros: Object.keys(t)
+        .filter((k) => /^spells? ?\d+$/i.test(k))
+        .flatMap((k) => lineas(t[k])),
       monedas,
       historia: t.Backstory ?? "",
       inspiracion: marcados.has("InspYes"),

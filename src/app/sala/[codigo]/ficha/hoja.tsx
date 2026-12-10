@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import type { Hoja, ResultadoTirada, Tirable } from "@/modulos/personajes";
 import {
@@ -8,10 +9,11 @@ import {
   NOMBRE_ATRIBUTO,
   NOMBRE_HABILIDAD,
   PARA_QUE_SIRVE,
+  textoMonedas,
   type Atributo,
   type Habilidad,
 } from "@/modulos/reglas";
-import { tirarAccion } from "./acciones";
+import { tirarAccion, tomarPocionAccion } from "./acciones";
 
 const SIGLA: Record<Atributo, string> = {
   fue: "FUE",
@@ -29,19 +31,39 @@ const botonTirar =
 type Tirada = ResultadoTirada & { id: number; que: Tirable };
 
 export function HojaPersonaje({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
+  const router = useRouter();
   const [tiradas, setTiradas] = useState<Tirada[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [usarInspiracion, setUsarInspiracion] = useState(false);
+  const [aviso, setAviso] = useState<string | null>(null);
   const [tirando, startTransition] = useTransition();
 
-  function tirar(que: Tirable) {
+  function tomar(pocion: Hoja["pociones"][number]) {
     startTransition(async () => {
-      const r = await tirarAccion(sala, que).catch(() => ({
+      const r = await tomarPocionAccion(sala, pocion.id).catch(() => ({
+        ok: false as const,
+        error: "No hay conexión: no tomaste la poción. Probá de nuevo en un rato.",
+      }));
+      setError(r.ok ? null : r.error);
+      setAviso(r.ok ? `Tomaste ${pocion.nombre}: recuperaste ${r.curado} PV.` : null);
+      router.refresh();
+    });
+  }
+
+  function tirar(que: Tirable) {
+    const conInspiracion = usarInspiracion && h.inspiracion;
+    startTransition(async () => {
+      const r = await tirarAccion(sala, que, conInspiracion).catch(() => ({
         ok: false as const,
         error: "No hay conexión: la tirada no se hizo. Probá de nuevo en un rato.",
       }));
       if (!r.ok) return setError(r.error);
       setError(null);
       setTiradas((previas) => [{ ...r.resultado, que, id: Date.now() }, ...previas].slice(0, 6));
+      if (conInspiracion) {
+        setUsarInspiracion(false);
+        router.refresh(); // ya no la tiene: la hoja vuelve a cargar sin ella
+      }
     });
   }
 
@@ -89,6 +111,49 @@ export function HojaPersonaje({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
           ))}
         </dl>
       </header>
+
+      {h.pociones.length > 0 && (
+        <section aria-label="Pociones" className={`${tarjeta} flex flex-col gap-2`}>
+          <h2 className="font-titulo text-xl font-bold">Pociones</h2>
+          {h.pociones.map((p) => (
+            <div key={p.id} className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                {p.nombre}
+                {p.cantidad > 1 && ` (x${p.cantidad})`}{" "}
+                <span className="text-sm text-tinta-suave">· cura {p.cura}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => tomar(p)}
+                disabled={tirando || h.pvActual >= h.pvMax}
+                className="min-h-11 cursor-pointer rounded-lg border-2 border-oro bg-lacre px-4 font-bold text-sobre-lacre disabled:cursor-default disabled:opacity-50"
+              >
+                {h.pvActual >= h.pvMax ? "Estás entero" : "Tomar"}
+              </button>
+            </div>
+          ))}
+          {aviso && (
+            <p role="status" className="text-vida">
+              {aviso}
+            </p>
+          )}
+        </section>
+      )}
+
+      {h.inspiracion && (
+        <label className="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border-2 border-oro bg-papel px-4 py-2">
+          <input
+            type="checkbox"
+            checked={usarInspiracion}
+            onChange={(e) => setUsarInspiracion(e.target.checked)}
+            className="size-5 accent-lacre"
+          />
+          <span>
+            <strong className="text-oro">✦ Tenés inspiración.</strong> Marcá acá para gastarla en la próxima
+            tirada: tirás dos dados y te quedás con el mejor.
+          </span>
+        </label>
+      )}
 
       <section aria-live="polite" aria-busy={tirando} className="flex flex-col gap-2">
         {error && (
@@ -180,6 +245,26 @@ export function HojaPersonaje({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
         </div>
       </section>
 
+      {(
+        [
+          ["Ataques", h.ataques],
+          ["Conjuros", h.conjuros],
+          ["Lo que llevás", [`Monedas: ${textoMonedas(h.monedas)}`, ...h.lleva]],
+        ] as const
+      ).map(
+        ([titulo, lista]) =>
+          lista.length > 0 && (
+            <section key={titulo} className="flex flex-col gap-2">
+              <h2 className="font-titulo text-2xl font-bold">{titulo}</h2>
+              <ul className={`${tarjeta} flex flex-col gap-1 p-4`}>
+                {lista.map((l, i) => (
+                  <li key={i}>{l}</li>
+                ))}
+              </ul>
+            </section>
+          ),
+      )}
+
       <details className={tarjeta}>
         <summary className="min-h-11 cursor-pointer content-center font-bold">
           ¿Qué significan estos números?
@@ -222,7 +307,16 @@ function Resultado({ t }: { t: Tirada }) {
       <p className="flex items-baseline gap-3">
         <span className="font-titulo text-6xl font-bold text-lacre">{total}</span>
         <span className="text-lg">
-          sacaste <b>{natural}</b> en el dado {signo(t.bono)}
+          {t.tirada.d20.length > 1 ? (
+            <>
+              con inspiración: dados {t.tirada.d20.join(" y ")}, te quedás con <b>{natural}</b>{" "}
+              {signo(t.bono)}
+            </>
+          ) : (
+            <>
+              sacaste <b>{natural}</b> en el dado {signo(t.bono)}
+            </>
+          )}
         </span>
       </p>
       {natural20 && <p className="font-bold text-vida">¡20 natural! El mejor resultado posible.</p>}

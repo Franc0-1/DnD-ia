@@ -6,14 +6,24 @@ import { HERRAMIENTAS_COMBATE } from "./combate";
 import {
   dados,
   ErrorHerramienta,
+  guardarMonedas,
   guardarVida,
   herramienta,
   nombrePersonaje,
+  nivelReputacion,
+  monedasDe,
   normalizar,
+  objetoDeCampania,
+  pedirTirada,
   personaje,
+  ponerEnInventario,
+  TIPOS_OBJETO,
   vidaDe,
   type Resultado,
 } from "./herramienta";
+import { cerrarVotacion, votacionAbierta } from "./votaciones";
+import { tiendasAbiertas } from "./tienda";
+import { asegurarEscena } from "./sesiones";
 import { bonoDeTirada, fichaDesdeFila, type Tirable } from "@/modulos/personajes";
 import {
   aplicarDanio,
@@ -25,8 +35,14 @@ import {
   HABILIDADES,
   rngDelSistema,
   TIPOS_DANIO,
+  NOMBRE_RAREZA,
+  pagarMonedas,
+  pcDeOro,
+  sumarMonedas,
+  textoMonedas,
+  textoPrecio,
   tirar,
-  tirarD20,
+  tirarBotin,
   type Atributo,
   type ModoMuerte,
   type Rng,
@@ -41,6 +57,11 @@ function tirable(s: string): Tirable {
   throw new ErrorHerramienta(`Tirada desconocida: ${s}`);
 }
 
+export const ACTITUDES = ["hostil", "desconfiado", "neutral", "amistoso", "aliado"] as const;
+// shortcut: guarda los últimos 8 recuerdos de cada PNJ; si se pierden cosas importantes, resumir los viejos con la IA.
+const MAX_RECUERDOS = 8;
+const MAX_MISIONES_PERSONALES = 3;
+
 const HERRAMIENTAS = [
   herramienta(
     "tirar_dados",
@@ -53,7 +74,7 @@ const HERRAMIENTAS = [
   ),
   herramienta(
     "pedir_tirada",
-    "Un personaje jugador intenta algo con resultado incierto: tira una prueba de habilidad, de atributo o una salvación con su bono de la hoja contra una CD. Devuelve si tuvo éxito.",
+    "Un personaje jugador intenta algo con resultado incierto: le pide una prueba de habilidad, de atributo o una salvación contra una CD, con su bono de la hoja. La tira el jugador desde su panel: pedíselo en tu narración y terminá ahí; el resultado (y si le salió) te llega como mensaje suyo.",
     z.object({
       personaje: nombrePersonaje,
       tirada: z
@@ -62,24 +83,15 @@ const HERRAMIENTAS = [
       cd: z.number().int().min(1).max(30).describe("Dificultad: 10 fácil, 15 media, 20 difícil"),
       modo: z.enum(["normal", "ventaja", "desventaja"]).default("normal"),
     }),
-    // shortcut: la tira el servidor en el acto; que el jugador toque su botón cuando exista el panel de juego (1d.1).
     async (c, e) => {
       const p = await personaje(c, e.personaje);
       const atributos = Object.fromEntries(ATRIBUTOS.map((a) => [a, p[a]])) as Record<Atributo, number>;
       const { nombre, bono } = bonoDeTirada(
-        fichaDesdeFila(p.nivel, atributos, p.competencias),
+        fichaDesdeFila(p.nivel, atributos, p.competencias, (await c.tx`select magia(${p.id}) as m`)[0]!.m),
         tirable(e.tirada),
       );
-      const t = tirarD20(bono, e.modo, c.rng);
-      return {
-        personaje: p.nombre,
-        tirada: nombre,
-        bono,
-        d20: t.d20,
-        total: t.total,
-        cd: e.cd,
-        exito: t.total >= e.cd,
-      };
+      await pedirTirada(c, p.id, { tipo: "prueba", nombre, bono, cd: e.cd, modo: e.modo });
+      return { pendiente: true, personaje: p.nombre, tirada: nombre, bono, cd: e.cd };
     },
   ),
   herramienta(
@@ -118,25 +130,86 @@ const HERRAMIENTAS = [
     z.object({
       personaje: nombrePersonaje,
       objeto: z.string().min(1).max(80).describe("Nombre del objeto, por ejemplo 'Poción de curación'"),
-      tipo: z.enum(["arma", "armadura", "equipo", "consumible", "magico", "tesoro"]),
+      tipo: z.enum(TIPOS_OBJETO),
       cantidad: z.number().int().min(1).max(99).default(1),
     }),
     async (c, e) => {
       const p = await personaje(c, e.personaje);
-      const slug = normalizar(e.objeto)
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-|-$/g, "");
-      if (!slug) throw new ErrorHerramienta(`Nombre de objeto inválido: "${e.objeto}"`);
-      // Si no está en el catálogo, queda como objeto propio de la campaña.
-      await c.tx`insert into objeto (campania_id, slug, nombre, tipo) values (${c.campaniaId}, ${slug}, ${e.objeto}, ${e.tipo})
-        on conflict (coalesce(campania_id, '00000000-0000-0000-0000-000000000000'::uuid), slug) do nothing`;
-      const [o] = await c.tx`select id, nombre from objeto where slug = ${slug}
-        and (campania_id = ${c.campaniaId} or campania_id is null) order by campania_id nulls first limit 1`;
-      const [inv] =
-        await c.tx`insert into inventario (personaje_id, objeto_id, cantidad) values (${p.id}, ${o!.id}, ${e.cantidad})
-        on conflict (personaje_id, objeto_id) do update set cantidad = inventario.cantidad + excluded.cantidad
-        returning cantidad`;
-      return { personaje: p.nombre, objeto: o!.nombre, recibio: e.cantidad, tiene: inv!.cantidad };
+      const o = await objetoDeCampania(c.tx, c.campaniaId, e.objeto, e.tipo);
+      const tiene = await ponerEnInventario(c.tx, p.id, o.id, e.cantidad);
+      return { personaje: p.nombre, objeto: o.nombre, recibio: e.cantidad, tiene };
+    },
+  ),
+  herramienta(
+    "quitar_objeto",
+    "Saca algo de lo que lleva un personaje jugador porque lo usó, gastó, vendió, regaló o perdió (una poción que tomó, flechas que se acabaron, la daga que le robaron).",
+    z.object({
+      personaje: nombrePersonaje,
+      objeto: z
+        .string()
+        .min(1)
+        .max(80)
+        .describe("Como figura en lo que lleva, por ejemplo 'Poción de curación'"),
+      cantidad: z.number().int().min(1).max(99).default(1),
+    }),
+    async (c, e) => {
+      const p = await personaje(c, e.personaje);
+      const clave = (s: string) =>
+        normalizar(s)
+          .replace(/[^a-z0-9ñ ]/g, "")
+          .trim();
+      const buscado = clave(e.objeto);
+      // Primero lo que recibió jugando (con cantidad), después el equipo inicial de su hoja (una línea por cosa).
+      const inv = await c.tx`select i.objeto_id, i.cantidad, o.nombre from inventario i
+        join objeto o on o.id = i.objeto_id where i.personaje_id = ${p.id}`;
+      const fila = inv.find((f) => clave(f.nombre) === buscado);
+      if (fila) {
+        const quedan = Math.max(0, fila.cantidad - e.cantidad);
+        if (quedan === 0)
+          await c.tx`delete from inventario where personaje_id = ${p.id} and objeto_id = ${fila.objeto_id}`;
+        else
+          await c.tx`update inventario set cantidad = ${quedan} where personaje_id = ${p.id} and objeto_id = ${fila.objeto_id}`;
+        return { personaje: p.nombre, objeto: fila.nombre, quedan };
+      }
+      const equipo: string[] = p.equipo;
+      const i = equipo.findIndex((l) => clave(l).startsWith(buscado));
+      if (i < 0) {
+        const lleva = [...equipo, ...inv.map((f) => f.nombre)].join("; ") || "nada";
+        throw new ErrorHerramienta(`${p.nombre} no lleva "${e.objeto}". Lleva: ${lleva}.`);
+      }
+      // shortcut: el equipo de la hoja es texto sin cantidades; se saca la línea entera.
+      await c.tx`update personaje set equipo = ${equipo.filter((_, j) => j !== i)} where id = ${p.id}`;
+      return { personaje: p.nombre, objeto: equipo[i], quedan: 0 };
+    },
+  ),
+  herramienta(
+    "mensaje_secreto",
+    "Le manda a un solo jugador algo que los demás no ven: lo que solo su personaje percibe o sabe (lo que vio con una buena tirada de Percepción, un sueño, una pista de su misión personal) o la respuesta a algo que te dijo en secreto. No lo repitas en la narración.",
+    z.object({ personaje: nombrePersonaje, texto: z.string().min(1).max(1000) }),
+    async (c, e) => {
+      const p = await personaje(c, e.personaje);
+      await c.tx`insert into mensaje (campania_id, autor_tipo, destinatario_id, contenido)
+        values (${c.campaniaId}, 'dm', ${p.id}, ${e.texto})`;
+      return { personaje: p.nombre, enviado: true };
+    },
+  ),
+  herramienta(
+    "dar_inspiracion",
+    "Premia el buen rol de un personaje jugador (actuar según su personalidad, una idea valiente o graciosa, darle lugar a otro, cumplir su misión personal) con inspiración: la gasta para tirar una prueba o un ataque con ventaja. Tiene una como máximo.",
+    z.object({
+      personaje: nombrePersonaje,
+      motivo: z
+        .string()
+        .min(1)
+        .max(200)
+        .describe("Qué hizo, para que la mesa lo vea, por ejemplo 'se quedó a cubrir a Beto'"),
+    }),
+    async (c, e) => {
+      const p = await personaje(c, e.personaje);
+      if (p.inspiracion)
+        throw new ErrorHerramienta(`${p.nombre} ya tiene inspiración sin usar: se tiene una sola.`);
+      await c.tx`update personaje set inspiracion = true, version = version + 1 where id = ${p.id}`;
+      return { personaje: p.nombre, motivo: e.motivo };
     },
   ),
   herramienta(
@@ -159,6 +232,125 @@ const HERRAMIENTAS = [
   ),
 
   herramienta(
+    "anotar_pnj",
+    "Cada vez que el grupo conoce o trata con un personaje no jugador que importa: lo crea la primera vez, cambia su actitud hacia el grupo y anota qué pasó, para que la próxima vez se acuerde. Los jugadores ven su nombre, la descripción y la actitud.",
+    z.object({
+      nombre: z.string().min(1).max(80),
+      descripcion: z
+        .string()
+        .min(1)
+        .max(300)
+        .optional()
+        .describe("Quién es, lo que el grupo sabe de él, sin sus secretos. Obligatoria la primera vez"),
+      actitud: z.enum(ACTITUDES).optional().describe("Cómo se siente ahora con el grupo"),
+      recuerdo: z
+        .string()
+        .min(1)
+        .max(300)
+        .optional()
+        .describe("Qué pasó con el grupo, por ejemplo 'Le prometieron recuperar su barco'"),
+      vivo: z.boolean().optional().describe("false si murió"),
+      faccion: z
+        .string()
+        .min(1)
+        .max(80)
+        .optional()
+        .describe("A qué facción pertenece (anotada antes con anotar_faccion), o 'ninguna' para sacarlo"),
+    }),
+    async (c, e) => {
+      let faccionId: string | null | undefined;
+      if (e.faccion && normalizar(e.faccion) === "ninguna") faccionId = null;
+      else if (e.faccion) {
+        const facciones = await c.tx`select id, nombre from faccion where campania_id = ${c.campaniaId}`;
+        const f = facciones.find((x) => normalizar(x.nombre) === normalizar(e.faccion!));
+        if (!f)
+          throw new ErrorHerramienta(
+            `No hay ninguna facción "${e.faccion}": creala antes con anotar_faccion. Facciones: ${facciones.map((x) => x.nombre).join(", ") || "ninguna"}.`,
+          );
+        faccionId = f.id;
+      }
+      const filas = await c.tx`select id, nombre, descripcion, actitud, recuerdos, vivo from pnj
+        where campania_id = ${c.campaniaId} for update`;
+      const previo = filas.find((f) => normalizar(f.nombre) === normalizar(e.nombre));
+      if (!previo && !e.descripcion)
+        throw new ErrorHerramienta(`"${e.nombre}" es nuevo: pasá una descripción corta de quién es.`);
+      const actual = previo ?? { recuerdos: [], vivo: true, actitud: "neutral" };
+      const recuerdos = e.recuerdo
+        ? [...actual.recuerdos, e.recuerdo].slice(-MAX_RECUERDOS)
+        : actual.recuerdos;
+      const datos = {
+        descripcion: e.descripcion ?? previo?.descripcion,
+        actitud: e.actitud ?? actual.actitud,
+        recuerdos,
+        vivo: e.vivo ?? actual.vivo,
+        ...(faccionId !== undefined && { faccion_id: faccionId }),
+      };
+      if (previo) await c.tx`update pnj set ${c.tx(datos)}, updated_at = now() where id = ${previo.id}`;
+      else await c.tx`insert into pnj ${c.tx({ ...datos, campania_id: c.campaniaId, nombre: e.nombre })}`;
+      return {
+        pnj: previo?.nombre ?? e.nombre,
+        nuevo: !previo,
+        antes: previo?.actitud ?? null,
+        actitud: datos.actitud,
+        vivo: datos.vivo,
+        recuerdos: recuerdos.length,
+      };
+    },
+  ),
+
+  herramienta(
+    "anotar_faccion",
+    "Cuando el grupo conoce, ayuda o perjudica a un grupo organizado (un gremio, la guardia, un culto, un pueblo, una casa noble): la crea la primera vez y sube o baja su reputación con el grupo, de -100 (enemiga) a 100 (aliada). Los jugadores ven el nombre, la descripción y la reputación.",
+    z.object({
+      nombre: z.string().min(1).max(80),
+      descripcion: z
+        .string()
+        .min(1)
+        .max(300)
+        .optional()
+        .describe("Qué es, lo que el grupo sabe, sin sus secretos. Obligatoria la primera vez"),
+      objetivo: z.string().min(1).max(300).optional().describe("Qué quiere de verdad (solo lo ves vos)"),
+      cambio: z
+        .number()
+        .int()
+        .min(-30)
+        .max(30)
+        .optional()
+        .describe("Cuánto cambia la reputación: ±5 algo menor, ±15 importante, ±30 enorme"),
+      motivo: z
+        .string()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe("Por qué cambia, por ejemplo 'les devolvieron el cargamento'"),
+    }),
+    async (c, e) => {
+      if (e.cambio && !e.motivo) throw new ErrorHerramienta("Si cambia la reputación, pasá el motivo.");
+      const filas = await c.tx`select id, nombre, reputacion from faccion
+        where campania_id = ${c.campaniaId} for update`;
+      const previa = filas.find((f) => normalizar(f.nombre) === normalizar(e.nombre));
+      if (!previa && !e.descripcion)
+        throw new ErrorHerramienta(`"${e.nombre}" es nueva: pasá una descripción corta de qué es.`);
+      const antes: number = previa?.reputacion ?? 0;
+      const reputacion = Math.max(-100, Math.min(100, antes + (e.cambio ?? 0)));
+      const datos = {
+        reputacion,
+        ...(e.descripcion && { descripcion: e.descripcion }),
+        ...(e.objetivo && { objetivo: e.objetivo }),
+      };
+      if (previa) await c.tx`update faccion set ${c.tx(datos)}, updated_at = now() where id = ${previa.id}`;
+      else await c.tx`insert into faccion ${c.tx({ ...datos, campania_id: c.campaniaId, nombre: e.nombre })}`;
+      return {
+        faccion: previa?.nombre ?? e.nombre,
+        nueva: !previa,
+        cambio: reputacion - antes,
+        reputacion,
+        nivel: nivelReputacion(reputacion),
+        motivo: e.motivo ?? null,
+      };
+    },
+  ),
+  herramienta(
     "fijar_mision",
     "Cambia la misión principal que ven los jugadores en la mesa. La anterior queda como completada o fallida.",
     z.object({
@@ -180,8 +372,188 @@ const HERRAMIENTAS = [
   ),
 
   herramienta(
+    "mision_personal",
+    `Las misiones propias de un personaje jugador, salidas de su historia (encontrar a su hermana, vengar a su maestro, pagar una deuda). Solo las ve ese jugador; puede tener hasta ${MAX_MISIONES_PERSONALES} activas. Con un titulo nuevo crea otra; con el de una activa la actualiza; con estado 'completada' o 'fallida' la cierra. Sin titulo actualiza la única activa.`,
+    z.object({
+      personaje: nombrePersonaje,
+      titulo: z
+        .string()
+        .min(1)
+        .max(120)
+        .optional()
+        .describe("Lo que quiere lograr, por ejemplo 'Encontrar a su hermana Ilse'"),
+      descripcion: z
+        .string()
+        .min(1)
+        .max(500)
+        .optional()
+        .describe("Lo que sabe hasta ahora, en una o dos frases"),
+      estado: z.enum(["activa", "completada", "fallida"]).default("activa"),
+    }),
+    async (c, e) => {
+      const p = await personaje(c, e.personaje);
+      const activas = await c.tx`select id, titulo from mision
+        where personaje_id = ${p.id} and tipo = 'personal' and estado = 'activa'
+        order by created_at for update`;
+      const lista = activas.map((m) => `"${m.titulo}"`).join(", ") || "ninguna";
+      const actual = e.titulo
+        ? activas.find((m) => normalizar(m.titulo) === normalizar(e.titulo!))
+        : activas.length === 1
+          ? activas[0]
+          : undefined;
+      if (!actual && !e.titulo)
+        throw new ErrorHerramienta(`Pasá el titulo de la misión. Activas de ${p.nombre}: ${lista}.`);
+      if (!actual && e.estado !== "activa")
+        throw new ErrorHerramienta(`${p.nombre} no tiene esa misión activa. Activas: ${lista}.`);
+      if (!actual && activas.length >= MAX_MISIONES_PERSONALES)
+        throw new ErrorHerramienta(
+          `${p.nombre} ya tiene ${activas.length} misiones personales activas (${lista}): cerrá una antes de abrir otra.`,
+        );
+      const datos = { estado: e.estado, ...(e.descripcion && { descripcion: e.descripcion }) };
+      if (actual) await c.tx`update mision set ${c.tx(datos)}, updated_at = now() where id = ${actual.id}`;
+      else
+        await c.tx`insert into mision ${c.tx({ titulo: e.titulo!, ...datos, campania_id: c.campaniaId, personaje_id: p.id, tipo: "personal" })}`;
+      return { personaje: p.nombre, mision: actual?.titulo ?? e.titulo!, nueva: !actual, estado: e.estado };
+    },
+  ),
+  herramienta(
+    "abrir_votacion",
+    "Cuando el grupo tiene que decidir algo entre todos (qué camino tomar, si pelear o negociar, a quién creerle) y no se ponen de acuerdo, abrí una votación y terminá tu narración ahí. Cada jugador vota desde su panel; cuando votan todos, el resultado te llega como mensaje.",
+    z.object({
+      pregunta: z.string().min(1).max(200).describe("Por ejemplo '¿Entramos a la cripta esta noche?'"),
+      opciones: z.array(z.string().min(1).max(80)).min(2).max(6),
+    }),
+    async (c, e) => {
+      const abierta = await votacionAbierta(c.tx, c.campaniaId);
+      if (abierta)
+        throw new ErrorHerramienta(
+          `Ya hay una votación abierta: «${abierta.pregunta}». Esperá el resultado o cerrala con cerrar_votacion.`,
+        );
+      await c.tx`insert into votacion (campania_id, pregunta, opciones)
+        values (${c.campaniaId}, ${e.pregunta}, ${e.opciones})`;
+      return { pregunta: e.pregunta, opciones: e.opciones };
+    },
+  ),
+  herramienta(
+    "cerrar_votacion",
+    "Cierra la votación abierta con los votos que hay (si alguien no vota o el grupo ya decidió hablando). Te devuelve el resultado.",
+    z.object({}),
+    async (c) => {
+      const r = await cerrarVotacion(c.tx, c.campaniaId, false);
+      if (!r) throw new ErrorHerramienta("No hay ninguna votación abierta.");
+      return r;
+    },
+  ),
+  herramienta(
+    "dar_monedas",
+    "Le da o le cobra monedas a un personaje jugador: una recompensa, lo que le pagan por vender algo (la mitad de su precio), la cuenta de la posada, un soborno. Con po negativo cobra; si no le alcanza, falla y te dice cuánto tiene. Con una tienda abierta, el jugador compra y vende (lo que tiene precio) solo, desde su panel.",
+    z.object({
+      personaje: nombrePersonaje,
+      po: z
+        .number()
+        .min(-100000)
+        .max(100000)
+        .refine((n) => pcDeOro(n) !== 0, "Tiene que ser distinto de 0")
+        .describe("Piezas de oro; 0.1 = 1 pieza de plata. Negativo para cobrar"),
+      motivo: z.string().min(1).max(120),
+    }),
+    async (c, e) => {
+      const p = await personaje(c, e.personaje);
+      const pc = pcDeOro(e.po);
+      const quedan = pc > 0 ? sumarMonedas(monedasDe(p), pc) : pagarMonedas(monedasDe(p), -pc);
+      await guardarMonedas(c.tx, p.id, quedan);
+      return {
+        personaje: p.nombre,
+        cambio: textoPrecio(Math.abs(pc)),
+        cobro: pc < 0,
+        motivo: e.motivo,
+        tiene: textoMonedas(quedan),
+      };
+    },
+  ),
+  herramienta(
+    "tirar_botin",
+    "Lo que encuentran al revisar enemigos vencidos, un cofre o un escondite: el servidor tira las monedas (según el nivel del grupo) y a veces un objeto mágico, y se lo da al personaje que lo agarra. Narrá lo que salió; los efectos mágicos los aplicás vos cuando corresponda. Para un objeto puntual de la historia, usá dar_objeto.",
+    z.object({
+      personaje: nombrePersonaje.describe("Quién lo agarra"),
+      importancia: z
+        .enum(["menor", "normal", "mayor"])
+        .describe(
+          "menor: un enemigo común; normal: un grupo o un cofre; mayor: un jefe o un tesoro escondido (siempre trae magia)",
+        ),
+    }),
+    async (c, e) => {
+      const p = await personaje(c, e.personaje);
+      const [g] = await c.tx`select round(avg(nivel))::int as nivel from personaje
+        where campania_id = ${c.campaniaId} and estado <> 'muerto'`;
+      const b = tirarBotin(g!.nivel, e.importancia, c.rng);
+      await guardarMonedas(c.tx, p.id, sumarMonedas(monedasDe(p), pcDeOro(b.po)));
+      if (b.objeto) {
+        const o = await objetoDeCampania(c.tx, c.campaniaId, b.objeto.nombre, b.objeto.tipo);
+        await ponerEnInventario(c.tx, p.id, o.id, 1);
+      }
+      return {
+        personaje: p.nombre,
+        monedas: `${b.po} po`,
+        ...(b.objeto && {
+          objeto: b.objeto.nombre,
+          rareza: NOMBRE_RAREZA[b.objeto.rareza],
+          efecto: b.objeto.efecto,
+        }),
+      };
+    },
+  ),
+  herramienta(
+    "abrir_tienda",
+    "Un mercader muestra lo que vende: los jugadores ven la lista con precios y compran solos desde su panel (se les descuenta y lo reciben). Usá precios del Manual (espada larga 15 po, poción de curación 50 po, cuerda 1 po). Reemplaza lo que vendía antes ese mercader; las tiendas se cierran al cambiar de escena.",
+    z.object({
+      mercader: z.string().min(1).max(80).describe("Nombre del PNJ que vende; si no existe, se crea"),
+      objetos: z
+        .array(
+          z.object({
+            nombre: z.string().min(1).max(80),
+            tipo: z.enum(TIPOS_OBJETO),
+            precio_po: z.number().min(0.01).max(100000),
+            stock: z.number().int().min(1).max(99).default(5),
+          }),
+        )
+        .min(1)
+        .max(20),
+    }),
+    async (c, e) => {
+      const pnjs = await c.tx`select id, nombre from pnj where campania_id = ${c.campaniaId}`;
+      let pnj = pnjs.find((n) => normalizar(n.nombre) === normalizar(e.mercader));
+      if (!pnj)
+        [pnj] = await c.tx`insert into pnj (campania_id, nombre, descripcion)
+          values (${c.campaniaId}, ${e.mercader}, 'Comerciante') returning id, nombre`;
+      await c.tx`delete from mercancia where pnj_id = ${pnj!.id}`;
+      for (const o of e.objetos) {
+        const objeto = await objetoDeCampania(c.tx, c.campaniaId, o.nombre, o.tipo, {
+          precio_pc: pcDeOro(o.precio_po),
+        });
+        await c.tx`insert into mercancia (pnj_id, objeto_id, precio_pc, stock)
+          values (${pnj!.id}, ${objeto.id}, ${pcDeOro(o.precio_po)}, ${o.stock})
+          on conflict (pnj_id, objeto_id) do update set precio_pc = excluded.precio_pc, stock = excluded.stock`;
+      }
+      return { mercader: pnj!.nombre, objetos: e.objetos.length };
+    },
+  ),
+  herramienta(
+    "cerrar_tienda",
+    "El mercader deja de vender (se fue, cerró, el grupo lo ofendió).",
+    z.object({ mercader: z.string().min(1).max(80) }),
+    async (c, e) => {
+      const tienda = (await tiendasAbiertas(c.tx, c.campaniaId)).find(
+        (t) => normalizar(t.mercader) === normalizar(e.mercader),
+      );
+      if (!tienda) throw new ErrorHerramienta(`${e.mercader} no tiene la tienda abierta.`);
+      await c.tx`delete from mercancia where pnj_id = ${tienda.pnjId}`;
+      return { mercader: tienda.mercader, cerrada: true };
+    },
+  ),
+  herramienta(
     "cambiar_escena",
-    "Cierra la escena actual y abre otra. Usala cuando el grupo se va a otro lugar o pasa bastante tiempo; la escena que se cierra queda resumida en tu memoria.",
+    "Cierra la escena actual y abre otra. Usala cuando el grupo se va a otro lugar o pasa bastante tiempo; la escena que se cierra queda resumida en tu memoria y las tiendas abiertas se cierran.",
     z.object({
       titulo: z
         .string()
@@ -190,23 +562,12 @@ const HERRAMIENTAS = [
         .describe("título corto de la escena nueva, por ejemplo 'El faro de noche'"),
     }),
     async (c, e) => {
-      // shortcut: una sola sesión de juego por campaña; cuando existan inicio y cierre de partida, una por noche.
-      await c.tx`insert into sesion (campania_id, numero) values (${c.campaniaId}, 1)
-        on conflict (campania_id, numero) do nothing`;
-      const [s] = await c.tx`select s.id, coalesce(max(e.orden), 0)::int as ultima from sesion s
-        left join escena e on e.sesion_id = s.id
-        where s.campania_id = ${c.campaniaId} and s.numero = 1 group by s.id`;
-      let ultima: number = s!.ultima;
-      if (ultima === 0) {
-        // Lo jugado antes de la primera escena pasa a ser la escena 1, para que se resuma como las demás.
-        const [primera] = await c.tx`insert into escena (sesion_id, orden, titulo)
-          values (${s!.id}, 1, 'El comienzo') returning id`;
-        await c.tx`update mensaje set escena_id = ${primera!.id}
-          where campania_id = ${c.campaniaId} and escena_id is null`;
-        ultima = 1;
-      }
-      await c.tx`insert into escena (sesion_id, orden, titulo) values (${s!.id}, ${ultima + 1}, ${e.titulo})`;
-      return { escena: ultima + 1, titulo: e.titulo };
+      const { sesion, escena } = await asegurarEscena(c.tx, c.campaniaId);
+      const orden = escena.orden + 1;
+      await c.tx`insert into escena (sesion_id, orden, titulo) values (${sesion.id}, ${orden}, ${e.titulo})`;
+      // En otro lugar las tiendas de antes ya no están a mano.
+      await c.tx`delete from mercancia where pnj_id in (select id from pnj where campania_id = ${c.campaniaId})`;
+      return { escena: orden, titulo: e.titulo };
     },
   ),
   ...HERRAMIENTAS_COMBATE,
@@ -232,6 +593,7 @@ export async function ejecutarHerramienta(
   campaniaId: string,
   uso: Anthropic.ToolUseBlock,
   rng: Rng = rngDelSistema,
+  privado: string | null = null,
 ): Promise<Anthropic.ToolResultBlockParam> {
   const h = POR_NOMBRE.get(uso.name);
   if (!h) return fallo(uso, `No existe la herramienta "${uso.name}".`);
@@ -242,9 +604,11 @@ export async function ejecutarHerramienta(
       const [previo] =
         await tx`select datos from evento where campania_id = ${campaniaId} and tool_use_id = ${uso.id}`;
       if (previo) return previo.datos.resultado as Resultado;
-      const r = await h.ejecutar({ tx, campaniaId, rng }, entrada.data);
+      const r = await h.ejecutar({ tx, campaniaId, rng, privado }, entrada.data);
+      // `para`: en un turno privado el registro solo se lo muestra a ese jugador.
+      const datos = { entrada: entrada.data, resultado: r, ...(privado && { para: privado }) };
       await tx`insert into evento (campania_id, tipo, actor, tool_use_id, datos)
-        values (${campaniaId}, ${uso.name}, 'dm', ${uso.id}, ${tx.json({ entrada: entrada.data, resultado: r } as never)})`;
+        values (${campaniaId}, ${uso.name}, 'dm', ${uso.id}, ${tx.json(datos as never)})`;
       return r;
     });
     return { type: "tool_result", tool_use_id: uso.id, content: JSON.stringify(resultado) };

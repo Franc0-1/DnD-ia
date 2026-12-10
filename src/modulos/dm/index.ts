@@ -6,4 +6,8 @@ export { enviarMensaje, procesarMesa } from "./mesa";
 export { armarContexto, mensajesParaClaude, resumirEscenas, REGLAS_DM } from "./contexto";
 export { costoUsd, registrarUso, usoDeLaSesion } from "./uso";
 export { describirEvento, verMesa, type Mesa, type MensajeMesa } from "./panel";
+export { tirarPedida } from "./tiradas";
+export { proponerVotacion, votar } from "./votaciones";
+export { comprar, tomarPocion, vender } from "./tienda";
+export { verCronica, type Cronica } from "./cronica";
 export { llmDelDm } from "./ensayo";

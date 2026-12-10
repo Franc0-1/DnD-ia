@@ -81,3 +81,55 @@ export async function verSala(perfilId: string, codigo: string): Promise<Sala | 
     })),
   };
 }
+
+export interface CampaniaGuardada {
+  nombre: string;
+  codigo: string;
+  duenio: boolean;
+  jugadores: number;
+  personaje: { nombre: string; clase: string; nivel: number } | null;
+  /** Lo último que pasó en la mesa (o cuando se creó). */
+  actividad: Date;
+  /** Archivada por quien la creó: no se juega hasta que la reactive. */
+  archivada: boolean;
+}
+
+/** Las campañas de las que el jugador es miembro, la más jugada hace menos primero. */
+export async function misCampanias(perfilId: string): Promise<CampaniaGuardada[]> {
+  const filas = await db()`
+    select c.nombre, c.codigo_sala, c.estado, m.rol, pj.nombre as pj_nombre, pj.clase as pj_clase, pj.nivel as pj_nivel,
+      (select count(*) from miembro x where x.campania_id = c.id)::int as jugadores,
+      greatest(c.created_at, (select max(created_at) from mensaje where campania_id = c.id)) as actividad
+    from campania c
+    join miembro m on m.campania_id = c.id and m.perfil_id = ${perfilId}
+    left join personaje pj on pj.campania_id = c.id and pj.perfil_id = ${perfilId} and pj.estado <> 'muerto'
+    where c.deleted_at is null
+    order by actividad desc`;
+  return filas.map((f) => ({
+    nombre: f.nombre,
+    codigo: f.codigo_sala,
+    duenio: f.rol === "duenio",
+    jugadores: f.jugadores,
+    personaje: f.pj_nombre ? { nombre: f.pj_nombre, clase: f.pj_clase, nivel: f.pj_nivel } : null,
+    actividad: f.actividad,
+    archivada: f.estado !== "activa",
+  }));
+}
+
+/**
+ * Quien creó la campaña la archiva (sale de la lista y no se juega), la reactiva o la borra.
+ * Borrar es lógico (deleted_at): desaparece para todos, pero los datos siguen en la base por si fue sin querer.
+ */
+export async function gestionarCampania(
+  perfilId: string,
+  codigoSala: string,
+  accion: "archivar" | "reactivar" | "borrar",
+) {
+  const r =
+    accion === "borrar"
+      ? await db()`update campania set deleted_at = now(), updated_at = now()
+          where codigo_sala = ${codigoSala} and duenio_id = ${perfilId} and deleted_at is null`
+      : await db()`update campania set estado = ${accion === "archivar" ? "pausada" : "activa"}, updated_at = now()
+          where codigo_sala = ${codigoSala} and duenio_id = ${perfilId} and deleted_at is null`;
+  if (r.count === 0) throw new ErrorSala("Solo quien creó la campaña puede archivarla o borrarla.");
+}

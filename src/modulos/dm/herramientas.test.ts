@@ -4,7 +4,7 @@ import { crearSala, guardarPerfil } from "@/modulos/campania";
 import { db } from "@/modulos/db";
 import { guardarPersonaje, type Borrador } from "@/modulos/personajes";
 import { crearRng } from "@/modulos/reglas";
-import { definicionesHerramientas, ejecutarHerramienta } from "./index";
+import { definicionesHerramientas, ejecutarHerramienta, tirarPedida } from "./index";
 
 const uso = (name: string, input: unknown, id = `toolu_${crypto.randomUUID()}`): Anthropic.ToolUseBlock =>
   ({ type: "tool_use", id, name, input }) as Anthropic.ToolUseBlock;
@@ -18,8 +18,20 @@ describe("definiciones de herramientas", () => {
       "aplicar_danio",
       "curar",
       "dar_objeto",
+      "quitar_objeto",
+      "mensaje_secreto",
+      "dar_inspiracion",
       "registrar_hecho",
+      "anotar_pnj",
+      "anotar_faccion",
       "fijar_mision",
+      "mision_personal",
+      "abrir_votacion",
+      "cerrar_votacion",
+      "dar_monedas",
+      "tirar_botin",
+      "abrir_tienda",
+      "cerrar_tienda",
       "cambiar_escena",
       "iniciar_combate",
       "atacar",
@@ -69,6 +81,9 @@ const franco: Borrador = {
   velocidad: 30,
   competencias: ["salvacion:fue", "habilidad:atletismo"],
   rasgos: [],
+  equipo: [],
+  ataques: [],
+  conjuros: [],
   monedas: { cobre: 0, plata: 0, electro: 0, oro: 0, platino: 0 },
   historia: "",
   inspiracion: false,
@@ -78,6 +93,7 @@ const franco: Borrador = {
 describe.skipIf(!process.env.DATABASE_URL)("herramientas del DM (base real)", () => {
   const duenio = crypto.randomUUID();
   let campania = "";
+  let codigo = "";
   const ejecutar = (pedido: Anthropic.ToolUseBlock) => ejecutarHerramienta(campania, pedido, crearRng(3));
   const pv = async () =>
     (await db()`select pv_actual, estado from personaje where campania_id = ${campania}`)[0]!;
@@ -86,7 +102,7 @@ describe.skipIf(!process.env.DATABASE_URL)("herramientas del DM (base real)", ()
 
   beforeAll(async () => {
     await guardarPerfil(duenio, "Dueño");
-    const codigo = await crearSala({ perfilId: duenio, nombre: "Herramientas", modoMuerte: "suave" });
+    codigo = await crearSala({ perfilId: duenio, nombre: "Herramientas", modoMuerte: "suave" });
     await guardarPersonaje(duenio, codigo, franco);
     campania = (await db()`select id from campania where codigo_sala = ${codigo}`)[0]!.id;
   });
@@ -120,13 +136,24 @@ describe.skipIf(!process.env.DATABASE_URL)("herramientas del DM (base real)", ()
     expect(await pv()).toEqual({ pv_actual: r.curado, estado: "consciente" });
   });
 
-  it("pedir_tirada usa el bono de la hoja", async () => {
+  it("pedir_tirada la deja pendiente con el bono de la hoja, y la tira el jugador", async () => {
     const r = datos(
       await ejecutar(uso("pedir_tirada", { personaje: "Franco", tirada: "atletismo", cd: 12 })),
     );
-    expect(r).toMatchObject({ tirada: "Atletismo", bono: 4, cd: 12 });
-    expect(r.total).toBe(r.d20[0] + 4);
-    expect(r.exito).toBe(r.total >= 12);
+    expect(r).toMatchObject({ pendiente: true, tirada: "Atletismo", bono: 4, cd: 12 });
+
+    expect(await tirarPedida(duenio, codigo, crearRng(3))).toEqual({ campaniaId: campania, avisarDm: true });
+    const [ev] = await db()`select datos from evento where campania_id = ${campania} and tipo = 'tiro'`;
+    expect(ev!.datos.texto).toMatch(
+      /^Franco tiró Atletismo: (\d+) contra 12 \(dado (\d+), \+4\) · (éxito|fallo)$/,
+    );
+    const [, total, d20, cierre] = ev!.datos.texto.match(/: (\d+) .*dado (\d+).* · (.+)$/)!;
+    expect(Number(total)).toBe(Number(d20) + 4);
+    expect(cierre).toBe(Number(total) >= 12 ? "éxito" : "fallo");
+    // El DM lo recibe como mensaje del jugador, sin procesar.
+    const [m] = await db()`select contenido, turno_id from mensaje where campania_id = ${campania}`;
+    expect(m).toEqual({ contenido: `Tiré ${ev!.datos.texto.slice("Franco tiró ".length)}`, turno_id: null });
+    await expect(tirarPedida(duenio, codigo)).rejects.toThrow(/ninguna tirada pendiente/);
   });
 
   it("dar_objeto suma al inventario", async () => {
@@ -147,12 +174,109 @@ describe.skipIf(!process.env.DATABASE_URL)("herramientas del DM (base real)", ()
     });
   });
 
+  it("quitar_objeto descuenta del inventario y saca líneas del equipo de la hoja", async () => {
+    await db()`update personaje set equipo = ${["Daga.", "Una cuerda (útil para muchas situaciones)"]}
+      where campania_id = ${campania} and nombre = 'Franco'`;
+    const quitar = (objeto: string, cantidad = 1) =>
+      ejecutar(uso("quitar_objeto", { personaje: "Franco", objeto, cantidad }));
+    expect(datos(await quitar("pocion de curacion", 2))).toEqual({
+      personaje: "Franco",
+      objeto: "Poción de curación",
+      quedan: 1,
+    });
+    expect(datos(await quitar("Poción de curación"))).toMatchObject({ quedan: 0 });
+    expect(datos(await quitar("una cuerda"))).toMatchObject({
+      objeto: "Una cuerda (útil para muchas situaciones)",
+    });
+    const nada = await quitar("Poción de curación");
+    expect(nada.is_error).toBe(true);
+    expect(JSON.stringify(nada.content)).toContain("Lleva: Daga.");
+    const [f] =
+      await db()`select equipo, (select count(*)::int from inventario where personaje_id = personaje.id) as inv
+      from personaje where campania_id = ${campania} and nombre = 'Franco'`;
+    expect(f).toEqual({ equipo: ["Daga."], inv: 0 });
+  });
+
+  it("anotar_faccion la crea, acumula reputación entre -100 y 100 y pide motivo", async () => {
+    const faccion = (e: object) => ejecutar(uso("anotar_faccion", { nombre: "La Guardia", ...e }));
+    expect((await faccion({})).is_error).toBe(true); // nueva sin descripción
+    expect(
+      datos(
+        await faccion({ descripcion: "Los soldados del puerto", cambio: 10, motivo: "salvaron el faro" }),
+      ),
+    ).toEqual({
+      faccion: "La Guardia",
+      nueva: true,
+      cambio: 10,
+      reputacion: 10,
+      nivel: "neutral con el grupo",
+      motivo: "salvaron el faro",
+    });
+    expect((await faccion({ cambio: 5 })).is_error).toBe(true); // sin motivo
+    expect(datos(await faccion({ cambio: 15, motivo: "atraparon al ladrón" }))).toMatchObject({
+      reputacion: 25,
+      nivel: "amiga del grupo",
+    });
+    for (let i = 0; i < 5; i++) await faccion({ cambio: -30, motivo: "quemaron el cuartel" });
+    const [f] = await db()`select reputacion, descripcion from faccion where campania_id = ${campania}`;
+    expect(f).toEqual({ reputacion: -100, descripcion: "Los soldados del puerto" });
+  });
+
   it("tirar_dados y registrar_hecho", async () => {
     const t = datos(await ejecutar(uso("tirar_dados", { expresion: "2d6", motivo: "ataque del goblin" })));
     expect(t.total).toBe(t.dados[0] + t.dados[1]);
     await ejecutar(uso("registrar_hecho", { texto: "Le prometieron ayuda a Tala", importancia: 2 }));
     const [h] = await db()`select texto, importancia from hecho where campania_id = ${campania}`;
     expect(h).toEqual({ texto: "Le prometieron ayuda a Tala", importancia: 2 });
+  });
+
+  it("anotar_pnj lo crea con descripción, suma recuerdos y cambia su actitud", async () => {
+    const sinDescripcion = await ejecutar(uso("anotar_pnj", { nombre: "Tala" }));
+    expect(sinDescripcion).toMatchObject({ is_error: true });
+    expect(sinDescripcion.content).toMatch(/Tala.*descripción/);
+
+    expect(
+      datos(await ejecutar(uso("anotar_pnj", { nombre: "Tala", descripcion: "La farera del pueblo" }))),
+    ).toMatchObject({ pnj: "Tala", nuevo: true, antes: null, actitud: "neutral", recuerdos: 0 });
+    expect(
+      datos(
+        await ejecutar(
+          uso("anotar_pnj", {
+            nombre: "tala",
+            actitud: "amistoso",
+            recuerdo: "Le salvaron el faro del incendio",
+          }),
+        ),
+      ),
+    ).toMatchObject({ pnj: "Tala", nuevo: false, antes: "neutral", actitud: "amistoso", recuerdos: 1 });
+
+    const filas =
+      await db()`select nombre, descripcion, actitud, recuerdos, vivo from pnj where campania_id = ${campania}`;
+    expect(filas).toEqual([
+      {
+        nombre: "Tala",
+        descripcion: "La farera del pueblo",
+        actitud: "amistoso",
+        recuerdos: ["Le salvaron el faro del incendio"],
+        vivo: true,
+      },
+    ]);
+  });
+
+  it("anotar_pnj lo asocia a una facción que ya existe, y se puede sacar", async () => {
+    const pnj = (faccion: string) => ejecutar(uso("anotar_pnj", { nombre: "Tala", faccion }));
+    const noExiste = await pnj("Los Cuervos");
+    expect(noExiste.is_error).toBe(true);
+    expect(JSON.stringify(noExiste.content)).toContain("La Guardia");
+    await pnj("la guardia");
+    const faccion = async () =>
+      (
+        await db()`select f.nombre from pnj n left join faccion f on f.id = n.faccion_id
+        where n.campania_id = ${campania} and n.nombre = 'Tala'`
+      )[0]!.nombre;
+    expect(await faccion()).toBe("La Guardia");
+    await pnj("ninguna");
+    expect(await faccion()).toBeNull();
   });
 
   it("un nombre inexistente o dados mal escritos vuelven como error y no cambian nada", async () => {

@@ -5,7 +5,13 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import type { Mesa } from "@/modulos/dm";
 import { abrirCanalSala } from "../canal";
-import { hablarAccion } from "./acciones";
+import {
+  comprarAccion,
+  hablarAccion,
+  proponerVotacionAccion,
+  tirarPedidaAccion,
+  votarAccion,
+} from "./acciones";
 
 export function PanelMesa({ mesa }: { mesa: Mesa }) {
   const router = useRouter();
@@ -67,9 +73,14 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
             <h1 className="font-titulo text-3xl font-bold text-lacre">{mesa.nombre}</h1>
             {mesa.escena && <p className="text-tinta-suave">Escena: {mesa.escena}</p>}
           </div>
-          <Link href={`/sala/${mesa.codigo}`} className="text-tinta-suave underline">
-            Volver a la sala
-          </Link>
+          <nav className="flex gap-4">
+            <Link href={`/sala/${mesa.codigo}/cronica`} className="text-tinta-suave underline">
+              Crónica
+            </Link>
+            <Link href={`/sala/${mesa.codigo}`} className="text-tinta-suave underline">
+              Volver a la sala
+            </Link>
+          </nav>
         </header>
 
         <div className="rounded-xl border border-linea bg-papel p-4">
@@ -77,6 +88,33 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
           <p className="font-titulo text-2xl font-bold">{mesa.mision.titulo}</p>
           {mesa.mision.descripcion && <p className="mt-1">{mesa.mision.descripcion}</p>}
         </div>
+
+        {mesa.misionesPersonales.length > 0 && (
+          <div className="flex flex-col gap-3 rounded-xl border-2 border-dashed border-oro bg-papel p-4">
+            <p className="text-sm font-bold tracking-wide text-oro uppercase">
+              Tus misiones personales · solo vos las ves
+            </p>
+            {mesa.misionesPersonales
+              .filter((m) => m.estado === "activa")
+              .map((m) => (
+                <div key={m.titulo}>
+                  <p className="font-titulo text-xl font-bold">{m.titulo}</p>
+                  {m.descripcion && <p className="mt-1">{m.descripcion}</p>}
+                </div>
+              ))}
+            {mesa.misionesPersonales.some((m) => m.estado !== "activa") && (
+              <ul className="text-sm text-tinta-suave">
+                {mesa.misionesPersonales
+                  .filter((m) => m.estado !== "activa")
+                  .map((m) => (
+                    <li key={m.titulo}>
+                      {m.estado === "completada" ? "✓ Cumplida" : "✗ Perdida"}: {m.titulo}
+                    </li>
+                  ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         {conexion === "reconectando" && (
           <p role="status" className="rounded-xl border border-enemigo bg-papel p-3">
@@ -103,6 +141,28 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
         )}
         <div ref={finRef} />
 
+        <Pendientes codigo={mesa.codigo} pendientes={mesa.pendientes} />
+        {mesa.tiendas.map((t) => (
+          <Tienda
+            key={t.pnjId}
+            codigo={mesa.codigo}
+            tienda={t}
+            monedas={mesa.monedas}
+            vendibles={mesa.vendibles}
+          />
+        ))}
+        {mesa.votacion ? (
+          <Votacion codigo={mesa.codigo} votacion={mesa.votacion} puedeVotar={mesa.tienePersonaje} />
+        ) : (
+          mesa.tienePersonaje && <ProponerVotacion codigo={mesa.codigo} />
+        )}
+        {mesa.inspiracion && (
+          <p role="status" className="rounded-xl border-2 border-oro bg-papel px-3 py-2">
+            <strong className="text-oro">✦ Tenés inspiración.</strong> Gastala cuando el DM te pida una tirada
+            para tirar con ventaja (dos dados, te quedás con el mejor).
+          </p>
+        )}
+
         {mesa.tienePersonaje ? (
           <FormularioHablar codigo={mesa.codigo} sugerencias={mesa.sugerencias} />
         ) : (
@@ -117,6 +177,52 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
 
       <aside className="flex flex-col gap-3 lg:sticky lg:top-6 lg:self-start">
         {mesa.combate && <Combate combate={mesa.combate} />}
+        {mesa.pnj.length > 0 && (
+          <section aria-labelledby="pnj-titulo" className="flex flex-col gap-2">
+            <h2 id="pnj-titulo" className="font-titulo text-2xl font-bold">
+              Personajes que conocieron
+            </h2>
+            <ul className="flex flex-col gap-2">
+              {mesa.pnj.map((n) => (
+                <li
+                  key={n.nombre}
+                  className={`rounded-xl border border-linea bg-papel px-3 py-2 text-sm ${n.vivo ? "" : "opacity-60"}`}
+                >
+                  <p>
+                    <span className="font-bold">{n.nombre}</span>
+                    <span className="text-tinta-suave">
+                      {" "}
+                      · {n.actitud}
+                      {n.faccion && ` · ${n.faccion}`}
+                    </span>
+                  </p>
+                  <p>{n.descripcion}</p>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {mesa.facciones.length > 0 && (
+          <section aria-labelledby="facciones-titulo" className="flex flex-col gap-2">
+            <h2 id="facciones-titulo" className="font-titulo text-2xl font-bold">
+              Facciones
+            </h2>
+            <ul className="flex flex-col gap-2">
+              {mesa.facciones.map((f) => (
+                <li key={f.nombre} className="rounded-xl border border-linea bg-papel px-3 py-2 text-sm">
+                  <p className="flex items-baseline justify-between gap-2">
+                    <span className="font-bold">{f.nombre}</span>
+                    <span className={f.reputacion < 0 ? "text-enemigo" : "text-tinta-suave"}>
+                      {f.reputacion > 0 ? `+${f.reputacion}` : f.reputacion}
+                    </span>
+                  </p>
+                  <p className="text-tinta-suave">{f.nivel}</p>
+                  {f.descripcion && <p>{f.descripcion}</p>}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         <h2 className="font-titulo text-2xl font-bold">Tiradas</h2>
         {mesa.tiradas.length === 0 ? (
           <p className="text-tinta-suave">Cuando alguien tire dados, aparece acá.</p>
@@ -166,10 +272,298 @@ function Combate({ combate }: { combate: NonNullable<Mesa["combate"]> }) {
   );
 }
 
+/** Las tiradas que pidió el DM: la tuya con su botón, las de los demás para que sepan a quién esperan. */
+function Pendientes({ codigo, pendientes }: { codigo: string; pendientes: Mesa["pendientes"] }) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [tirando, startTransition] = useTransition();
+  if (pendientes.length === 0) return null;
+
+  function tirar(conInspiracion: boolean) {
+    startTransition(async () => {
+      const r = await tirarPedidaAccion(codigo, conInspiracion).catch(() => ({
+        ok: false as const,
+        error: "No hay conexión: no se tiró. Probá de nuevo en un rato.",
+      }));
+      setError(r.ok ? null : r.error);
+      router.refresh();
+    });
+  }
+
+  return (
+    <section aria-label="Tiradas pedidas" className="flex flex-col gap-2">
+      {pendientes.map((t) =>
+        t.mia ? (
+          <div key={t.personaje} className="flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={() => tirar(false)}
+              disabled={tirando}
+              className="min-h-14 cursor-pointer rounded-xl border-2 border-oro bg-lacre px-5 text-lg font-bold text-sobre-lacre disabled:cursor-default disabled:opacity-60"
+            >
+              {tirando ? "Tirando…" : `Tirar ${t.texto}`}
+            </button>
+            {t.conInspiracion && (
+              <button
+                type="button"
+                onClick={() => tirar(true)}
+                disabled={tirando}
+                className="min-h-12 cursor-pointer rounded-xl border-2 border-oro bg-papel px-5 font-bold text-lacre disabled:cursor-default disabled:opacity-60"
+              >
+                ✦ Tirar con inspiración (ventaja)
+              </button>
+            )}
+          </div>
+        ) : (
+          <p key={t.personaje} role="status" className="rounded-xl border border-linea bg-papel px-3 py-2">
+            Esperando a que <strong>{t.personaje}</strong> tire {t.texto}
+          </p>
+        ),
+      )}
+      {error && (
+        <p role="alert" className="text-enemigo">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function Tienda({
+  codigo,
+  tienda: t,
+  monedas,
+  vendibles,
+}: {
+  codigo: string;
+  tienda: Mesa["tiendas"][number];
+  monedas: string | null;
+  vendibles: Mesa["vendibles"];
+}) {
+  const router = useRouter();
+  const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
+  const [comprando, startTransition] = useTransition();
+
+  function trato(objeto: { id: string; nombre: string }, venta: boolean) {
+    startTransition(async () => {
+      const r = await comprarAccion(codigo, t.pnjId, objeto.id, venta).catch(() => ({
+        ok: false as const,
+        error: "No hay conexión: no se hizo el trato. Probá de nuevo en un rato.",
+      }));
+      setAviso(
+        r.ok
+          ? { ok: true, texto: `${venta ? "Vendiste" : "Compraste"} ${objeto.nombre}.` }
+          : { ok: false, texto: r.error },
+      );
+      router.refresh();
+    });
+  }
+
+  return (
+    <section
+      aria-label={`Tienda de ${t.mercader}`}
+      className="flex flex-col gap-2 rounded-xl border-2 border-oro bg-papel p-4"
+    >
+      <p className="text-sm font-bold tracking-wide text-oro uppercase">Tienda de {t.mercader}</p>
+      {monedas !== null && (
+        <p className="text-sm">
+          Tenés: <strong>{monedas}</strong>
+        </p>
+      )}
+      <ul className="flex flex-col gap-2">
+        {t.objetos.map((o) => (
+          <li
+            key={o.id}
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-papel-2 px-3 py-2"
+          >
+            <span>
+              {o.nombre}{" "}
+              <span className="text-sm text-tinta-suave">
+                · {o.precio} · quedan {o.stock}
+              </span>
+            </span>
+            {monedas !== null && (
+              <button
+                type="button"
+                onClick={() => trato(o, false)}
+                disabled={comprando || !o.alcanza}
+                className="min-h-11 cursor-pointer rounded-lg border-2 border-oro bg-lacre px-4 font-bold text-sobre-lacre disabled:cursor-default disabled:opacity-50"
+              >
+                {o.alcanza ? "Comprar" : "No te alcanza"}
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {vendibles.length > 0 && (
+        <details>
+          <summary className="min-h-11 cursor-pointer py-2 font-bold">Venderle algo (paga la mitad)</summary>
+          <ul className="flex flex-col gap-2">
+            {vendibles.map((v) => (
+              <li
+                key={v.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-papel-2 px-3 py-2"
+              >
+                <span>
+                  {v.nombre}
+                  {v.cantidad > 1 && ` (x${v.cantidad})`}{" "}
+                  <span className="text-sm text-tinta-suave">· te paga {v.paga}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => trato(v, true)}
+                  disabled={comprando}
+                  className="min-h-11 cursor-pointer rounded-lg border-2 border-oro bg-papel px-4 font-bold disabled:cursor-default disabled:opacity-50"
+                >
+                  Vender
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {aviso && (
+        <p role={aviso.ok ? "status" : "alert"} className={aviso.ok ? "text-vida" : "text-enemigo"}>
+          {aviso.texto}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function Votacion({
+  codigo,
+  votacion: v,
+  puedeVotar,
+}: {
+  codigo: string;
+  votacion: NonNullable<Mesa["votacion"]>;
+  puedeVotar: boolean;
+}) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [votando, startTransition] = useTransition();
+
+  function votar(opcion: number) {
+    startTransition(async () => {
+      const r = await votarAccion(codigo, opcion).catch(() => ({
+        ok: false as const,
+        error: "No hay conexión: tu voto no llegó. Probá de nuevo en un rato.",
+      }));
+      setError(r.ok ? null : r.error);
+      router.refresh();
+    });
+  }
+
+  return (
+    <section
+      aria-label="Votación"
+      className="flex flex-col gap-2 rounded-xl border-2 border-oro bg-papel p-4"
+    >
+      <p className="text-sm font-bold tracking-wide text-oro uppercase">Votación del grupo</p>
+      <p className="font-titulo text-xl font-bold">{v.pregunta}</p>
+      <div className="flex flex-col gap-2">
+        {v.opciones.map((o, i) => (
+          <button
+            key={o.texto}
+            type="button"
+            onClick={() => votar(i)}
+            disabled={votando || !puedeVotar}
+            aria-pressed={v.miVoto === i}
+            className={`flex min-h-12 cursor-pointer items-center justify-between gap-2 rounded-xl border-2 px-4 py-2 text-left disabled:cursor-default ${v.miVoto === i ? "border-lacre bg-papel-2 font-bold" : "border-linea bg-papel"}`}
+          >
+            <span>
+              {v.miVoto === i && "✓ "}
+              {o.texto}
+            </span>
+            <span className="text-sm text-tinta-suave">
+              {o.votos.length > 0 ? `${o.votos.length}: ${o.votos.join(", ")}` : "sin votos"}
+            </span>
+          </button>
+        ))}
+      </div>
+      <p className="text-sm text-tinta-suave">
+        {v.faltan.length > 0
+          ? `Faltan votar: ${v.faltan.join(", ")}. Podés cambiar tu voto hasta que voten todos.`
+          : "Votaron todos."}
+      </p>
+      {error && (
+        <p role="alert" className="text-enemigo">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** Para cuando el grupo no se pone de acuerdo: cualquiera abre una votación; el resultado le llega al DM. */
+function ProponerVotacion({ codigo }: { codigo: string }) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [enviando, startTransition] = useTransition();
+  const [abierto, setAbierto] = useState(false);
+
+  function proponer(datos: FormData) {
+    startTransition(async () => {
+      const r = await proponerVotacionAccion(codigo, datos.get("pregunta"), datos.get("opciones")).catch(
+        () => ({ ok: false as const, error: "No hay conexión: no se abrió la votación." }),
+      );
+      setError(r.ok ? null : r.error);
+      if (r.ok) setAbierto(false);
+      router.refresh();
+    });
+  }
+
+  return (
+    <details open={abierto} onToggle={(e) => setAbierto(e.currentTarget.open)}>
+      <summary className="min-h-11 cursor-pointer py-2 text-tinta-suave">
+        ¿No se ponen de acuerdo? Proponé una votación
+      </summary>
+      <form action={proponer} className="flex flex-col gap-2 rounded-xl border-2 border-linea bg-papel p-4">
+        <label className="flex flex-col gap-1">
+          <span className="font-bold">Pregunta</span>
+          <input
+            name="pregunta"
+            required
+            maxLength={200}
+            placeholder="¿Entramos a la cripta esta noche?"
+            className="min-h-11 rounded-lg border-2 border-linea bg-papel-2 px-3"
+          />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="font-bold">Opciones, una por renglón (de 2 a 6)</span>
+          <textarea
+            name="opciones"
+            required
+            rows={3}
+            placeholder={"Sí, ahora\nMejor de día"}
+            className="rounded-lg border-2 border-linea bg-papel-2 px-3 py-2"
+          />
+        </label>
+        <button
+          type="submit"
+          disabled={enviando}
+          className="min-h-11 cursor-pointer self-start rounded-lg border-2 border-oro bg-lacre px-4 font-bold text-sobre-lacre disabled:cursor-default disabled:opacity-50"
+        >
+          Abrir la votación
+        </button>
+        {error && (
+          <p role="alert" className="text-enemigo">
+            {error}
+          </p>
+        )}
+      </form>
+    </details>
+  );
+}
+
 function Mensaje({ m }: { m: Mesa["mensajes"][number] }) {
   if (m.autor === "jugador") {
     return (
-      <p className="ml-auto w-fit max-w-[85%] rounded-xl bg-papel-2 px-4 py-2">
+      <p
+        className={`ml-auto w-fit max-w-[85%] rounded-xl bg-papel-2 px-4 py-2 ${m.secreto ? "border-2 border-dashed border-lacre" : ""}`}
+      >
+        {m.secreto && <span className="block text-sm font-bold text-lacre">En secreto · solo el DM</span>}
         <span className="font-bold">{m.nombre ?? "Alguien"}:</span> {m.contenido}
       </p>
     );
@@ -186,6 +580,7 @@ function Mensaje({ m }: { m: Mesa["mensajes"][number] }) {
 function FormularioHablar({ codigo, sugerencias }: { codigo: string; sugerencias: Mesa["sugerencias"] }) {
   const router = useRouter();
   const [texto, setTexto] = useState("");
+  const [secreto, setSecreto] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [enviando, startTransition] = useTransition();
 
@@ -193,12 +588,13 @@ function FormularioHablar({ codigo, sugerencias }: { codigo: string; sugerencias
     if (!texto.trim() || enviando) return;
     startTransition(async () => {
       // Sin red la acción tira: se avisa y el texto queda para reintentar.
-      const r = await hablarAccion(codigo, texto).catch(() => ({
+      const r = await hablarAccion(codigo, texto, secreto).catch(() => ({
         ok: false as const,
         error: "No hay conexión: tu mensaje no se mandó. Probá de nuevo en un rato.",
       }));
       if (r.ok) {
         setTexto("");
+        setSecreto(false);
         setError(null);
         // El aviso de Realtime puede llegar mientras la acción sigue en vuelo: quien habla recarga al terminar.
         router.refresh();
@@ -263,12 +659,21 @@ function FormularioHablar({ codigo, sugerencias }: { codigo: string; sugerencias
           {error}
         </p>
       )}
+      <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={secreto}
+          onChange={(e) => setSecreto(e.target.checked)}
+          className="size-5 accent-lacre"
+        />
+        En secreto: solo lo ve el DM (para robar, mentir o algo que los demás no deben saber)
+      </label>
       <button
         type="submit"
         disabled={enviando || !texto.trim()}
         className="min-h-12 cursor-pointer rounded-xl bg-lacre px-5 font-bold text-sobre-lacre disabled:cursor-default disabled:opacity-60"
       >
-        {enviando ? "Mandando…" : "Hablar"}
+        {enviando ? "Mandando…" : secreto ? "Decírselo al DM en secreto" : "Hablar"}
       </button>
     </form>
   );

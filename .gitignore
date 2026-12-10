@@ -43,3 +43,6 @@ yarn-error.log*
 next-env.d.ts
 
 !.env.example
+
+# El manual de D&D es de uso personal: no se sube.
+/docs/guia 5e/

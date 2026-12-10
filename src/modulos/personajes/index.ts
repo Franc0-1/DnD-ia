@@ -9,6 +9,7 @@ export {
   tirarDesdeHoja,
   verHoja,
   type Hoja,
+  type Magia,
   type ResultadoTirada,
   type Tirable,
 } from "./hoja";

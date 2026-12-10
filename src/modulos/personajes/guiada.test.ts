@@ -11,6 +11,9 @@ const nera: Eleccion = {
   asignacion: { fue: 12, des: 15, con: 13, intel: 10, sab: 14, car: 8 },
   habilidades_clase: ["sigilo", "supervivencia", "naturaleza"],
   habilidades_trasfondo: ["atletismo", "perspicacia"],
+  trucos: [],
+  conjuros: [],
+  equipo_trasfondo: ["Ropa de viajero", "Un mapa del bosque"],
   historia: "Creció en un bosque que ya no existe.",
 };
 const ilegal = { ...nera, habilidades_clase: ["sigilo"] };
@@ -44,7 +47,57 @@ describe("creación guiada", () => {
       pvMax: 11,
       pvActual: 11,
       ca: 16,
+      ataques: ["Espada corta (2): +5, 1d6+3 perforante", "Arco largo (20 flechas): +5, 1d8+3 perforante"],
+      equipo: [
+        "Espada corta (2)",
+        "Arco largo (20 flechas)",
+        "Cota de escamas",
+        "Paquete de explorador",
+        "Ropa de viajero",
+        "Un mapa del bosque",
+      ],
     });
+  });
+
+  it("los conjuros tienen que ser del manual y de su clase", async () => {
+    const mago: Eleccion = {
+      ...nera,
+      raza: "humano",
+      clase: "mago",
+      asignacion: { fue: 8, des: 14, con: 13, intel: 15, sab: 12, car: 10 },
+      habilidades_clase: ["arcanos", "historia"],
+      habilidades_trasfondo: ["sigilo", "perspicacia"],
+      trucos: ["saeta de fuego", "Luz", "Mano de mago"],
+      conjuros: [
+        "Proyectil mágico",
+        "Escudo",
+        "Dormir",
+        "Armadura de mago",
+        "Detectar magia",
+        "Curar heridas",
+      ],
+    };
+    const bien = { ...mago, conjuros: [...mago.conjuros.slice(0, 5), "Alarma"] };
+    const { llm, peticiones } = crearLlmFalso([
+      { objeto: { mensaje: "Te propongo a Nera", personaje: mago } },
+      { objeto: { mensaje: "Te propongo a Nera", personaje: bien } },
+    ]);
+    const r = await charlarCreacion(llm, [{ rol: "jugador", texto: "Una maga" }]);
+    expect((peticiones[0] as PeticionObjeto<unknown>).system).toContain("Proyectil mágico");
+    expect((peticiones[1] as PeticionObjeto<unknown>).prompt).toMatch(
+      /"Curar heridas" no es un conjuro de nivel 1 de mago\. Opciones: .*Proyectil mágico/,
+    );
+    expect(r.borrador?.conjuros).toEqual([
+      "Saeta de fuego (truco)",
+      "Luz (truco)",
+      "Mano de mago (truco)",
+      "Proyectil mágico",
+      "Escudo",
+      "Dormir",
+      "Armadura de mago",
+      "Detectar magia",
+      "Alarma",
+    ]);
   });
 
   it("si tampoco la corrige, avisa con un error claro", async () => {

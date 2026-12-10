@@ -49,6 +49,9 @@ const ana: Borrador = {
   velocidad: 30,
   competencias: [],
   rasgos: [],
+  equipo: ["Espada larga", "Cota de malla"],
+  ataques: ["Espada larga: +4, 1d8+2 cortante"],
+  conjuros: [],
   monedas: { cobre: 0, plata: 0, electro: 0, oro: 0, platino: 0 },
   historia: "",
   inspiracion: false,
@@ -99,8 +102,68 @@ describe.skipIf(!process.env.DATABASE_URL)("contexto del DM (base real)", () => 
     expect(quedan()).toBe(0);
     expect(ctx.system[0]!.text).toBe(REGLAS_DM);
     expect(ctx.system[1]!.text).toContain("Maese Orvil");
-    expect(ctx.estado).toContain("Ana (Humana, guerrero nivel 1): PV 12/12, CA 16, consciente");
+    expect(ctx.estado).toContain(
+      [
+        "Ana (Humana, guerrero nivel 1): PV 12/12, CA 16, consciente",
+        "  Ataques: Espada larga: +4, 1d8+2 cortante",
+        "  Lleva: Espada larga; Cota de malla",
+      ].join("\n"),
+    );
     expect(ctx.historial).toEqual([]);
+  });
+
+  it("el DM ve los PNJ que conoce el grupo, con su actitud y lo que recuerdan", async () => {
+    await db()`insert into pnj (campania_id, nombre, descripcion, actitud, recuerdos)
+      values (${campania}, 'Tala', 'La farera', 'desconfiado', ${["Le rompieron la puerta", "No le pagaron"]})`;
+    const ctx = await armarContexto(crearLlmFalso([]).llm, campania);
+    expect(ctx.estado).toContain(
+      "- Tala (desconfiado): La farera Recuerda: Le rompieron la puerta; No le pagaron",
+    );
+    await db()`delete from pnj where campania_id = ${campania}`;
+  });
+
+  it("el DM ve las facciones con su reputación y lo que quieren", async () => {
+    await db()`insert into faccion (campania_id, nombre, descripcion, objetivo, reputacion)
+      values (${campania}, 'La Guardia', 'Los soldados del puerto', 'Quedarse con el faro', -25)`;
+    await db()`insert into pnj (campania_id, nombre, descripcion, faccion_id)
+      select ${campania}, 'Brom', 'El sargento', id from faccion where campania_id = ${campania}`;
+    const ctx = await armarContexto(crearLlmFalso([]).llm, campania);
+    expect(ctx.estado).toContain(
+      "- La Guardia (desconfía del grupo, -25): Los soldados del puerto Quiere: Quedarse con el faro",
+    );
+    expect(ctx.estado).toContain("- Brom (neutral, de La Guardia): El sargento");
+    await db()`delete from pnj where campania_id = ${campania}`;
+    await db()`delete from faccion where campania_id = ${campania}`;
+  });
+
+  it("el DM ve la historia, la misión personal, la inspiración y los secretos recientes", async () => {
+    const [pj] = await db()`update personaje set historia = 'Busca a su hermana perdida.', inspiracion = true
+      where campania_id = ${campania} returning id`;
+    await db()`insert into mision (campania_id, personaje_id, titulo, descripcion, tipo)
+      values (${campania}, ${pj!.id}, 'Encontrar a Ilse', 'La vieron en el faro', 'personal')`;
+    await db()`insert into mensaje (campania_id, autor_tipo, personaje_id, destinatario_id, contenido)
+      values (${campania}, 'jugador', ${pj!.id}, ${pj!.id}, 'Me guardo la gema')`;
+    await db()`insert into mensaje (campania_id, autor_tipo, destinatario_id, contenido)
+      values (${campania}, 'dm', ${pj!.id}, 'La gema late en tu bolsillo')`;
+    const ctx = await armarContexto(crearLlmFalso([]).llm, campania);
+    expect(ctx.estado).toContain("CA 16, consciente, con inspiración");
+    expect(ctx.estado).toContain("  Historia: Busca a su hermana perdida.");
+    expect(ctx.estado).toContain("  Misiones personales: Encontrar a Ilse: La vieron en el faro");
+    expect(ctx.estado).toContain("- Ana a vos: Me guardo la gema\n- Vos a Ana: La gema late en tu bolsillo");
+    await db()`delete from mensaje where campania_id = ${campania} and destinatario_id is not null`;
+    await db()`delete from mision where personaje_id = ${pj!.id}`;
+    await db()`update personaje set historia = null, inspiracion = false where id = ${pj!.id}`;
+  });
+
+  it("lo que recibió jugando se suma a lo que lleva", async () => {
+    const [o] = await db()`insert into objeto (campania_id, slug, nombre, tipo)
+      values (${campania}, 'antorcha', 'Antorcha', 'equipo') returning id`;
+    await db()`insert into inventario (personaje_id, objeto_id, cantidad)
+      select id, ${o!.id}, 2 from personaje where campania_id = ${campania}`;
+    const ctx = await armarContexto(crearLlmFalso([]).llm, campania);
+    expect(ctx.estado).toContain("  Lleva: Espada larga; Cota de malla; Antorcha (x2)");
+    await db()`delete from inventario where objeto_id = ${o!.id}`;
+    await db()`delete from objeto where id = ${o!.id}`;
   });
 
   it("el segundo turno repite byte a byte el prefijo del primero, hasta su pedido", async () => {

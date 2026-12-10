@@ -2,10 +2,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { crearSala, guardarPerfil, unirseASala } from "@/modulos/campania";
 import { db } from "@/modulos/db";
-import { crearLlmFalso, respuestaTexto, type Llm } from "@/modulos/ia";
+import { crearLlmFalso, respuestaHerramientas, respuestaTexto, type Llm } from "@/modulos/ia";
 import { guardarPersonaje, type Borrador } from "@/modulos/personajes";
 import { guardarBibliaDePrueba } from "./biblia-prueba";
-import { enviarMensaje, procesarMesa } from "./index";
+import { enviarMensaje, procesarMesa, proponerVotacion, verCronica, verMesa, votar } from "./index";
 
 const ficha = (nombre: string): Borrador => ({
   nombre,
@@ -23,6 +23,9 @@ const ficha = (nombre: string): Borrador => ({
   velocidad: 30,
   competencias: [],
   rasgos: [],
+  equipo: [],
+  ataques: [],
+  conjuros: [],
   monedas: { cobre: 0, plata: 0, electro: 0, oro: 0, platino: 0 },
   historia: "",
   inspiracion: false,
@@ -85,6 +88,186 @@ describe.skipIf(!process.env.DATABASE_URL)("mesa: un turno a la vez (base real)"
     const sueltos =
       await db()`select count(*) from mensaje where campania_id = ${campania} and turno_id is null`;
     expect(Number(sueltos[0]!.count)).toBe(0);
+  });
+
+  it("un mensaje secreto le llega al DM marcado como secreto", async () => {
+    const { llm, peticiones } = crearLlmFalso([respuestaTexto("Seguís adelante.")]);
+    await enviarMensaje(jugadores[0]!, codigo, "Me guardo la gema sin decir nada", true);
+    await procesarMesa(llm, campania, opciones);
+    expect(JSON.stringify((peticiones[0] as { messages: unknown }).messages)).toContain(
+      `${NOMBRES[0]} la valiente (en secreto, solo a vos): Me guardo la gema sin decir nada`,
+    );
+    // Si solo hubo secretos de un jugador, la respuesta queda solo para él.
+    const [r] = await db()`select m.destinatario_id = p.id as para_el from mensaje m
+      join personaje p on p.perfil_id = ${jugadores[0]!} and p.campania_id = m.campania_id
+      where m.campania_id = ${campania} and m.autor_tipo = 'dm'`;
+    expect(r).toEqual({ para_el: true });
+  });
+
+  it("un secreto y un mensaje público van en turnos separados, y lo que pasa en el privado no se filtra", async () => {
+    const ana = `${NOMBRES[0]} la valiente`;
+    const { llm, peticiones } = crearLlmFalso([
+      respuestaHerramientas(
+        {
+          id: "toolu_s1",
+          nombre: "dar_objeto",
+          input: { personaje: ana, objeto: "Gema roja", tipo: "tesoro" },
+        },
+        {
+          id: "toolu_s2",
+          nombre: "pedir_tirada",
+          input: { personaje: ana, tirada: "juego_de_manos", cd: 12 },
+        },
+      ),
+      respuestaTexto("Nadie te ve guardarla."),
+      respuestaTexto("La puerta cruje."),
+    ]);
+    await enviarMensaje(jugadores[0]!, codigo, "Me guardo la gema", true);
+    await enviarMensaje(jugadores[1]!, codigo, "Abro la puerta");
+    expect(await procesarMesa(llm, campania, opciones)).toBe(2);
+
+    const pedidos = peticiones.map((p) => JSON.stringify((p as { messages: unknown }).messages));
+    expect(pedidos[0]).toContain("(en secreto, solo a vos): Me guardo la gema");
+    expect(pedidos[0]).not.toContain("Abro la puerta");
+    // El DM recuerda el secreto en su historial, pero el pedido nuevo es solo el público.
+    const delPublico = (peticiones[2] as { messages: { content: unknown }[] }).messages
+      .map((m) => JSON.stringify(m.content))
+      .filter((c) => c.includes("Abro la puerta"));
+    expect(delPublico).toHaveLength(1);
+    expect(delPublico[0]).not.toContain("Me guardo la gema");
+    const respuestas = await db()`select contenido, destinatario_id is not null as secreto from mensaje
+      where campania_id = ${campania} and autor_tipo = 'dm' order by created_at`;
+    expect(respuestas.map((r) => [r.contenido, r.secreto])).toEqual([
+      ["Nadie te ve guardarla.", true],
+      ["La puerta cruje.", false],
+    ]);
+
+    // Ana ve el objeto y su tirada pendiente; Beto, nada de eso.
+    const deAna = (await verMesa(jugadores[0]!, codigo))!;
+    const deBeto = (await verMesa(jugadores[1]!, codigo))!;
+    expect(deAna.tiradas.map((t) => t.texto)).toContain(`${ana} recibió Gema roja`);
+    expect(deAna.pendientes).toHaveLength(1);
+    expect(deBeto.tiradas.map((t) => t.texto).join()).not.toContain("Gema");
+    expect(deBeto.pendientes).toEqual([]);
+    expect(deBeto.mensajes.map((m) => m.contenido)).toEqual(["Abro la puerta", "La puerta cruje."]);
+    await db()`update tirada set estado = 'cancelada' where campania_id = ${campania}`;
+  });
+
+  it("votación: votan todos, se cierra sola y el DM recibe el resultado; el DM puede cerrarla antes", async () => {
+    const abrir = respuestaHerramientas({
+      id: "toolu_v1",
+      nombre: "abrir_votacion",
+      input: { pregunta: "¿Entramos a la cripta?", opciones: ["Sí", "No"] },
+    });
+    const { llm, peticiones } = crearLlmFalso([
+      abrir,
+      respuestaTexto("Voten."),
+      respuestaTexto("Entran a la cripta."),
+      respuestaHerramientas({
+        id: "toolu_v2",
+        nombre: "abrir_votacion",
+        input: { pregunta: "¿Descansamos?", opciones: ["Sí", "No", "Turnos"] },
+      }),
+      respuestaTexto("Voten otra vez."),
+      respuestaHerramientas({ id: "toolu_v3", nombre: "cerrar_votacion", input: {} }),
+      respuestaTexto("Descansan por turnos."),
+    ]);
+    await enviarMensaje(jugadores[0]!, codigo, "¿Entramos?");
+    await procesarMesa(llm, campania, opciones);
+    await expect(votar(jugadores[0]!, codigo, 5)).rejects.toThrow(/no existe/);
+
+    for (const [i, id] of jugadores.slice(0, 5).entries())
+      expect(await votar(id, codigo, i === 4 ? 1 : 0)).toMatchObject({ cerrada: false });
+    await votar(jugadores[4]!, codigo, 0); // cambia su voto
+    const v = (await verMesa(jugadores[0]!, codigo))!.votacion!;
+    expect(v).toMatchObject({
+      pregunta: "¿Entramos a la cripta?",
+      miVoto: 0,
+      faltan: [`${NOMBRES[5]} la valiente`],
+    });
+    expect(v.opciones.map((o) => o.votos.length)).toEqual([5, 0]);
+
+    expect(await votar(jugadores[5]!, codigo, 1)).toMatchObject({ cerrada: true });
+    expect((await verMesa(jugadores[0]!, codigo))!.votacion).toBeNull();
+    await expect(votar(jugadores[0]!, codigo, 0)).rejects.toThrow(/ya se cerró/);
+    expect(await procesarMesa(llm, campania, opciones)).toBe(1);
+    expect(JSON.stringify((peticiones[2] as { messages: unknown }).messages)).toContain(
+      "Mesa: Votación «¿Entramos a la cripta?»: ganó «Sí» con 5 de 6 votos",
+    );
+
+    // La segunda la cierra el DM con un solo voto: el resultado vuelve como herramienta, sin otro turno.
+    await enviarMensaje(jugadores[0]!, codigo, "¿Descansamos?");
+    await procesarMesa(llm, campania, opciones);
+    await votar(jugadores[1]!, codigo, 2);
+    await enviarMensaje(jugadores[0]!, codigo, "Caro no contesta, decidí vos");
+    expect(await procesarMesa(llm, campania, opciones)).toBe(1);
+    const cierre = JSON.stringify((peticiones[6] as { messages: unknown }).messages);
+    expect(cierre).toContain("ganó «Turnos» con 1 de 1 votos");
+    expect(cierre).toContain("No votaron: Ana la valiente, Caro la valiente");
+    const sueltos =
+      await db()`select count(*) from mensaje where campania_id = ${campania} and turno_id is null`;
+    expect(Number(sueltos[0]!.count)).toBe(0);
+
+    // También la puede abrir un jugador; mientras hay una abierta, no se abre otra.
+    await proponerVotacion(jugadores[2]!, codigo, "¿Quién guarda el mapa?", ["Ana", "Beto"]);
+    await expect(proponerVotacion(jugadores[3]!, codigo, "¿Otra?", ["a", "b"])).rejects.toThrow(
+      /Ya hay una votación abierta/,
+    );
+    const mesa = (await verMesa(jugadores[0]!, codigo))!;
+    expect(mesa.votacion?.pregunta).toBe("¿Quién guarda el mapa?");
+    expect(mesa.tiradas[0]!.texto).toMatch(/propuso una votación: ¿Quién guarda el mapa\?$/);
+    await db()`delete from votacion where campania_id = ${campania}`;
+  });
+
+  it("al volver después de una pausa larga empieza otra sesión con «Anteriormente en…», y la crónica la cuenta", async () => {
+    const { llm, peticiones } = crearLlmFalso([
+      respuestaTexto("Llegan al pueblo."),
+      { objeto: { resumen: "El grupo llegó al pueblo." } },
+      { objeto: { texto: "La última vez, el grupo llegó al pueblo de noche." } },
+      respuestaTexto("Amanece en el pueblo."),
+      respuestaTexto("Siguen."),
+    ]);
+    await enviarMensaje(jugadores[0]!, codigo, "Vamos al pueblo");
+    await procesarMesa(llm, campania, opciones);
+    await db()`update mensaje set created_at = created_at - interval '5 hours' where campania_id = ${campania}`;
+
+    await enviarMensaje(jugadores[0]!, codigo, "Volvimos");
+    await procesarMesa(llm, campania, opciones);
+    const sesiones = await db()`select numero, resumen, terminada_en is not null as cerrada from sesion
+      where campania_id = ${campania} order by numero`;
+    expect(sesiones).toEqual([
+      { numero: 1, resumen: "La última vez, el grupo llegó al pueblo de noche.", cerrada: true },
+      { numero: 2, resumen: null, cerrada: false },
+    ]);
+    const dm = (await verMesa(jugadores[1]!, codigo))!.mensajes.filter((m) => m.autor === "dm");
+    expect(dm.map((m) => m.contenido)).toEqual([
+      "Llegan al pueblo.",
+      ["Anteriormente en La mesa…", "", "La última vez, el grupo llegó al pueblo de noche."].join("\n"),
+      "Amanece en el pueblo.",
+    ]);
+    // El DM recuerda la sesión cerrada por su resumen.
+    expect(JSON.stringify(peticiones[3])).toContain(
+      "Sesión 1: La última vez, el grupo llegó al pueblo de noche.",
+    );
+
+    // Seguir jugando enseguida no abre otra.
+    await enviarMensaje(jugadores[0]!, codigo, "Seguimos");
+    await procesarMesa(llm, campania, opciones);
+    expect(await db()`select count(*)::int as n from sesion where campania_id = ${campania}`).toEqual([
+      { n: 2 },
+    ]);
+
+    const cronica = (await verCronica(jugadores[1]!, codigo))!;
+    expect(cronica.sesiones.map((s) => [s.numero, s.resumen, s.escenas])).toEqual([
+      [
+        1,
+        "La última vez, el grupo llegó al pueblo de noche.",
+        [{ titulo: "El comienzo", resumen: "El grupo llegó al pueblo." }],
+      ],
+      [2, null, [{ titulo: "El comienzo", resumen: null }]],
+    ]);
+    expect(await verCronica(crypto.randomUUID(), codigo)).toBeNull();
+    await db()`delete from sesion where campania_id = ${campania}`;
   });
 
   it("un turno colgado sin latido se libera solo y la mesa sigue", async () => {

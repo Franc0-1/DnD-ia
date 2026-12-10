@@ -185,6 +185,110 @@ export const CLASES_INICIALES: Record<Clase, DatosClase> = {
   },
 };
 
+/** Arma inicial: nombre, dado, tipo de daño y con qué atributo pega ("fino": el mejor entre Fuerza y Destreza). */
+type Arma = [string, string, string, "fue" | "des" | "fino"];
+/**
+ * Equipo inicial del SRD 5.1 de cada clase (la opción que coincide con la armadura de CLASES_INICIALES).
+ * shortcut: sin el equipo del trasfondo ni las opciones de la clase; el jugador las cambia charlando con el DM.
+ */
+const EQUIPO_INICIAL: Record<Clase, { armas: Arma[]; resto: string[] }> = {
+  barbaro: {
+    armas: [
+      ["Gran hacha", "1d12", "cortante", "fue"],
+      ["Hacha de mano (2, arrojadizas)", "1d6", "cortante", "fue"],
+    ],
+    resto: ["4 jabalinas", "Paquete de explorador"],
+  },
+  bardo: {
+    armas: [
+      ["Estoque", "1d8", "perforante", "fino"],
+      ["Daga", "1d4", "perforante", "fino"],
+    ],
+    resto: ["Armadura de cuero", "Laúd", "Paquete de diplomático"],
+  },
+  brujo: {
+    armas: [
+      ["Ballesta ligera (20 virotes)", "1d8", "perforante", "des"],
+      ["Daga (2)", "1d4", "perforante", "fino"],
+    ],
+    resto: ["Armadura de cuero", "Canalizador arcano", "Paquete de erudito"],
+  },
+  clerigo: {
+    armas: [
+      ["Maza", "1d6", "contundente", "fue"],
+      ["Ballesta ligera (20 virotes)", "1d8", "perforante", "des"],
+    ],
+    resto: ["Cota de escamas", "Escudo", "Símbolo sagrado", "Paquete de sacerdote"],
+  },
+  druida: {
+    armas: [["Cimitarra", "1d6", "cortante", "fino"]],
+    resto: ["Escudo de madera", "Armadura de cuero", "Foco druídico", "Paquete de explorador"],
+  },
+  explorador: {
+    armas: [
+      ["Espada corta (2)", "1d6", "perforante", "fino"],
+      ["Arco largo (20 flechas)", "1d8", "perforante", "des"],
+    ],
+    resto: ["Cota de escamas", "Paquete de explorador"],
+  },
+  guerrero: {
+    armas: [
+      ["Espada larga", "1d8", "cortante", "fue"],
+      ["Ballesta ligera (20 virotes)", "1d8", "perforante", "des"],
+    ],
+    resto: ["Cota de malla", "Escudo", "Paquete de explorador"],
+  },
+  hechicero: {
+    armas: [
+      ["Ballesta ligera (20 virotes)", "1d8", "perforante", "des"],
+      ["Daga (2)", "1d4", "perforante", "fino"],
+    ],
+    resto: ["Bolsa de componentes", "Paquete de explorador"],
+  },
+  mago: {
+    armas: [
+      ["Bastón", "1d6", "contundente", "fue"],
+      ["Daga", "1d4", "perforante", "fino"],
+    ],
+    resto: ["Libro de conjuros", "Bolsa de componentes", "Paquete de erudito"],
+  },
+  monje: {
+    armas: [
+      ["Espada corta", "1d6", "perforante", "fino"],
+      ["Dardos (10)", "1d4", "perforante", "fino"],
+    ],
+    resto: ["Paquete de explorador"],
+  },
+  paladin: {
+    armas: [
+      ["Espada larga", "1d8", "cortante", "fue"],
+      ["Jabalina (5)", "1d6", "perforante", "fue"],
+    ],
+    resto: ["Cota de malla", "Escudo", "Símbolo sagrado", "Paquete de sacerdote"],
+  },
+  picaro: {
+    armas: [
+      ["Estoque", "1d8", "perforante", "fino"],
+      ["Arco corto (20 flechas)", "1d6", "perforante", "des"],
+    ],
+    resto: ["Armadura de cuero", "Herramientas de ladrón", "Paquete de ladrón"],
+  },
+};
+
+/**
+ * Conjuros que elige cada clase lanzadora en el nivel 1 (SRD 5.1): trucos y conjuros de nivel 1.
+ * Clérigo y druida preparan su modificador de Sabiduría + 1 (mínimo 1); el mago anota 6 en su libro.
+ * shortcut: no se valida que cada nombre sea un conjuro de la lista de su clase; cuando se cargue el catálogo, validarlo.
+ */
+export const CONJUROS_INICIALES: Partial<Record<Clase, { trucos: number; conjuros: number | "sab" }>> = {
+  bardo: { trucos: 2, conjuros: 4 },
+  brujo: { trucos: 2, conjuros: 2 },
+  clerigo: { trucos: 3, conjuros: "sab" },
+  druida: { trucos: 2, conjuros: "sab" },
+  hechicero: { trucos: 4, conjuros: 2 },
+  mago: { trucos: 3, conjuros: 6 },
+};
+
 export interface EleccionNivel1 {
   raza: Raza;
   clase: Clase;
@@ -193,6 +297,8 @@ export interface EleccionNivel1 {
   habilidadesClase: string[];
   /** El trasfondo da dos habilidades cualesquiera que no se repitan. */
   habilidadesTrasfondo: string[];
+  trucos?: string[];
+  conjuros?: string[];
 }
 
 const nombres = (hs: readonly string[]) =>
@@ -235,8 +341,29 @@ export function crearNivel1(e: EleccionNivel1) {
   const ca = clase.sinArmadura
     ? 10 + mod("des") + mod(clase.sinArmadura)
     : claseArmadura({ armadura: clase.armadura, modDes: mod("des"), escudo: clase.escudo });
+  const magia = CONJUROS_INICIALES[e.clase];
+  const trucos = [...new Set(e.trucos ?? [])];
+  const conjuros = [...new Set(e.conjuros ?? [])];
+  const cuantos = magia && (magia.conjuros === "sab" ? Math.max(1, mod("sab") + 1) : magia.conjuros);
+  if (trucos.length !== (magia?.trucos ?? 0) || conjuros.length !== (cuantos ?? 0))
+    throw new ErrorReglas(
+      magia
+        ? `Un ${e.clase} empieza con ${magia.trucos} trucos y ${cuantos} conjuros de nivel 1 distintos, de su lista.`
+        : `Un ${e.clase} no lanza conjuros en el nivel 1: trucos y conjuros van vacíos.`,
+    );
+
+  const { armas, resto } = EQUIPO_INICIAL[e.clase];
+  // Todas las clases son competentes con sus armas iniciales: bono = atributo + 2 en nivel 1.
+  const ataques = armas.map(([nombre, dado, tipo, atributo]) => {
+    const m = atributo === "fino" ? Math.max(mod("fue"), mod("des")) : mod(atributo);
+    const s = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
+    return `${nombre}: ${s(m + 2)}, ${dado}${m === 0 ? "" : s(m)} ${tipo}`;
+  });
   return {
     atributos,
+    equipo: [...armas.map(([nombre]) => nombre), ...resto],
+    ataques,
+    conjuros: [...trucos.map((t) => `${t} (truco)`), ...conjuros],
     pvMax: pvMaximos(e.clase, 1, mod("con")),
     ca,
     velocidad: raza.velocidad,

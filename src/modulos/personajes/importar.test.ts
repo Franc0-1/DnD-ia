@@ -79,6 +79,10 @@ const franco = {
   AtkBonus3: "+3",
   Damage3: "1 contundente",
   Copper: "12",
+  Equipment: ["Espadas Duales.", "Daga.", "", "Una cuerda"].join("\n"),
+  AttacksSpellsMisc: "Cantico elfo: Luz",
+  Spells1014: "Luz",
+  "Spells 1015": "",
 };
 const competenciasFranco = [
   "STRsavePROF",
@@ -117,6 +121,16 @@ describe("importar la hoja de Franco", async () => {
       "habilidad:persuasion",
       "habilidad:supervivencia",
     ]);
+    expect(borrador).toMatchObject({
+      equipo: ["Espadas Duales.", "Daga.", "Una cuerda"],
+      ataques: [
+        "Espada Larga: +5, 1d8+3 corte",
+        "Arco Largo: +5, 1d8+3 perfo.",
+        "Ataque desarmado: +3, 1 contundente",
+        "Cantico elfo: Luz",
+      ],
+      conjuros: ["Luz"],
+    });
   });
 
   it("marca la CA y los ataques que no cuadran", () => {

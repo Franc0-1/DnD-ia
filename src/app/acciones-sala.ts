@@ -7,12 +7,14 @@ import {
   codigoSala,
   crearSala,
   ErrorSala,
+  gestionarCampania,
   guardarPerfil,
   nombreJugador,
   nuevaSala,
   unirseASala,
 } from "@/modulos/campania";
-import { entrarComoJugador } from "@/modulos/db";
+import { entrarComoJugador, idJugador } from "@/modulos/db";
+import { revalidatePath } from "next/cache";
 import { llmDelDm, prepararMundo } from "@/modulos/dm";
 
 export type EstadoFormulario = { error: string } | null;
@@ -62,4 +64,21 @@ export async function unirseAccion(_anterior: EstadoFormulario, form: FormData):
     throw e;
   }
   redirect(`/sala/${datos.data.codigo}`);
+}
+
+/** Archivar, reactivar o borrar una campaña desde el inicio (solo quien la creó). */
+export async function gestionarCampaniaAccion(codigo: unknown, accion: unknown): Promise<EstadoFormulario> {
+  const sala = codigoSala.safeParse(codigo);
+  const que = z.enum(["archivar", "reactivar", "borrar"]).safeParse(accion);
+  if (!sala.success || !que.success) return { error: "No se pudo cambiar la campaña." };
+  const id = await idJugador();
+  if (!id) return { error: "Tu sesión se cerró: volvé a entrar." };
+  try {
+    await gestionarCampania(id, sala.data, que.data);
+  } catch (e) {
+    if (e instanceof ErrorSala) return { error: e.message };
+    throw e;
+  }
+  revalidatePath("/");
+  return null;
 }

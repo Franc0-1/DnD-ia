@@ -13,3 +13,5 @@ export * from "./descansos";
 export * from "./armaduras";
 export * from "./textos";
 export * from "./creacion";
+export * from "./monedas";
+export * from "./botin";

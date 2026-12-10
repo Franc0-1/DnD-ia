@@ -2,7 +2,11 @@ import "server-only";
 import { db } from "@/modulos/db";
 import { verHoja } from "@/modulos/personajes";
 import { verCombate } from "./combate";
+import { nivelReputacion, signo, textoPedido, type Pedido } from "./herramienta";
 import { sugerirAcciones, type Sugerencia } from "./sugerencias";
+import { votacionAbierta } from "./votaciones";
+import { tiendasAbiertas } from "./tienda";
+import { enCobre, textoMonedas, textoPrecio } from "@/modulos/reglas";
 
 const MENSAJES = 50;
 const TIRADAS = 15;
@@ -40,7 +44,46 @@ export interface Mesa {
   } | null;
   /** Ideas de qué hacer, desde la ficha del jugador. En combate, solo en su turno. */
   sugerencias: Sugerencia[];
+  /** Tiradas que pidió el DM y nadie tiró todavía. `mia`: la tira este jugador. */
+  pendientes: { personaje: string; texto: string; mia: boolean; conInspiracion: boolean }[];
+  /** El personaje de este jugador tiene inspiración para gastar. */
+  inspiracion: boolean;
+  /** PNJ que conoció el grupo, del último trato al primero. */
+  pnj: { nombre: string; descripcion: string; actitud: string; vivo: boolean; faccion: string | null }[];
+  /** La misión personal activa del personaje de este jugador (nadie más la ve). */
+  misionesPersonales: {
+    titulo: string;
+    descripcion: string | null;
+    estado: "activa" | "completada" | "fallida";
+  }[];
+  /** Las monedas del personaje de este jugador, en texto ("12 po, 3 pp"). */
+  monedas: string | null;
+  /** Tiendas abiertas, con lo que vende cada una y si te alcanza. */
+  tiendas: {
+    pnjId: string;
+    mercader: string;
+    objetos: { id: string; nombre: string; precio: string; stock: number; alcanza: boolean }[];
+  }[];
+  /** Con una tienda abierta: lo que lleva y se puede vender, a la mitad de su precio. */
+  vendibles: { id: string; nombre: string; cantidad: number; paga: string }[];
+  /** La votación abierta: cada opción con quién la votó, tu voto y quién falta. */
+  votacion: {
+    pregunta: string;
+    opciones: { texto: string; votos: string[] }[];
+    miVoto: number | null;
+    faltan: string[];
+  } | null;
+  /** Facciones que conocen, con su reputación (-100 a 100) y lo que significa. */
+  facciones: { nombre: string; descripcion: string; reputacion: number; nivel: string }[];
 }
+
+const ACTITUD: Record<string, string> = {
+  hostil: "hostil con el grupo",
+  desconfiado: "desconfía del grupo",
+  neutral: "neutral con el grupo",
+  amistoso: "amigable con el grupo",
+  aliado: "aliado del grupo",
+};
 
 type Datos = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- jsonb escrito por el propio servidor
 
@@ -54,10 +97,16 @@ export function describirEvento(
   switch (tipo) {
     case "tirada":
       return {
-        texto: `${actor} tiró ${d.nombre}: ${d.total} (dado ${d.d20}, ${signo(d.bono)})`,
+        texto: d.inspiracion
+          ? `${actor} tiró ${d.nombre}: ${d.total} (dados ${d.d20.join(" y ")}, ${signo(d.bono)}) · con inspiración`
+          : `${actor} tiró ${d.nombre}: ${d.total} (dado ${d.d20}, ${signo(d.bono)})`,
         exito: null,
       };
+    case "tiro":
+      return { texto: d.texto, exito: d.exito };
     case "pedir_tirada":
+      // Ahora la tira el jugador (evento "tiro"); las de antes del cambio las tiraba el servidor en el acto.
+      if (r.pendiente) return null;
       return {
         texto: `${r.personaje} tiró ${r.tirada}: ${r.total} contra ${r.cd} (dado ${r.d20}, ${signo(r.bono)}) · ${r.exito ? "le salió" : "no le salió"}`,
         exito: r.exito,
@@ -69,21 +118,70 @@ export function describirEvento(
       };
     case "curar":
       return { texto: `${r.personaje} recuperó ${r.curado} PV · tiene ${r.pv} de ${r.pvMax}`, exito: null };
+    case "anotar_pnj":
+      if (r.nuevo) return { texto: `Conocieron a ${r.pnj}: ${ACTITUD[r.actitud]}`, exito: null };
+      if (r.vivo === false) return null;
+      return r.antes !== r.actitud
+        ? { texto: `${r.pnj} ahora está ${ACTITUD[r.actitud]}`, exito: null }
+        : null;
+    case "dar_objeto":
+      return {
+        texto: `${r.personaje} recibió ${r.objeto}${r.recibio > 1 ? ` (x${r.recibio})` : ""}`,
+        exito: null,
+      };
+    case "quitar_objeto":
+      return {
+        texto: `${r.personaje} ya no tiene ${r.objeto}${r.quedan > 0 ? ` (le quedan ${r.quedan})` : ""}`,
+        exito: null,
+      };
+    case "anotar_faccion":
+      if (r.cambio === 0)
+        return r.nueva ? { texto: `Conocieron a ${r.faccion}: ${r.nivel}`, exito: null } : null;
+      return {
+        texto: `${r.faccion} ${signo(r.cambio)} de reputación${r.motivo ? ` (${r.motivo})` : ""} · ${r.nivel}`,
+        exito: r.cambio > 0,
+      };
+    case "compra":
+      return { texto: d.texto, exito: null };
+    case "pocion":
+      return { texto: d.texto, exito: true };
+    case "dar_monedas":
+      return r.cobro
+        ? { texto: `${r.personaje} pagó ${r.cambio} (${r.motivo})`, exito: null }
+        : { texto: `${r.personaje} recibió ${r.cambio} (${r.motivo})`, exito: true };
+    case "tirar_botin":
+      return {
+        texto: `${r.personaje} encontró ${r.monedas}${r.objeto ? ` y ${r.objeto} (${r.rareza}): ${r.efecto}` : ""}`,
+        exito: true,
+      };
+    case "abrir_tienda":
+      return { texto: `${r.mercader} abrió su tienda`, exito: null };
+    case "abrir_votacion":
+      return { texto: `El DM abrió una votación: ${r.pregunta}`, exito: null };
+    case "dar_inspiracion":
+      return { texto: `${r.personaje} ganó inspiración: ${r.motivo}`, exito: true };
+    case "mision_personal":
+      // El título es solo para su jugador: el registro dice que cambió, no cuál es.
+      if (r.estado === "completada")
+        return { texto: `${r.personaje} cumplió su misión personal`, exito: true };
+      if (r.estado === "fallida") return { texto: `${r.personaje} perdió su misión personal`, exito: false };
+      return r.nueva ? { texto: `${r.personaje} tiene una misión personal nueva`, exito: null } : null;
     case "tirar_dados":
       return { texto: `El DM tiró ${r.expresion} (${r.motivo}): ${r.total}`, exito: null };
     default:
-      return null;
+      // Lo que hacen los jugadores desde su panel (proponer una votación) ya trae su texto.
+      return typeof d.texto === "string" ? { texto: d.texto, exito: null } : null;
   }
 }
-
-const signo = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
 
 /** Lo que ve un jugador en la mesa. null si no es miembro de la sala. */
 export async function verMesa(perfilId: string, codigoSala: string): Promise<Mesa | null> {
   const sql = db();
   const [c] = await sql`select c.id, c.nombre, c.codigo_sala, s.biblia->>'premisa' as premisa,
       (select pj.id from personaje pj where pj.campania_id = c.id and pj.perfil_id = ${perfilId}
-        and pj.estado <> 'muerto') as personaje_id
+        and pj.estado <> 'muerto') as personaje_id,
+      coalesce((select pj.inspiracion from personaje pj where pj.campania_id = c.id and pj.perfil_id = ${perfilId}
+        and pj.estado <> 'muerto'), false) as inspiracion
     from campania c
     join miembro m on m.campania_id = c.id and m.perfil_id = ${perfilId}
     left join campania_secreto s on s.campania_id = c.id
@@ -92,6 +190,10 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
 
   const [mision] = await sql`select titulo, descripcion from mision
     where campania_id = ${c.id} and tipo = 'principal' and estado = 'activa' order by created_at desc limit 1`;
+  // Las activas primero; después las cerradas, como historial.
+  const misionesPersonales = await sql`select titulo, descripcion, estado from mision
+    where personaje_id = ${c.personaje_id ?? null} and tipo = 'personal'
+    order by estado = 'activa' desc, updated_at desc`;
   const [escena] = await sql`select e.titulo from escena e join sesion s on s.id = e.sesion_id
     where s.campania_id = ${c.id} order by s.numero desc, e.orden desc limit 1`;
   // Los secretos de otros no salen de la base: la misma regla que la policy mensaje_ver.
@@ -104,9 +206,30 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
   const eventos = await sql`select e.id, e.tipo, pj.nombre as actor, e.datos from evento e
     left join personaje pj on pj.id::text = e.actor
     where e.campania_id = ${c.id}
-      and e.tipo in ('tirada', 'pedir_tirada', 'aplicar_danio', 'curar', 'tirar_dados')
+      and (e.datos->>'para' is null or e.datos->>'para' = ${c.personaje_id ?? ""})
+      and e.tipo in ('tirada', 'tiro', 'pedir_tirada', 'aplicar_danio', 'curar', 'tirar_dados', 'anotar_pnj', 'anotar_faccion', 'mision_personal', 'dar_inspiracion', 'abrir_votacion', 'compra', 'pocion', 'aviso', 'dar_monedas', 'abrir_tienda', 'tirar_botin', 'dar_objeto', 'quitar_objeto')
     order by e.created_at desc limit ${TIRADAS}`;
-  const [turno] = await sql`select 1 from turno where campania_id = ${c.id} and estado = 'en_curso'`;
+  const pendientes = await sql`select t.datos, p.nombre, p.perfil_id = ${perfilId} as mia from tirada t
+    join personaje p on p.id = t.personaje_id
+    where t.campania_id = ${c.id} and t.estado = 'pendiente'
+      and (t.datos->>'para' is null or p.perfil_id = ${perfilId}) order by t.created_at`;
+  const pnj = await sql`select n.nombre, n.descripcion, n.actitud, n.vivo, f.nombre as faccion from pnj n
+    left join faccion f on f.id = n.faccion_id
+    where n.campania_id = ${c.id} order by n.updated_at desc`;
+  const facciones = await sql`select nombre, descripcion, reputacion from faccion
+    where campania_id = ${c.id} order by updated_at desc`;
+  const votacion = await votacionAbierta(sql, c.id);
+  const tiendas = await tiendasAbiertas(sql, c.id);
+  const vendibles =
+    tiendas.length > 0 && c.personaje_id
+      ? await sql`select o.id, o.nombre, i.cantidad, o.precio_pc / 2 as paga from inventario i
+          join objeto o on o.id = i.objeto_id
+          where i.personaje_id = ${c.personaje_id} and o.precio_pc >= 2 order by o.nombre`
+      : [];
+  // Un turno secreto (lo que alguien le dijo al DM en secreto) no se anuncia a los demás.
+  const [turno] = await sql`select 1 from turno t where t.campania_id = ${c.id} and t.estado = 'en_curso'
+    and not exists (select 1 from mensaje m where m.turno_id = t.id and m.destinatario_id is not null
+      and m.destinatario_id is distinct from ${c.personaje_id})`;
   const combate = await verCombate(c.id);
   const hoja = c.personaje_id ? await verHoja(perfilId, codigoSala) : null;
   const objetos = hoja
@@ -122,6 +245,11 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
     mision: mision
       ? { titulo: mision.titulo, descripcion: mision.descripcion }
       : { titulo: "La aventura está por empezar", descripcion: c.premisa },
+    misionesPersonales: misionesPersonales.map((m) => ({
+      titulo: m.titulo,
+      descripcion: m.descripcion,
+      estado: m.estado,
+    })),
     escena: escena?.titulo ?? null,
     mensajes: mensajes.reverse().map((m) => ({
       id: m.id,
@@ -158,5 +286,50 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
           combate,
         )
       : [],
+    pendientes: pendientes.map((t) => ({
+      personaje: t.nombre,
+      texto: textoPedido(t.datos as Pedido),
+      mia: t.mia,
+      // Inspiración: solo para pruebas y ataques propios que no tengan ya ventaja.
+      conInspiracion: t.mia && c.inspiracion && t.datos.tipo !== "danio" && t.datos.modo !== "ventaja",
+    })),
+    inspiracion: c.inspiracion,
+    monedas: hoja ? textoMonedas(hoja.monedas) : null,
+    tiendas: tiendas.map((t) => ({
+      pnjId: t.pnjId,
+      mercader: t.mercader,
+      objetos: t.objetos.map((o) => ({
+        id: o.objeto_id,
+        nombre: o.nombre,
+        precio: textoPrecio(o.precio_pc),
+        stock: o.stock,
+        alcanza: hoja !== null && enCobre(hoja.monedas) >= o.precio_pc,
+      })),
+    })),
+    vendibles: vendibles.map((v) => ({
+      id: v.id,
+      nombre: v.nombre,
+      cantidad: v.cantidad,
+      paga: textoPrecio(v.paga),
+    })),
+    votacion: votacion && {
+      pregunta: votacion.pregunta,
+      opciones: votacion.opciones,
+      miVoto: votacion.votos.find((v) => v.personaje_id === c.personaje_id)?.opcion ?? null,
+      faltan: votacion.faltan,
+    },
+    pnj: pnj.map((n) => ({
+      nombre: n.nombre,
+      descripcion: n.descripcion,
+      actitud: n.vivo ? ACTITUD[n.actitud]! : "murió",
+      vivo: n.vivo,
+      faccion: n.faccion,
+    })),
+    facciones: facciones.map((f) => ({
+      nombre: f.nombre,
+      descripcion: f.descripcion ?? "",
+      reputacion: f.reputacion,
+      nivel: nivelReputacion(f.reputacion),
+    })),
   };
 }

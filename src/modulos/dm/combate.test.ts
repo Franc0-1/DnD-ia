@@ -6,7 +6,7 @@ import { db } from "@/modulos/db";
 import { guardarPersonaje, type Borrador } from "@/modulos/personajes";
 import { crearRng } from "@/modulos/reglas";
 import { pvAproximado, verCombate } from "./combate";
-import { ejecutarHerramienta, verMesa } from "./index";
+import { ejecutarHerramienta, tirarPedida, verMesa } from "./index";
 
 describe("vida aproximada de los enemigos", () => {
   it("ileso, herido, muy herido y caído", () => {
@@ -35,6 +35,9 @@ const ficha = (nombre: string, pv = 12): Borrador => ({
   velocidad: 30,
   competencias: [],
   rasgos: [],
+  equipo: [],
+  ataques: [],
+  conjuros: [],
   monedas: { cobre: 0, plata: 0, electro: 0, oro: 0, platino: 0 },
   historia: "",
   inspiracion: false,
@@ -97,8 +100,12 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
       (await herramienta(campania, "iniciar_combate", { enemigos: [{ monstruo: "lobo" }] })).texto,
     ).toMatch(/Ya hay un combate/);
 
-    // Lo que haría el DM: el que tiene el turno ataca al primer goblin en pie y pasa el turno.
+    // Lo que haría el DM: el que tiene el turno ataca al primer goblin en pie, su jugador tira el ataque
+    // (y el daño si pega), y el DM pasa el turno.
+    const pendiente = async () =>
+      (await db()`select tipo from tirada where campania_id = ${campania} and estado = 'pendiente'`)[0]?.tipo;
     let estado = inicio.datos;
+    let ganaron = false;
     for (let vuelta = 0; !estado.fin && vuelta < 100; vuelta++) {
       const combate = (await verCombate(campania))!;
       expect(combate.turnoDe).toBe(estado.turno_de);
@@ -109,9 +116,13 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
         { atacante: estado.turno_de, objetivo: objetivo.nombre, bono: 5, dados: "1d8+3", tipo: "cortante" },
         rng,
       );
-      expect(golpe.error).toBe(false);
-      if (golpe.datos.fin) {
-        estado = golpe.datos;
+      expect(golpe.datos).toMatchObject({ pendiente: true, tirada: `ataque a ${objetivo.nombre} (d20+5)` });
+      const jugador = jugadores[NOMBRES.indexOf(estado.turno_de)]!;
+      expect(await tirarPedida(jugador, codigo, rng)).not.toHaveProperty("aviso");
+      if ((await pendiente()) === "danio") await tirarPedida(jugador, codigo, rng);
+      expect(await pendiente()).toBeUndefined();
+      if (!(await verCombate(campania))) {
+        ganaron = true;
         break;
       }
       const paso = await herramienta(campania, "pasar_turno", {}, rng);
@@ -119,7 +130,10 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
       estado = paso.datos;
     }
 
-    expect(estado.fin).toEqual({ resultado: "victoria", xp_por_personaje: 33 });
+    expect(ganaron).toBe(true);
+    const [ultimo] = await db()`select datos from evento where campania_id = ${campania} and tipo = 'tiro'
+      order by created_at desc limit 1`;
+    expect(ultimo!.datos.texto).toMatch(/· cae · ¡Ganaron el combate! 33 XP cada uno$/);
     expect(await verCombate(campania)).toBeNull();
     const xp = await db()`select xp from personaje where campania_id = ${campania} and estado <> 'muerto'`;
     expect(xp.every((p) => p.xp === 33)).toBe(true);

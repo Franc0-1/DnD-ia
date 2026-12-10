@@ -16,6 +16,9 @@ describe("crear un personaje de nivel 1", () => {
       pvMax: 11, // d10 + Con +1
       ca: 16, // cota de escamas 14 + Des (máx. 2)
       velocidad: 30,
+      equipo: ["Espada corta (2)", "Arco largo (20 flechas)", "Cota de escamas", "Paquete de explorador"],
+      ataques: ["Espada corta (2): +5, 1d6+3 perforante", "Arco largo (20 flechas): +5, 1d8+3 perforante"],
+      conjuros: [],
       competencias: [
         "salvacion:fue",
         "salvacion:des",
@@ -48,6 +51,32 @@ describe("crear un personaje de nivel 1", () => {
     });
     expect(guerrero.ca).toBe(18);
     expect(guerrero.atributos.car).toBe(9);
+  });
+
+  it("los lanzadores eligen sus trucos y conjuros; el clérigo prepara Sabiduría + 1", () => {
+    const clerigo = {
+      ...exploradora,
+      raza: "enano" as const,
+      clase: "clerigo" as const,
+      habilidadesClase: ["medicina", "religion"],
+      habilidadesTrasfondo: ["sigilo", "historia"],
+    };
+    // Sab 14 + 1 del enano = 15: modificador +2, prepara 3.
+    const conMagia = crearNivel1({
+      ...clerigo,
+      trucos: ["Luz", "Llama sagrada", "Taumaturgia"],
+      conjuros: ["Curar heridas", "Bendición", "Escudo de fe"],
+    });
+    expect(conMagia.conjuros).toEqual([
+      "Luz (truco)",
+      "Llama sagrada (truco)",
+      "Taumaturgia (truco)",
+      "Curar heridas",
+      "Bendición",
+      "Escudo de fe",
+    ]);
+    expect(() => crearNivel1({ ...clerigo, trucos: ["Luz"], conjuros: [] })).toThrow(/3 trucos y 3 conjuros/);
+    expect(() => crearNivel1({ ...exploradora, trucos: ["Luz"] })).toThrow(/no lanza conjuros/);
   });
 
   it("rechaza lo que no es legal, explicando qué corregir", () => {

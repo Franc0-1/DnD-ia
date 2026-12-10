@@ -21,6 +21,9 @@ const franco: Borrador = {
   velocidad: 30,
   competencias: ["salvacion:fue", "habilidad:atletismo"],
   rasgos: ["Visión en la oscuridad"],
+  equipo: ["Daga", "Cuerda"],
+  ataques: ["Daga: +4, 1d4+2 perforante"],
+  conjuros: [],
   monedas: { cobre: 12, plata: 0, electro: 0, oro: 0, platino: 0 },
   historia: "Había una vez…",
   inspiracion: false,
@@ -53,7 +56,7 @@ describe.skipIf(!process.env.DATABASE_URL)("guardar personaje (base real)", () =
     });
 
     const filas = await db()`select p.nivel, p.pv_max, p.pv_actual, p.estado, p.alineamiento, p.trasfondo,
-        p.competencias, p.rasgos, p.mo_cobre, p.fue, p.origen, p.version
+        p.competencias, p.rasgos, p.equipo, p.ataques, p.mo_cobre, p.fue, p.origen, p.version
       from personaje p join campania c on c.id = p.campania_id
       where c.codigo_sala = ${codigo} and p.perfil_id = ${ana}`;
     expect(filas).toEqual([
@@ -66,6 +69,8 @@ describe.skipIf(!process.env.DATABASE_URL)("guardar personaje (base real)", () =
         trasfondo: "Noble",
         competencias: ["salvacion:fue", "habilidad:atletismo"],
         rasgos: ["Visión en la oscuridad"],
+        equipo: ["Daga", "Cuerda"],
+        ataques: ["Daga: +4, 1d4+2 perforante"],
         mo_cobre: 12,
         fue: 15,
         origen: "pdf",
@@ -103,5 +108,14 @@ describe.skipIf(!process.env.DATABASE_URL)("guardar personaje (base real)", () =
     await expect(
       tirarDesdeHoja(ajeno, salaDeAna, { tipo: "atributo", atributo: "fue" }, crearRng(1)),
     ).rejects.toThrow(ErrorImportacion);
+    // Con inspiración: dos dados, se queda con el mejor y la gasta; sin inspiración no se puede.
+    const fue = { tipo: "atributo", atributo: "fue" } as const;
+    await expect(tirarDesdeHoja(ana, salaDeAna, fue, crearRng(1), true)).rejects.toThrow(/inspiración/);
+    await db()`update personaje set inspiracion = true where id = ${hoja!.id}`;
+    expect((await verHoja(ana, salaDeAna))!.inspiracion).toBe(true);
+    const ventaja = await tirarDesdeHoja(ana, salaDeAna, fue, crearRng(1), true);
+    expect(ventaja.tirada.d20).toHaveLength(2);
+    expect(ventaja.tirada.natural).toBe(Math.max(...ventaja.tirada.d20));
+    expect((await verHoja(ana, salaDeAna))!.inspiracion).toBe(false);
   });
 });

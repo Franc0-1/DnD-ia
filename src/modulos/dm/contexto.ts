@@ -1,10 +1,23 @@
 import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
+import type { Row } from "postgres";
 import { z } from "zod";
 import { db } from "@/modulos/db";
 import type { Llm } from "@/modulos/ia";
 import { prepararMundo, type Biblia } from "./biblia";
 import { verCombate } from "./combate";
+import { monedasDe, nivelReputacion, signo } from "./herramienta";
+import {
+  ATRIBUTOS,
+  lineaAtaqueMagico,
+  textoMonedas,
+  textoPrecio,
+  type ArmaMagica,
+  type Atributo,
+} from "@/modulos/reglas";
+import { fichaDesdeFila, type Magia } from "@/modulos/personajes";
+import { votacionAbierta } from "./votaciones";
+import { tiendasAbiertas } from "./tienda";
 import { registrarUso } from "./uso";
 
 /**
@@ -27,13 +40,22 @@ Cómo narrar:
 - Contenido apto para todo público adolescente: violencia de aventura sí, crueldad gráfica o contenido sexual no.
 
 Mecánicas: nunca inventes un resultado de dados, usá siempre las herramientas.
-- Cuando el resultado de una acción es incierto, pedí una tirada con pedir_tirada (habilidad, atributo o salvación) y una CD: 10 fácil, 15 media, 20 difícil. Si no hay riesgo ni apuro, que salga bien sin tirar.
+- Los jugadores tiran sus propios dados desde su panel. Cuando el resultado de una acción es incierto, pedí una tirada con pedir_tirada (habilidad, atributo o salvación) y una CD: 10 fácil, 15 media, 20 difícil. Pedíselo en tu narración ("Tirá Atletismo") y terminá ahí, sin contar cómo sale: el resultado te llega en el turno siguiente como mensaje del jugador ("Tiré Atletismo: 17 contra 15 · éxito") y recién ahí lo narrás. Si no hay riesgo ni apuro, que salga bien sin tirar.
 - El daño y la curación se aplican con aplicar_danio y curar; el sistema lleva los PV y quién queda inconsciente.
-- Los objetos que encuentran o les dan van con dar_objeto. Las tiradas sueltas (un ataque de un monstruo, una tabla) con tirar_dados.
-- Anotá con registrar_hecho lo que convenga recordar más adelante: promesas, enemigos nuevos, secretos descubiertos.
+- Los objetos que encuentran, compran o les dan van con dar_objeto; lo que usan, gastan, venden o pierden, con quitar_objeto. Las tiradas sueltas (un ataque de un monstruo, una tabla) con tirar_dados.
+- Anotá con registrar_hecho lo que convenga recordar más adelante: promesas, enemigos nuevos, secretos descubiertos. Los hechos solo los ves vos: si algo que te dijeron en secreto importa a largo plazo, anotalo ahí diciendo de quién es el secreto, porque los mensajes secretos viejos se olvidan.
+- Si un jugador te habla "en secreto", respondele con mensaje_secreto y no cuentes en la narración lo que dijo o hizo, salvo lo que los demás puedan notar. Usá mensaje_secreto también para lo que percibe un solo personaje.
+- Premiá el buen rol con dar_inspiracion, cada tanto y con el motivo (el estado dice quién ya la tiene). Recordales que pueden gastarla para tirar con ventaja.
+- Después de un combate o al revisar un cofre, usá tirar_botin: el servidor decide qué encuentran. Los objetos mágicos traen su efecto entre corchetes en "Lleva". La CA, los ataques de las armas mágicas, las salvaciones y los atributos que ves ya los incluyen (no los sumes de nuevo); las pociones de curación las toma el jugador desde su ficha. Lo que depende de la situación (ventaja al esconderse, cargas de una varita) lo aplicás vos.
+- Las monedas son reales: cobrá lo que gastan (posada, sobornos, pasajes) y pagá recompensas con dar_monedas. Para vender algo, quitar_objeto y dar_monedas por la mitad de su precio. Cuando quieran comprar, abrí la tienda del mercader con abrir_tienda: compran solos desde su panel.
+- Cuando el grupo tiene que decidir algo entre todos y no se ponen de acuerdo, abrí una votación (abrir_votacion) y esperá el resultado, que te llega como mensaje de "Mesa". Si alguien no vota, cerrala con cerrar_votacion y seguí con lo que eligió la mayoría.
+- Cuando el grupo conoce, ayuda o perjudica a una facción (gremio, guardia, culto, pueblo), usá anotar_faccion: la primera vez con una descripción (y a sus PNJ, anotar_pnj con su facción), y cada vez que sus actos le importen, con el cambio de reputación y el motivo. Sus miembros los tratan según esa reputación: con una aliada consiguen ayuda y precios mejores; con una enemiga, puertas cerradas y emboscadas.
+- Cuando el grupo conoce o trata con un PNJ que importa, usá anotar_pnj: la primera vez con una descripción (sin sus secretos), y después cada vez que su actitud cambie o pase algo que deba recordar. Los PNJ que conocen aparecen en el estado: hacelos actuar según su actitud y sus recuerdos, y que mencionen lo que pasó ("La última vez me dejaron plantado").
 - Al empezar, y cada vez que el objetivo del grupo cambia, usá fijar_mision: es lo que los jugadores ven como misión actual.
+- Cada personaje tiene además su misión personal, salida de su historia: si el estado dice que no tiene, creásela con mision_personal en las primeras escenas, ligada a la aventura (un PNJ, una facción o un lugar de la campaña). Hacé que avance de vez en cuando con pistas para ese personaje (un mensaje_secreto viene bien) y, cuando la cumpla o la pierda, cerrala con mision_personal y premiá el logro con dar_inspiracion.
 - Cuando el grupo se va a otro lugar o pasa bastante tiempo, usá cambiar_escena: la escena anterior queda resumida en tu memoria.
-- Si empieza una pelea, usá iniciar_combate con monstruos del catálogo. En combate, resolvé solo la acción del personaje que tiene el turno (con atacar si ataca) y después usá pasar_turno: los enemigos juegan solos y te devuelve lo que hicieron, para que lo narres. Lo que intenten los demás espera a su turno.
+- Lo que lleva cada personaje, sus ataques y conjuros están en el estado: respetalo (no tiene lo que no figura ahí, salvo que lo consiga jugando) y usá esos ataques para el bono y los dados de atacar.
+- Si empieza una pelea, usá iniciar_combate con monstruos del catálogo. En combate, resolvé solo la acción del personaje que tiene el turno. Si ataca, usá atacar: el jugador tira el ataque y el daño desde su panel, así que pedíselo y terminá ahí; cuando te llegue su mensaje con el resultado ("Tiré ataque a…" si falló, "Tiré daño a…" si pegó), narralo y usá pasar_turno. Si hace otra cosa, resolvela y usá pasar_turno. pasar_turno hace jugar solos a los enemigos y te devuelve lo que hicieron, para que lo narres. Lo que intenten los demás espera a su turno.
 - Nunca digas los PV exactos de un enemigo: contá si está ileso, herido o muy herido. El combate termina solo cuando caen todos de un bando; si huyen o se rinden, usá terminar_combate.
 - Si una herramienta devuelve error, corregí el pedido o seguí narrando sin ella. No le muestres el error a los jugadores.
 
@@ -45,6 +67,11 @@ El mundo:
 // shortcut: cuenta turnos, no tokens; si una escena larga se acerca a 100K tokens, medir con count_tokens y cortar por tamaño.
 const MAX_TURNOS_HISTORIAL = 25;
 const MAX_HECHOS = 30;
+const MAX_PNJ = 15;
+const MAX_SECRETOS = 6; // por personaje: con 6 jugadores, un tope común borraba los de quien habla poco
+// La historia del PDF puede ser larga; al DM le alcanza con el principio para tejer su misión personal.
+const MAX_HISTORIA = 400;
+const recortar = (t: string, max: number) => (t.length > max ? `${t.slice(0, max).trimEnd()}…` : t);
 
 export interface Contexto {
   /** Capas 1 y 2: reglas, biblia y escenas resumidas. Cambia solo al cerrar una escena. */
@@ -59,6 +86,15 @@ const escenaActual = (campaniaId: string) => db()`select e.id, e.titulo from esc
   join sesion s on s.id = e.sesion_id where s.campania_id = ${campaniaId}
   order by s.numero desc, e.orden desc limit 1`;
 
+/** Los ataques de su hoja más los de sus armas mágicas, calculados con sus números (y su magia). */
+function ataquesCon(p: Row): string[] {
+  const armas: { nombre: string; arma: ArmaMagica }[] = p.armas_magicas;
+  if (armas.length === 0) return p.ataques;
+  const atributos = Object.fromEntries(ATRIBUTOS.map((a) => [a, Number(p[a])])) as Record<Atributo, number>;
+  const ficha = fichaDesdeFila(Number(p.nivel), atributos, p.competencias as string[], p.magia as Magia);
+  return [...p.ataques, ...armas.map((a) => lineaAtaqueMagico(a.nombre, a.arma, ficha))];
+}
+
 export async function armarContexto(llm: Llm, campaniaId: string): Promise<Contexto> {
   const sql = db();
   const [c] = await sql<{ codigo_sala: string; biblia: Biblia | null }[]>`
@@ -68,10 +104,14 @@ export async function armarContexto(llm: Llm, campaniaId: string): Promise<Conte
   // Si la generación al crear la sala falló, se reintenta acá.
   const biblia = c.biblia ?? (await prepararMundo(llm, c.codigo_sala));
 
-  // shortcut: todos los resúmenes de escena van siempre; cuando haya sesiones, las viejas se resumen en una sola.
+  // Las sesiones cerradas van con su resumen; las escenas, solo las de la sesión en curso.
   const resumenes = await sql<{ titulo: string; resumen: string }[]>`
-    select e.titulo, e.resumen from escena e join sesion s on s.id = e.sesion_id
-    where s.campania_id = ${campaniaId} and e.resumen is not null order by s.numero, e.orden`;
+    select 'Sesión ' || s.numero as titulo, s.resumen, s.numero, 0 as orden from sesion s
+    where s.campania_id = ${campaniaId} and s.resumen is not null
+    union all
+    select e.titulo, e.resumen, s.numero, e.orden from escena e join sesion s on s.id = e.sesion_id
+    where s.campania_id = ${campaniaId} and s.resumen is null and e.resumen is not null
+    order by numero, orden`;
   const memoria = resumenes.length
     ? `\n\nEscenas anteriores:\n${resumenes.map((r, i) => `${i + 1}. ${r.titulo}: ${r.resumen}`).join("\n")}`
     : "";
@@ -87,10 +127,50 @@ export async function armarContexto(llm: Llm, campaniaId: string): Promise<Conte
     { role: "assistant", content: t.narracion },
   ]);
 
-  const personajes = await sql`select nombre, raza, clase, nivel, pv_actual, pv_max, ca, estado
-    from personaje where campania_id = ${campaniaId} order by created_at`;
+  const personajes =
+    await sql`select nombre, raza, clase, nivel, pv_actual, pv_max, estado, ataques, conjuros, historia, inspiracion,
+      mo_cobre, mo_plata, mo_electro, mo_oro, mo_platino, fue, des, con, intel, sab, car, competencias,
+      magia(p.id) as magia, ca + (magia(p.id)->>'ca')::int as ca,
+      coalesce((select jsonb_agg(jsonb_build_object('nombre', o.nombre, 'arma', o.datos->'bonos'->'arma'))
+        from inventario i join objeto o on o.id = i.objeto_id
+        where i.personaje_id = p.id and o.datos->'bonos' ? 'arma'), '[]') as armas_magicas,
+      (select string_agg(m.titulo || coalesce(': ' || m.descripcion, ''), ' | ' order by m.created_at)
+        from mision m where m.personaje_id = p.id and m.tipo = 'personal' and m.estado = 'activa') as mision,
+      equipo || array(select o.nombre || case when i.cantidad > 1 then ' (x' || i.cantidad || ')' else '' end
+          || coalesce(' [' || (o.datos->>'efecto') || ']', '')
+        from inventario i join objeto o on o.id = i.objeto_id where i.personaje_id = p.id order by o.nombre) as equipo
+    from personaje p where campania_id = ${campaniaId} order by created_at`;
   const hechos = await sql<{ texto: string; importancia: number }[]>`select texto, importancia from hecho
     where campania_id = ${campaniaId} order by importancia desc, created_at desc limit ${MAX_HECHOS}`;
+  const pnj = await sql<
+    {
+      nombre: string;
+      descripcion: string;
+      actitud: string;
+      vivo: boolean;
+      recuerdos: string[];
+      faccion: string | null;
+    }[]
+  >`
+    select n.nombre, n.descripcion, n.actitud, n.vivo, n.recuerdos, f.nombre as faccion from pnj n
+    left join faccion f on f.id = n.faccion_id
+    where n.campania_id = ${campaniaId} order by n.updated_at desc limit ${MAX_PNJ}`;
+  const facciones = await sql<
+    { nombre: string; descripcion: string | null; objetivo: string | null; reputacion: number }[]
+  >`select nombre, descripcion, objetivo, reputacion from faccion
+    where campania_id = ${campaniaId} order by updated_at desc limit ${MAX_PNJ}`;
+  // Los secretos no quedan en el historial ni en los resúmenes: se repasan los últimos de cada personaje acá.
+  // Lo que importe a largo plazo, el DM lo anota con registrar_hecho (los hechos solo los ve él).
+  const secretos = await sql<{ autor_tipo: string; de: string | null; para: string; contenido: string }[]>`
+    select autor_tipo, de, para, contenido from (
+      select m.autor_tipo, a.nombre as de, d.nombre as para, m.contenido, m.created_at,
+        row_number() over (partition by m.destinatario_id order by m.created_at desc) as n
+      from mensaje m
+      join personaje d on d.id = m.destinatario_id left join personaje a on a.id = m.personaje_id
+      where m.campania_id = ${campaniaId}) s
+    where n <= ${MAX_SECRETOS} order by created_at desc`;
+  const votacion = await votacionAbierta(sql, campaniaId);
+  const tiendas = await tiendasAbiertas(sql, campaniaId);
   const [escena] = await escenaActual(campaniaId);
   const combate = await verCombate(campaniaId);
   const [mision] = await sql<{ titulo: string }[]>`select titulo from mision
@@ -100,13 +180,41 @@ export async function armarContexto(llm: Llm, campaniaId: string): Promise<Conte
     escena && `Escena: ${escena.titulo}`,
     `Misión: ${mision?.titulo ?? "todavía ninguna (fijala con fijar_mision)"}`,
     "Personajes:",
-    ...personajes.map(
-      (p) =>
-        `- ${p.nombre} (${p.raza}, ${p.clase} nivel ${p.nivel}): PV ${p.pv_actual}/${p.pv_max}, CA ${p.ca}, ${p.estado}`,
-    ),
+    ...personajes.flatMap((p) => [
+      `- ${p.nombre} (${p.raza}, ${p.clase} nivel ${p.nivel}): PV ${p.pv_actual}/${p.pv_max}, CA ${p.ca}, ${p.estado}${p.inspiracion ? ", con inspiración" : ""}`,
+      ataquesCon(p).length > 0 && `  Ataques: ${ataquesCon(p).join("; ")}`,
+      p.conjuros.length > 0 && `  Conjuros: ${p.conjuros.join("; ")}`,
+      p.equipo.length > 0 && `  Lleva: ${p.equipo.join("; ")}`,
+      `  Monedas: ${textoMonedas(monedasDe(p))}`,
+      p.historia && `  Historia: ${recortar(p.historia, MAX_HISTORIA)}`,
+      `  Misiones personales: ${p.mision ?? "todavía ninguna (creásela desde su historia con mision_personal)"}`,
+    ]),
     combate && `Combate en curso, ronda ${combate.ronda}. Turno de ${combate.turnoDe}.`,
     combate &&
       `Orden: ${combate.participantes.map((p) => `${p.nombre} (${p.enemigo ? "enemigo, " : ""}PV ${p.pv}/${p.pvMax}, ${p.estado})`).join(" → ")}`,
+    pnj.length > 0 && "PNJ que el grupo conoce (actúan según su actitud y lo que recuerdan):",
+    ...pnj.map(
+      (n) =>
+        `- ${n.nombre} (${n.vivo ? n.actitud : "muerto"}${n.faccion ? `, de ${n.faccion}` : ""}): ${n.descripcion}${n.recuerdos.length ? ` Recuerda: ${n.recuerdos.join("; ")}` : ""}`,
+    ),
+    facciones.length > 0 && "Facciones (sus miembros tratan al grupo según la reputación, de -100 a 100):",
+    ...facciones.map(
+      (f) =>
+        `- ${f.nombre} (${nivelReputacion(f.reputacion)}, ${signo(f.reputacion)}): ${f.descripcion ?? ""}${f.objetivo ? ` Quiere: ${f.objetivo}` : ""}`,
+    ),
+    ...tiendas.map(
+      (t) =>
+        `Tienda abierta de ${t.mercader}: ${t.objetos.map((o) => `${o.nombre} ${textoPrecio(o.precio_pc)} (quedan ${o.stock})`).join("; ")}`,
+    ),
+    votacion &&
+      `Votación abierta: «${votacion.pregunta}». ${votacion.opciones.map((o) => `${o.texto}: ${o.votos.join(", ") || "nadie"}`).join("; ")}. Faltan: ${votacion.faltan.join(", ") || "nadie"}.`,
+    secretos.length > 0 && "Mensajes secretos recientes (los demás jugadores no los conocen):",
+    ...secretos
+      .reverse()
+      .map(
+        (m) =>
+          `- ${m.autor_tipo === "dm" ? `Vos a ${m.para}` : `${m.de} a vos`}: ${recortar(m.contenido, 300)}`,
+      ),
     hechos.length > 0 && "Hechos anotados (3 = clave):",
     ...hechos.map((h) => `- [${h.importancia}] ${h.texto}`),
   ]
@@ -160,7 +268,7 @@ export async function resumirEscenas(llm: Llm, campaniaId: string): Promise<numb
   for (const e of cerradas) {
     const turnos = await sql<{ pedido: string; narracion: string }[]>`
       select t.mensajes_ia->0->>'content' as pedido, m.contenido as narracion
-      from turno t join mensaje m on m.turno_id = t.id and m.autor_tipo = 'dm'
+      from turno t join mensaje m on m.turno_id = t.id and m.autor_tipo = 'dm' and m.destinatario_id is null
       where m.escena_id = ${e.id} order by t.created_at`;
     let resumen = "No pasó nada importante.";
     if (turnos.length > 0) {

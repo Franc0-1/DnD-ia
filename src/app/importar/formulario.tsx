@@ -116,6 +116,21 @@ function Revision({ borrador: b, avisos }: { borrador: Borrador; avisos: Aviso[]
             <b>Velocidad</b> {b.velocidad} pies
           </span>
         </p>
+        {b.ataques.length > 0 && (
+          <p className="mt-2">
+            <b>Ataques:</b> {b.ataques.join(" · ")}
+          </p>
+        )}
+        {b.conjuros.length > 0 && (
+          <p className="mt-2">
+            <b>Conjuros:</b> {b.conjuros.join(", ")}
+          </p>
+        )}
+        {b.equipo.length > 0 && (
+          <p className="mt-2">
+            <b>Lleva:</b> {b.equipo.join(", ")}
+          </p>
+        )}
       </div>
 
       <div className="flex flex-col gap-3">

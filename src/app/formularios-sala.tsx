@@ -1,7 +1,13 @@
 "use client";
 
-import { useActionState, useId } from "react";
-import { crearSalaAccion, unirseAccion, type EstadoFormulario } from "./acciones-sala";
+import { useRouter } from "next/navigation";
+import { useActionState, useId, useState, useTransition } from "react";
+import {
+  crearSalaAccion,
+  gestionarCampaniaAccion,
+  unirseAccion,
+  type EstadoFormulario,
+} from "./acciones-sala";
 
 const tarjeta = "flex flex-col gap-3 rounded-xl border border-linea bg-papel p-5";
 const campo = "min-h-11 rounded-lg border border-linea bg-papel-2 px-3 text-base";
@@ -78,5 +84,64 @@ export function FormularioUnirse({ codigo }: { codigo?: string }) {
         {cargando ? "Entrando…" : "Unirse"}
       </button>
     </form>
+  );
+}
+
+/** Archivar / reactivar / borrar una campaña de la lista del inicio. Borrar pide confirmarlo con un segundo toque. */
+export function OpcionesCampania({ codigo, archivada }: { codigo: string; archivada: boolean }) {
+  const router = useRouter();
+  const [confirmar, setConfirmar] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [enCurso, startTransition] = useTransition();
+  const base =
+    "min-h-11 cursor-pointer rounded-lg border px-3 text-sm disabled:cursor-wait disabled:opacity-60";
+  const chico = `${base} border-linea bg-papel-2`;
+
+  function hacer(accion: "archivar" | "reactivar" | "borrar") {
+    startTransition(async () => {
+      const r = await gestionarCampaniaAccion(codigo, accion).catch(() => ({
+        error: "No hay conexión: probá de nuevo en un rato.",
+      }));
+      setError(r?.error ?? null);
+      setConfirmar(false);
+      router.refresh();
+    });
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        disabled={enCurso}
+        onClick={() => hacer(archivada ? "reactivar" : "archivar")}
+        className={chico}
+      >
+        {archivada ? "Reactivar" : "Archivar"}
+      </button>
+      {confirmar ? (
+        <>
+          <button
+            type="button"
+            disabled={enCurso}
+            onClick={() => hacer("borrar")}
+            className={`${base} border-lacre bg-lacre font-bold text-sobre-lacre`}
+          >
+            Sí, borrarla para todos
+          </button>
+          <button type="button" onClick={() => setConfirmar(false)} className={chico}>
+            No
+          </button>
+        </>
+      ) : (
+        <button type="button" disabled={enCurso} onClick={() => setConfirmar(true)} className={chico}>
+          Borrar
+        </button>
+      )}
+      {error && (
+        <p role="alert" className="w-full text-sm text-lacre">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
