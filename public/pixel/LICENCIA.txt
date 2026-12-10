@@ -1,0 +1,4 @@
+Tiny Town (1.1) y Tiny Dungeon (1.0), de Kenney (www.kenney.nl).
+Licencia: Creative Commons Zero (CC0), http://creativecommons.org/publicdomain/zero/1.0/
+Libres para uso personal, educativo y comercial. Hojas empaquetadas (tilemap_packed.png):
+baldosas de 16x16 px, 12 columnas x 11 filas, sin espacio entre baldosas.

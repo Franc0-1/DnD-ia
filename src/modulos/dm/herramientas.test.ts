@@ -44,6 +44,8 @@ describe("definiciones de herramientas", () => {
       "plantear_acertijo",
       "dar_pista",
       "cerrar_acertijo",
+      "viajar",
+      "anotar_lugar",
     ]);
     for (const d of definicionesHerramientas) {
       expect(d.name).toMatch(/^[a-zA-Z0-9_-]{1,64}$/);

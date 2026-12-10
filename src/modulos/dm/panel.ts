@@ -2,6 +2,7 @@ import "server-only";
 import { db } from "@/modulos/db";
 import { verHoja } from "@/modulos/personajes";
 import { verCombate, type VistaCombate } from "./combate";
+import { verMundo, type MapaMundo } from "./mundo";
 import { nivelReputacion, signo, textoPedido, type Pedido } from "./herramienta";
 import { sugerirAcciones, type Sugerencia } from "./sugerencias";
 import { votacionAbierta } from "./votaciones";
@@ -39,6 +40,8 @@ export interface Mesa {
   escena: string | null;
   /** Del más viejo al más nuevo. */
   mensajes: MensajeMesa[];
+  /** El mapa del mundo como lo conoce el grupo; null mientras la campaña no tiene lugares. */
+  mundo: MapaMundo | null;
   /** De la más nueva a la más vieja. */
   /** `dado`: el d20 que salió, para animarlo (solo en las tiradas de d20). */
   tiradas: { id: string; texto: string; exito: boolean | null; dado?: number | null }[];
@@ -313,6 +316,7 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
       estado: m.estado,
     })),
     escena: escena?.titulo ?? null,
+    mundo: await verMundo(c.id),
     mensajes: mensajes.reverse().map((m) => ({
       id: m.id,
       autor: m.autor_tipo,

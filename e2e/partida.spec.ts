@@ -70,7 +70,7 @@ test("crear sala, unirse, importar el PDF y jugar un turno", async ({ browser })
   await beto.getByRole("link", { name: "Ir a la mesa de juego" }).click();
   await ana.getByRole("link", { name: "Ir a la mesa de juego" }).click();
   await ana.getByLabel("¿Qué hace tu personaje?").fill("Miro alrededor del muelle");
-  await ana.getByRole("button", { name: "Hablar", exact: true }).click();
+  await ana.getByRole("button", { name: "Mandar", exact: true }).click();
 
   // Los dos ven el pedido de Ana y la respuesta del DM, en vivo.
   for (const jugador of [ana, beto]) {

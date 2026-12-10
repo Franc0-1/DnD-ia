@@ -1,0 +1,202 @@
+"use client";
+
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import type { MapaMundo } from "@/modulos/dm";
+import { AGUA, NIEBLA, type Punto } from "@/modulos/reglas";
+
+const T = 16; // las baldosas de Kenney
+const COLUMNAS = 12; // de cada hoja
+const PASO_MS = 140;
+const TAMANIO_MUNIECO = 1.4; // en casillas: un poco más grandes que el terreno, para verlos
+
+/** El muñeco de cada clase en Tiny Dungeon (índice en su hoja). */
+const MUNIECO: Record<string, number> = {
+  barbaro: 88,
+  bardo: 99,
+  brujo: 98,
+  clerigo: 100,
+  druida: 87,
+  explorador: 112,
+  guerrero: 97,
+  hechicero: 85,
+  mago: 84,
+  monje: 86,
+  paladin: 96,
+  picaro: 111,
+};
+const clave = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .trim();
+// Hasta 6 muñecos alrededor de la casilla, sin taparse del todo.
+const DESVIO: [number, number][] = [
+  [0, 0],
+  [0.45, 0.2],
+  [-0.45, 0.2],
+  [0.25, -0.35],
+  [-0.25, -0.35],
+  [0, 0.45],
+];
+
+function cargarImagen(src: string) {
+  const img = new Image();
+  img.src = src;
+  return img.decode().then(() => img);
+}
+
+/** El mapa de la región en pixel art, con el grupo caminando de un lugar a otro. */
+export function MapaDelMundo({ mundo }: { mundo: MapaMundo }) {
+  const lienzo = useRef<HTMLCanvasElement>(null);
+  const aca = mundo.lugares.find((l) => l.aca) ?? null;
+  const [pos, setPos] = useState<Punto | null>(aca && { x: aca.x, y: aca.y });
+  const ax = aca?.x;
+  const ay = aca?.y;
+  const destino = useRef<Punto | null>(pos);
+  const marco = useRef<HTMLDivElement>(null);
+
+  // Al abrir, si el mapa no entra entero, se centra en el grupo.
+  useEffect(() => {
+    const m = marco.current;
+    if (!m || ax === undefined) return;
+    m.scrollLeft = (ax / mundo.ancho) * m.scrollWidth - m.clientWidth / 2;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- solo al abrir: después lo mueve quien mira
+  }, []);
+
+  // El terreno: se dibuja de nuevo solo cuando cambia lo que se ve.
+  useEffect(() => {
+    let vivo = true;
+    void cargarImagen("/pixel/tiny-town.png").then((hoja) => {
+      const g = lienzo.current?.getContext("2d");
+      if (!vivo || !g) return;
+      g.imageSmoothingEnabled = false;
+      const baldosa = (i: number, x: number, y: number) =>
+        g.drawImage(hoja, (i % COLUMNAS) * T, Math.floor(i / COLUMNAS) * T, T, T, x * T, y * T, T, T);
+      for (let k = 0; k < mundo.suelo.length; k++) {
+        const x = k % mundo.ancho;
+        const y = Math.floor(k / mundo.ancho);
+        const s = mundo.suelo[k]!;
+        if (s === NIEBLA) {
+          // Tierra sin explorar: pergamino con un rayado, como en los mapas viejos.
+          g.fillStyle = "#d8c8a0";
+          g.fillRect(x * T, y * T, T, T);
+          g.fillStyle = "#c6b48a";
+          for (let d = (x + y) % 2 ? 2 : 6; d < T; d += 8) g.fillRect(x * T + d, y * T, 1, T);
+          continue;
+        }
+        if (s === AGUA) {
+          g.fillStyle = "#3d8fd1";
+          g.fillRect(x * T, y * T, T, T);
+          g.fillStyle = "#7cc0ee";
+          g.fillRect(x * T + ((x * 7 + y * 3) % 10), y * T + ((x * 5 + y) % 12) + 2, 4, 1);
+        } else baldosa(s, x, y);
+        const a = mundo.adorno[k]!;
+        if (a >= 0) baldosa(a, x, y);
+      }
+    });
+    return () => {
+      vivo = false;
+    };
+  }, [mundo.suelo, mundo.adorno, mundo.ancho]);
+
+  // Por dónde caminar de un lugar a otro: el camino que conocen, o derecho si no hay uno.
+  const pasosEntre = useEffectEvent((desde: Punto, hasta: Punto): Punto[] => {
+    const igual = (a: Punto, b: Punto) => a.x === b.x && a.y === b.y;
+    const camino = mundo.caminos.find(
+      (c) =>
+        (igual(c[0]!, desde) && igual(c.at(-1)!, hasta)) || (igual(c[0]!, hasta) && igual(c.at(-1)!, desde)),
+    );
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return [hasta];
+    return camino ? (igual(camino[0]!, desde) ? camino : [...camino].reverse()) : [desde, hasta];
+  });
+
+  // Cuando el grupo llega a otro lugar, los muñecos caminan hasta ahí, una casilla por vez.
+  useEffect(() => {
+    if (ax === undefined || ay === undefined) return;
+    const hasta = { x: ax, y: ay };
+    const desde = destino.current ?? hasta;
+    destino.current = hasta;
+    const pasos = pasosEntre(desde, hasta);
+    let i = 0;
+    const reloj = setInterval(() => {
+      setPos(pasos[i]!);
+      if (++i >= pasos.length) clearInterval(reloj);
+    }, PASO_MS);
+    return () => clearInterval(reloj);
+  }, [ax, ay]);
+
+  const pc = (v: number, total: number) => `${(v / total) * 100}%`;
+  const sinExplorar = mundo.lugares.filter((l) => !l.nombre).length;
+
+  return (
+    <section
+      aria-labelledby="mundo-titulo"
+      className="flex flex-col gap-2 rounded-xl border border-linea bg-papel p-3"
+    >
+      <h2 id="mundo-titulo" className="font-titulo text-2xl font-bold">
+        Mapa de la región
+      </h2>
+      {/* En pantallas angostas el mapa no se achica de más: se desliza de costado, centrado en el grupo. */}
+      <div ref={marco} className="overflow-x-auto rounded-lg border-2 border-cuero">
+        <div className="relative w-full min-w-[45rem]">
+          <canvas
+            ref={lienzo}
+            width={mundo.ancho * T}
+            height={mundo.alto * T}
+            aria-hidden
+            className="block h-auto w-full [image-rendering:pixelated]"
+          />
+          {mundo.lugares.map((l) => (
+            <span
+              key={`${l.x},${l.y}`}
+              aria-hidden
+              style={{ left: pc(l.x + 0.5, mundo.ancho), top: pc(l.y + 1, mundo.alto) }}
+              className={`pointer-events-none absolute -translate-x-1/2 rounded px-1 text-[0.65rem] leading-tight font-bold whitespace-nowrap sm:text-xs ${
+                l.nombre ? "bg-papel/90 text-tinta" : "bg-tinta/80 text-sobre-lacre"
+              } ${l.aca ? "ring-2 ring-lacre" : ""}`}
+            >
+              {l.nombre ?? "?"}
+            </span>
+          ))}
+          {pos &&
+            mundo.grupo.slice(0, DESVIO.length).map((p, i) => {
+              const m = MUNIECO[clave(p.clase)] ?? 85;
+              return (
+                <span
+                  key={p.nombre}
+                  title={p.nombre}
+                  style={{
+                    left: pc(pos.x - 0.2 + DESVIO[i]![0], mundo.ancho),
+                    top: pc(pos.y - 0.7 + DESVIO[i]![1], mundo.alto),
+                    width: pc(TAMANIO_MUNIECO, mundo.ancho),
+                    aspectRatio: "1",
+                    backgroundImage: "url(/pixel/tiny-dungeon.png)",
+                    backgroundSize: `${COLUMNAS * 100}% 1100%`,
+                    backgroundPosition: `${((m % COLUMNAS) / (COLUMNAS - 1)) * 100}% ${(Math.floor(m / COLUMNAS) / 10) * 100}%`,
+                    transitionDuration: `${PASO_MS}ms`,
+                  }}
+                  className="absolute [image-rendering:pixelated] drop-shadow-[0_1px_0_rgba(0,0,0,0.6)] transition-[left,top] ease-linear motion-reduce:transition-none"
+                />
+              );
+            })}
+        </div>
+      </div>
+      <p>
+        {aca?.nombre ? (
+          <>
+            Están en <strong>{aca.nombre}</strong>
+            {aca.descripcion && `: ${aca.descripcion}`}
+          </>
+        ) : (
+          "El grupo todavía no llegó a ningún lugar del mapa."
+        )}
+      </p>
+      {sinExplorar > 0 && (
+        <p className="text-sm text-tinta-suave">
+          Los «?» son lugares que todavía no conocen: díganle al DM hacia dónde van.
+        </p>
+      )}
+    </section>
+  );
+}

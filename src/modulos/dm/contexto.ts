@@ -21,6 +21,7 @@ import {
 import { fichaDesdeFila, type Magia } from "@/modulos/personajes";
 import { votacionAbierta } from "./votaciones";
 import { acertijoAbierto } from "./acertijos";
+import { textoMundo } from "./mundo";
 import { tiendasAbiertas } from "./tienda";
 import { registrarUso } from "./uso";
 
@@ -41,6 +42,7 @@ Cómo narrar:
 - Entre uno y tres párrafos cortos por turno. Terminá dejando claro qué está pasando y qué pueden hacer.
 - Si el grupo parece perdido, sugerí dos o tres opciones concretas sin elegir por ellos.
 - Llamá a los personajes por su nombre. Dale protagonismo a todos, también a los que hablan poco.
+- Cuando un PNJ habla, escribí su frase en una línea aparte, así: Brenna: «Bienvenidos al faro.» (el nombre, dos puntos y lo que dice entre comillas). Así cada PNJ suena con su propia voz.
 - Contenido apto para todo público adolescente: violencia de aventura sí, crueldad gráfica o contenido sexual no.
 
 Mecánicas: nunca inventes un resultado de dados, usá siempre las herramientas.
@@ -62,6 +64,7 @@ Mecánicas: nunca inventes un resultado de dados, usá siempre las herramientas.
 - Si empieza una pelea, usá iniciar_combate con monstruos del catálogo. En combate, resolvé solo la acción del personaje que tiene el turno. Si ataca, usá atacar: el jugador tira el ataque y el daño desde su panel, así que pedíselo y terminá ahí; cuando te llegue su mensaje con el resultado ("Tiré ataque a…" si falló, "Tiré daño a…" si pegó), narralo y usá pasar_turno. Si hace otra cosa, resolvela y usá pasar_turno. pasar_turno hace jugar solos a los enemigos y te devuelve lo que hicieron, para que lo narres. Lo que intenten los demás espera a su turno.
 - El combate es en una grilla de casillas de 5 pies (columnas con letra, filas con número: "C4"). Cada uno se mueve en su turno hasta su velocidad: los jugadores mueven su ficha desde el panel; si un jugador dice que se acerca o se aleja, usá mover (con 'hacia' alguien, o 'a' una casilla). Un ataque cuerpo a cuerpo solo llega a 5 pies: si atacar te dice que está lejos, movelo primero; para armas a distancia y conjuros pasá alcance_pies. Los enemigos se mueven y atacan solos en pasar_turno; si no llegan, se acercan (narralo). Al usar iniciar_combate elegí el mapa según dónde están: mazmorra, cueva, bosque o llano. Las paredes, la roca y los árboles cortan el paso y la vista: para atacar hay que ver al objetivo, y los jugadores solo ven en su mapa lo que su grupo exploró, así que no describas lo que hay detrás de algo que no vieron.
 - Para el enemigo principal de un encuentro, marcá jefe en iniciar_combate: tiene el doble de vida y, cuando llega a la mitad, entra en su segunda fase. Elegí fase2 según el monstruo: furia (ataca dos veces por turno), refuerzos (llegan aliados del catálogo) o aguante (se cura y se cubre mejor). Cuando un resultado traiga "fase", narrá el cambio con todo (se enfurece, se transforma, ruge).
+- Mapa: cuando el grupo llega a otro lugar de la región, usá viajar (los jugadores ven a sus muñecos caminar). Si aparece un lugar que no está en el mapa, agregalo con anotar_lugar antes de viajar ahí. Para moverse dentro de un mismo lugar no hace falta.
 - Trampas: en lugares peligrosos (mazmorras, tesoros, puertas cerradas) usá poner_trampa; el servidor elige los números. Si alguien busca trampas, pedí Percepción o Investigación contra su CD y, si la encuentra, marcar_trampa; para desarmarla, Destreza contra la misma CD. Si la activan sin verla, disparar_trampa con los que quedan en el área: cada uno tira su salvación y el servidor aplica el daño. No adelantes la trampa en la narración: que la descubran o la sufran.
 - Acertijos: de vez en cuando plantealos con plantear_acertijo (una inscripción, un mecanismo, una esfinge), con todo lo necesario para resolverlos y pistas de la más sutil a la más clara. Si alguien pasa una prueba de Investigación, Historia o Arcanos, o se traban, usá dar_pista. Cuando lo resuelvan (aunque lo digan con otras palabras) o lo abandonen, cerrar_acertijo. Nunca digas la solución.
 - Nunca digas los PV exactos de un enemigo: contá si está ileso, herido o muy herido. El combate termina solo cuando caen todos de un bando; si huyen o se rinden, usá terminar_combate.
@@ -210,6 +213,7 @@ export async function armarContexto(llm: Llm, campaniaId: string): Promise<Conte
   const trampas = await sql`select nombre, estado, datos from trampa
     where campania_id = ${campaniaId} and estado in ('oculta', 'descubierta') order by created_at`;
   const acertijo = await acertijoAbierto(sql, campaniaId);
+  const mundo = await textoMundo(sql, campaniaId);
   const [mision] = await sql<{ titulo: string }[]>`select titulo from mision
     where campania_id = ${campaniaId} and tipo = 'principal' and estado = 'activa' order by created_at desc limit 1`;
   const estado = [
@@ -237,6 +241,7 @@ export async function armarContexto(llm: Llm, campaniaId: string): Promise<Conte
       (t) =>
         `- ${t.nombre} (${t.estado}): salvación de ${t.datos.salvacion} CD ${t.datos.cd}, ${t.datos.danio} ${t.datos.tipo}; se encuentra con Percepción o Investigación CD ${t.datos.cd}`,
     ),
+    mundo,
     acertijo &&
       [
         `Acertijo abierto: ${acertijo.titulo}. Lo que ven: ${acertijo.enunciado}`,

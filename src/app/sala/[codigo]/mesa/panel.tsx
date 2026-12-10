@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import type { Mesa } from "@/modulos/dm";
 import { alcanzables, nombreCasilla, OBSTACULO, type Casilla } from "@/modulos/reglas";
+import type { RealtimeChannel } from "@supabase/supabase-js";
 import { abrirCanalSala } from "../canal";
 import { D20 } from "../dado";
 import {
@@ -15,6 +16,8 @@ import {
   tirarPedidaAccion,
   votarAccion,
 } from "./acciones";
+import { MapaDelMundo } from "./mundo";
+import { BotonHablar, Escuchar, VozDelDm } from "./voz";
 
 export function PanelMesa({ mesa }: { mesa: Mesa }) {
   const router = useRouter();
@@ -22,6 +25,10 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
   // Lo que el DM está narrando ahora, antes de que llegue el mensaje final.
   const [parcial, setParcial] = useState<{ turno: string; texto: string } | null>(null);
   const finRef = useRef<HTMLDivElement>(null);
+  // Para la voz: el canal conectado y quién anuncia ser el parlante de la mesa.
+  const [pantalla] = useState(() => crypto.randomUUID());
+  const [canal, setCanal] = useState<RealtimeChannel | null>(null);
+  const [presencia, setPresencia] = useState<Record<string, { parlante?: number }[]>>({});
 
   useEffect(() => {
     let espera: ReturnType<typeof setTimeout> | undefined;
@@ -32,9 +39,10 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
       clearTimeout(espera);
       espera = setTimeout(() => router.refresh(), 250);
     };
-    const cerrar = abrirCanalSala(mesa.campaniaId, {}, (canal) =>
+    const cerrar = abrirCanalSala(mesa.campaniaId, { presence: { key: pantalla } }, (canal) =>
       canal
         .on("broadcast", { event: "mesa" }, recargar)
+        .on("presence", { event: "sync" }, () => setPresencia(canal.presenceState<{ parlante?: number }>()))
         .on("broadcast", { event: "narracion" }, ({ payload }) =>
           setParcial(payload as { turno: string; texto: string }),
         )
@@ -42,6 +50,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
           if (!vivo) return;
           if (s === "SUBSCRIBED") {
             setConexion("conectado");
+            setCanal(canal);
             // Al (re)conectar se pudo perder algún aviso: se recarga todo.
             recargar();
           } else setConexion("reconectando"); // supabase-js reintenta solo; al volver llega SUBSCRIBED.
@@ -58,7 +67,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
       document.removeEventListener("visibilitychange", alVolver);
       cerrar();
     };
-  }, [mesa.campaniaId, router]);
+  }, [mesa.campaniaId, router, pantalla]);
 
   const ultimo = mesa.mensajes.at(-1)?.id;
   // Se deja de mostrar cuando llega el mensaje final del turno, o si el turno ya no está en curso (se perdió).
@@ -88,6 +97,17 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
           <p className="font-titulo text-2xl font-bold">{mesa.mision.titulo}</p>
           {mesa.mision.descripcion && <p className="mt-1">{mesa.mision.descripcion}</p>}
         </div>
+
+        <VozDelDm
+          campaniaId={mesa.campaniaId}
+          mensajes={mesa.mensajes}
+          // Al reconectar se vuelve a pasar: la presencia se anuncia de nuevo.
+          canal={conexion === "conectado" ? canal : null}
+          pantalla={pantalla}
+          presencia={presencia}
+        />
+
+        {mesa.mundo && !mesa.combate?.participantes.some((p) => p.pos) && <MapaDelMundo mundo={mesa.mundo} />}
 
         {mesa.acertijo && (
           <section aria-labelledby="acertijo-titulo" className="rounded-xl border-2 border-oro bg-papel p-4">
@@ -815,6 +835,7 @@ function Mensaje({ m }: { m: Mesa["mensajes"][number] }) {
     <div className={m.secreto ? "rounded-xl border-2 border-dashed border-lacre p-3" : ""}>
       {m.secreto && <p className="text-sm font-bold text-lacre">Solo para vos</p>}
       <p className="font-narracion text-xl leading-relaxed whitespace-pre-line">{m.contenido}</p>
+      <Escuchar texto={m.contenido} />
     </div>
   );
 }
@@ -826,11 +847,11 @@ function FormularioHablar({ codigo, sugerencias }: { codigo: string; sugerencias
   const [error, setError] = useState<string | null>(null);
   const [enviando, startTransition] = useTransition();
 
-  function enviar() {
-    if (!texto.trim() || enviando) return;
+  function enviar(dicho = texto) {
+    if (!dicho.trim() || enviando) return;
     startTransition(async () => {
       // Sin red la acción tira: se avisa y el texto queda para reintentar.
-      const r = await hablarAccion(codigo, texto, secreto).catch(() => ({
+      const r = await hablarAccion(codigo, dicho, secreto).catch(() => ({
         ok: false as const,
         error: "No hay conexión: tu mensaje no se mandó. Probá de nuevo en un rato.",
       }));
@@ -915,8 +936,16 @@ function FormularioHablar({ codigo, sugerencias }: { codigo: string; sugerencias
         disabled={enviando || !texto.trim()}
         className="min-h-12 cursor-pointer rounded-xl bg-lacre px-5 font-bold text-sobre-lacre disabled:cursor-default disabled:opacity-60"
       >
-        {enviando ? "Mandando…" : secreto ? "Decírselo al DM en secreto" : "Hablar"}
+        {enviando ? "Mandando…" : secreto ? "Decírselo al DM en secreto" : "Mandar"}
       </button>
+      <BotonHablar
+        deshabilitado={enviando}
+        alOir={setTexto}
+        alTerminar={(dicho) => {
+          setTexto(dicho);
+          enviar(dicho);
+        }}
+      />
     </form>
   );
 }

@@ -21,7 +21,10 @@ export function Lobby({ sala, yo }: { sala: Sala; yo: Miembro }) {
             const estadoPresencia = canal.presenceState<{ nombre: string }>();
             setConectados(
               Object.fromEntries(
-                Object.entries(estadoPresencia).map(([id, metas]) => [id, metas[0]?.nombre ?? "?"]),
+                // Solo los que anuncian su nombre: la mesa también anuncia su parlante en este canal.
+                Object.entries(estadoPresencia)
+                  .filter(([, metas]) => metas.some((m) => m.nombre))
+                  .map(([id, metas]) => [id, metas.find((m) => m.nombre)!.nombre]),
               ),
             );
           })

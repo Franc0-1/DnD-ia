@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db } from "@/modulos/db";
 import { HERRAMIENTAS_ACERTIJOS } from "./acertijos";
 import { HERRAMIENTAS_COMBATE, revisarFinDelCombate } from "./combate";
+import { HERRAMIENTAS_MUNDO } from "./mundo";
 import { HERRAMIENTAS_TRAMPAS } from "./trampas";
 import {
   bonoDe,
@@ -581,6 +582,7 @@ const HERRAMIENTAS = [
   ...HERRAMIENTAS_COMBATE,
   ...HERRAMIENTAS_TRAMPAS,
   ...HERRAMIENTAS_ACERTIJOS,
+  ...HERRAMIENTAS_MUNDO,
 ];
 
 /** Las definiciones que se le pasan a Claude en `tools`. Orden fijo, para no romper la caché del prompt. */

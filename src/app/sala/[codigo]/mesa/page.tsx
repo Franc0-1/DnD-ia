@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
+import { after } from "next/server";
 import { Suspense } from "react";
 import { codigoSala } from "@/modulos/campania";
 import { idJugador } from "@/modulos/db";
-import { verMesa } from "@/modulos/dm";
+import { llmDelDm, prepararLugares, verMesa } from "@/modulos/dm";
 import { PanelMesa } from "./panel";
 
 export const metadata: Metadata = { title: "La mesa · dnd-ia" };
@@ -24,5 +25,7 @@ async function Contenido({ params }: { params: Promise<{ codigo: string }> }) {
   const id = await idJugador();
   const mesa = id ? await verMesa(id, codigo.data) : null;
   if (!mesa) redirect(`/sala/${codigo.data}`);
+  // La primera vez, el DM arma el mapa de la región desde la biblia (de fondo; avisa a las pantallas al terminar).
+  if (!mesa.mundo) after(() => prepararLugares(llmDelDm(), mesa.campaniaId));
   return <PanelMesa mesa={mesa} />;
 }

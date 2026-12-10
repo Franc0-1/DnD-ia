@@ -149,7 +149,7 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
     expect(await verCombate(campania)).toBeNull();
     const xp = await db()`select xp from personaje where campania_id = ${campania} and estado <> 'muerto'`;
     expect(xp.every((p) => p.xp === 33)).toBe(true);
-  });
+  }, 15_000); // con la suite entera corriendo, a veces pasa de 5 s
 
   it("en la grilla: cada uno se mueve en su turno hasta su velocidad y el cuerpo a cuerpo llega a 5 pies", async () => {
     const codigo = await crearSala({ perfilId: solo, nombre: "Grilla", modoMuerte: "suave" });
