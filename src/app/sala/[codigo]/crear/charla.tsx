@@ -110,7 +110,7 @@ export function CharlaCreacion({ sala }: { sala: string }) {
               mandar();
             }
           }}
-          maxLength={1000}
+          maxLength={2000}
           rows={2}
           placeholder={
             propuesta ? "Ej.: Que sea enano y use un hacha" : "Ej.: Una arquera que creció en el bosque"

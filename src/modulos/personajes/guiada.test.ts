@@ -31,6 +31,18 @@ describe("creación guiada", () => {
     });
   });
 
+  it("una explicación larga del jugador entra, y la historia larga que sale de ella también", async () => {
+    const larga = "Mi personaje creció en un faro, perdió a su hermana en una tormenta y la busca. ".repeat(
+      20,
+    );
+    const { llm, peticiones } = crearLlmFalso([
+      { objeto: { mensaje: "Te propongo a Nera", personaje: { ...nera, historia: larga.slice(0, 1400) } } },
+    ]);
+    const r = await charlarCreacion(llm, [{ rol: "jugador", texto: larga }]);
+    expect(r.borrador?.historia).toHaveLength(1400);
+    expect((peticiones[0] as PeticionObjeto<unknown>).maxTokens).toBe(4000);
+  });
+
   it("si la ficha no es legal le pide que la corrija, y el motor calcula los números", async () => {
     const { llm, peticiones } = crearLlmFalso([
       { objeto: { mensaje: "Te propongo a Nera", personaje: ilegal } },

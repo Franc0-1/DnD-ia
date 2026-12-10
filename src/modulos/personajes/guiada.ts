@@ -43,17 +43,20 @@ export const esquemaEleccion = z.object({
     .array(z.string().min(1).max(60))
     .max(5)
     .describe("lo que le da su trasfondo: ropa, una herramienta, un recuerdo; sin armas ni armadura"),
-  historia: z.string().max(600).describe("2 o 3 frases, en tercera persona"),
+  historia: z
+    .string()
+    .max(1500)
+    .describe("en tercera persona, de 2 a 6 frases, con lo que contó el jugador sobre su pasado"),
 });
 export type Eleccion = z.infer<typeof esquemaEleccion>;
 
 const esquemaRespuesta = z.object({
-  mensaje: z.string().min(1).max(800).describe("lo que le decís al jugador"),
+  mensaje: z.string().min(1).max(1500).describe("lo que le decís al jugador, corto"),
   personaje: esquemaEleccion.nullable().describe("null mientras falte charlar; la ficha cuando ya alcanza"),
 });
 
 export const esquemaCharla = z
-  .array(z.object({ rol: z.enum(["jugador", "guia"]), texto: z.string().min(1).max(1000) }))
+  .array(z.object({ rol: z.enum(["jugador", "guia"]), texto: z.string().min(1).max(2000) })) // igual que el maxLength del cuadro de texto
   .min(1)
   .max(20);
 export type Charla = z.infer<typeof esquemaCharla>;
@@ -149,7 +152,8 @@ export async function charlarCreacion(llm: Llm, charla: Charla): Promise<Respues
       system: SYSTEM,
       prompt: `La charla hasta ahora:\n${texto}${correccion}`,
       esquema: esquemaRespuesta,
-      maxTokens: 2000,
+      // Un tope justo cortaba la ficha cuando el jugador contaba mucho; solo se paga lo que se genera.
+      maxTokens: 4000,
     });
     usos.push(uso);
     if (!objeto.personaje) return { mensaje: objeto.mensaje, eleccion: null, borrador: null, usos };
