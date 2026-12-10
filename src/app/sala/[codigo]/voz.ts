@@ -1,16 +1,13 @@
 /**
- * La voz del DM, con lo que trae el navegador (speechSynthesis, gratis). Lo puro (partir la narración en voces y
+ * La voz del DM: la de Azure si el servidor la tiene (un mp3 por narración) y, si no, la del navegador
+ * (speechSynthesis, gratis). Lo puro (partir la narración en voces y
  * elegir la voz de cada uno) está separado del parlante, para probarlo sin navegador.
  */
 
-export interface Parte {
-  /** null: el narrador. Si no, el PNJ que habla. */
-  quien: string | null;
-  texto: string;
-}
+import { hashNombre, partirEnVoces } from "@/modulos/reglas";
 
-/** Una línea de diálogo, como la escribe el DM: `Brenna: «Bienvenidos al faro»`. */
-const DIALOGO = /^\s*[-—]?\s*([A-ZÁÉÍÓÚÑ][\p{L}'’ .-]{0,40}?)\s*:\s*[«"“](.+?)[»"”]\s*$/u;
+export { partirEnVoces };
+
 const MAX_FRASE = 200; // Chrome corta las lecturas de más de ~15 s: se lee de a frases cortas.
 
 /** Corta un texto en frases que el navegador lea enteras. */
@@ -29,20 +26,6 @@ export function enFrases(texto: string): string[] {
   return frases;
 }
 
-/** Parte la narración en lo que dice el narrador y lo que dice cada PNJ (las líneas de diálogo). */
-export function partirEnVoces(texto: string): Parte[] {
-  const partes: Parte[] = [];
-  for (const linea of texto.split("\n")) {
-    if (!linea.trim()) continue;
-    const d = DIALOGO.exec(linea);
-    const parte = d ? { quien: d[1]!.trim(), texto: d[2]!.trim() } : { quien: null, texto: linea.trim() };
-    const ultima = partes.at(-1);
-    if (ultima && ultima.quien === parte.quien) ultima.texto += ` ${parte.texto}`;
-    else partes.push(parte);
-  }
-  return partes;
-}
-
 export interface VozDisponible {
   name: string;
   lang: string;
@@ -59,19 +42,13 @@ export function vocesEnCastellano<V extends VozDisponible>(todas: readonly V[]):
   return todas.filter((v) => v.lang.toLowerCase().startsWith("es")).sort((a, b) => rango(a) - rango(b));
 }
 
-const hash = (s: string) => {
-  let h = 2166136261;
-  for (const c of s.toLowerCase()) h = Math.imul(h ^ c.codePointAt(0)!, 16777619);
-  return h >>> 0;
-};
-
 /**
  * La voz de cada uno: el narrador usa la mejor en castellano, tal cual; cada PNJ, siempre la misma para su nombre,
  * con su tono y velocidad, para que se distingan aunque haya pocas voces.
  */
 export function vozDe<V extends VozDisponible>(quien: string | null, voces: readonly V[]) {
   if (!quien) return { voz: voces[0] ?? null, tono: 1, velocidad: 1 };
-  const h = hash(quien);
+  const h = hashNombre(quien);
   const otras = voces.length > 1 ? voces.slice(1) : voces;
   return {
     voz: otras[h % Math.max(1, otras.length)] ?? null,
@@ -104,5 +81,55 @@ export function leer(texto: string, { cortar = false } = {}) {
   }
 }
 
-export const callar = () => typeof window !== "undefined" && window.speechSynthesis?.cancel();
-export const hayVoz = () => typeof window !== "undefined" && "speechSynthesis" in window;
+let sinAzure = false; // el servidor no tiene Azure: no se le vuelve a preguntar en esta página
+let cola = Promise.resolve();
+let vuelta = 0; // sube al callar: lo que estaba en la cola ya no suena
+let cortarAudio: (() => void) | null = null;
+
+/** El mp3 de Azure de un mensaje del DM, o null si no hay (y entonces se lee con la voz del navegador). */
+async function audioDe(mensajeId: string): Promise<Blob | null> {
+  if (sinAzure) return null;
+  const r = await fetch(`/voz/${mensajeId}`).catch(() => null);
+  if (r?.status === 204) sinAzure = true;
+  return r?.status === 200 ? r.blob() : null;
+}
+
+/**
+ * Dice una narración del DM: con la voz de Azure si se puede y, si no, con la del navegador. Las narraciones suenan
+ * en orden, una atrás de otra; el audio se pide ya, así está listo cuando le toca.
+ */
+export function decir(mensajeId: string, texto: string, { cortar = false } = {}) {
+  if (typeof window === "undefined") return;
+  if (cortar) callar();
+  const mia = vuelta;
+  const audio = audioDe(mensajeId);
+  cola = cola.then(async () => {
+    const blob = await audio;
+    if (mia !== vuelta) return;
+    if (!blob) return leer(texto);
+    const url = URL.createObjectURL(blob);
+    const a = new Audio(url);
+    await new Promise<void>((fin) => {
+      cortarAudio = () => {
+        a.pause();
+        fin();
+      };
+      a.onended = a.onerror = () => fin();
+      a.play().catch(() => {
+        leer(texto); // el navegador no dejó reproducir: al menos con su voz
+        fin();
+      });
+    });
+    cortarAudio = null;
+    URL.revokeObjectURL(url);
+  });
+}
+
+export function callar() {
+  if (typeof window === "undefined") return;
+  vuelta++;
+  cortarAudio?.();
+  window.speechSynthesis?.cancel();
+}
+export const hayVoz = () =>
+  typeof window !== "undefined" && ("speechSynthesis" in window || "Audio" in window);

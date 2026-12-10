@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { Mic, Volume2 } from "lucide-react";
 import type { Mesa } from "@/modulos/dm";
-import { callar, hayVoz, leer } from "../voz";
+import { callar, decir, hayVoz, leer } from "../voz";
 
 // ——— Botón Hablar: voz a texto con el reconocimiento del navegador (Chrome y Edge; gratis) ———
 
@@ -282,7 +282,7 @@ export function VozDelDm({
         !localStorage.getItem(`oido:${ultimo.id}`)
       ) {
         localStorage.setItem(`oido:${ultimo.id}`, "1");
-        leer(ultimo.contenido);
+        decir(ultimo.id, ultimo.contenido);
       }
       return;
     }
@@ -291,7 +291,7 @@ export function VozDelDm({
     if (!suena) return;
     for (const m of nuevos) {
       if (m.contenido.startsWith("Anteriormente en")) localStorage.setItem(`oido:${m.id}`, "1");
-      leer(m.contenido);
+      decir(m.id, m.contenido);
     }
   }, [mensajes, suena, esParlante]);
 
@@ -330,13 +330,13 @@ export function VozDelDm({
 }
 
 /** Lee un mensaje del DM cuando el jugador lo pide. */
-export function Escuchar({ texto }: { texto: string }) {
+export function Escuchar({ id, texto }: { id: string; texto: string }) {
   const puede = useSyncExternalStore(nada, hayVoz, () => false);
   if (!puede) return null;
   return (
     <button
       type="button"
-      onClick={() => leer(texto, { cortar: true })}
+      onClick={() => decir(id, texto, { cortar: true })}
       className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 text-sm text-tinta-suave transition-colors hover:text-lacre"
     >
       <Volume2 aria-hidden className="size-4" /> Escuchar

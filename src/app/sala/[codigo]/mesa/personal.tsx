@@ -188,15 +188,21 @@ function TuHoja({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
 
   return (
     <section aria-label="Tu hoja" className="flex flex-col gap-2">
-      <div role="group" aria-label="Qué ver de tu hoja" className="flex flex-wrap gap-1.5">
+      <div
+        role="group"
+        aria-label="Qué ver de tu hoja"
+        className="flex flex-wrap gap-1 rounded-xl border border-linea bg-papel-2 p-1"
+      >
         {PESTANIAS.map((p) => (
           <button
             key={p}
             type="button"
             aria-pressed={pestania === p}
             onClick={() => setPestania(p)}
-            className={`min-h-9 cursor-pointer rounded-full px-3 text-sm font-bold transition-colors ${
-              pestania === p ? "bg-lacre text-sobre-lacre" : "bg-papel-2 hover:bg-linea"
+            className={`min-h-9 flex-1 cursor-pointer rounded-lg px-3 text-sm font-bold transition-colors ${
+              pestania === p
+                ? "border border-linea bg-white/80 text-tinta shadow-sm"
+                : "text-tinta-suave hover:bg-papel hover:text-tinta"
             }`}
           >
             {p}
@@ -231,7 +237,7 @@ function TuHoja({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
                 disabled={ocupado}
                 onClick={() => tirar(hab)}
                 title={`Tirar ${NOMBRE_HABILIDAD[hab]}: sirve para ${PARA_QUE_SIRVE[hab]}`}
-                className="flex min-h-11 cursor-pointer items-center justify-between gap-1 rounded-lg border border-linea bg-papel-2 px-2.5 text-left text-sm transition-colors hover:border-cuero disabled:cursor-wait"
+                className="flex min-h-11 cursor-pointer items-center justify-between gap-1 rounded-lg border border-linea bg-papel-2 py-1 pr-1 pl-2.5 text-left text-sm transition-colors hover:border-cuero disabled:cursor-wait"
               >
                 <span className="flex min-w-0 items-center gap-1.5">
                   {h.ficha.habilidadesCompetentes.includes(hab) && (
@@ -242,7 +248,9 @@ function TuHoja({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
                     <span className="sr-only">(competente)</span>
                   )}
                 </span>
-                <b className="tabular-nums">{signo(h.calculo.habilidades[hab])}</b>
+                <b className="min-w-9 rounded-md border border-linea bg-papel px-1.5 py-0.5 text-center tabular-nums">
+                  {signo(h.calculo.habilidades[hab])}
+                </b>
               </button>
             ))}
           </div>
@@ -381,7 +389,7 @@ function FormularioHablar({
         <button
           type="submit"
           disabled={enviando || !texto.trim()}
-          className="min-h-11 cursor-pointer rounded-xl border-2 border-lacre px-4 font-bold text-lacre transition-colors hover:bg-lacre hover:text-sobre-lacre disabled:cursor-default disabled:opacity-50"
+          className="min-h-11 cursor-pointer rounded-xl bg-lacre px-5 font-bold text-sobre-lacre shadow-sm transition-colors hover:bg-[#741818] disabled:cursor-default disabled:opacity-50"
         >
           {enviando ? "Mandando…" : "Mandar"}
         </button>

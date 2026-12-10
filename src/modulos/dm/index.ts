@@ -13,3 +13,4 @@ export { comprar, tomarPocion, vender } from "./tienda";
 export { verCronica, type Cronica } from "./cronica";
 export { llmDelDm } from "./ensayo";
 export { prepararLugares, verMundo, type MapaMundo } from "./mundo";
+export { audioDeMensaje, hayAzure, type Sintetizar } from "./voz";

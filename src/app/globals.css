@@ -11,6 +11,8 @@
   --color-lacre: #8b1e1e; /* acento y botón principal */
   --color-sobre-lacre: #fff7ed;
   --color-cuero: #5b4636; /* fichas de jugadores */
+  --color-cuero-oscuro: #3a2a1d; /* la barra de arriba */
+  --color-dorado: #e3c27a; /* detalles sobre el cuero oscuro */
   --color-oro: #8a5a0f; /* detalles; ya oscurecido para texto */
   --color-vida: #2f6a2b;
   --color-vida-fondo: #e2d4b5;

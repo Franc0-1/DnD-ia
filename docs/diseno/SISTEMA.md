@@ -37,12 +37,12 @@ Se cargan con `next/font/google` en el layout. Texto base de 16 px como mínimo;
 
 ## La mesa
 
-Sigue la maqueta B y ocupa justo el alto de la pantalla. La página no tiene scroll: cada columna tiene el suyo. La barra de arriba (Menú principal, Sala, Mesa, Mi ficha) queda fija.
+Sigue la maqueta B y ocupa justo el alto de la pantalla. La página no tiene scroll: cada columna tiene el suyo. La barra de arriba es de cuero oscuro y queda fija: Menú principal, Sala, Mesa y Mi ficha (la pantalla actual, marcada con una raya dorada), el nombre de la campaña y, a la derecha, tu personaje con su retrato.
 
 En la compu, desde 1280 px, hay tres columnas:
 
-- **La página del libro.** Arriba, la iniciativa, el título de la escena y la misión. En el medio, lo que narra el DM (los últimos 20 mensajes; lo anterior, en la crónica), en Newsreader de 21 px con interlineado 1,6. Abajo, lo último que dijeron tres jugadores, en tarjetas, como en la maqueta.
-- **El costado.** Tiene el mapa grande, el grupo y la votación. En combate con grilla, la grilla reemplaza al mapa y la columna se ensancha. Al pie hay botones que abren ventanas: Voz del DM, Personajes, Facciones y Tiradas.
+- **La página del libro.** Arriba, en tarjetas, la iniciativa (cada uno con su retrato y su barra de PV) y el título de la escena con la misión, sobre un pueblo dibujado a pluma. La narración va en su propia página de papel; lo que el DM marca en **negrita** se ve en negrita (y no se lee el asterisco). En el medio, lo que narra el DM (los últimos 20 mensajes; lo anterior, en la crónica), en Newsreader de 21 px con interlineado 1,6. Abajo, lo último que dijeron tres jugadores, en tarjetas, como en la maqueta.
+- **El costado.** Tiene el mapa (marco de pergamino, tonos gastados, rosa de los vientos y un botón para verlo grande), el grupo con sus retratos y el botón «Proponer votación». En combate con grilla, la grilla reemplaza al mapa y la columna se ensancha. Al pie hay botones que abren ventanas: Voz del DM, Personajes, Facciones y Tiradas.
 - **Tu panel.** Es el celular de la maqueta. Arriba van los PV, la CA y la iniciativa. Abajo, siempre a la vista, «¿Qué hace tu personaje?» con Hablar. Lo del medio (tiradas pedidas, secretos, ideas, habilidades, ataques e inventario) tiene su propio scroll.
 
 En el celu y la tablet se ve una cosa por vez, con las pestañas «Tu personaje», «Historia» y «La mesa».
@@ -51,7 +51,8 @@ En el celu y la tablet se ve una cosa por vez, con las pestañas «Tu personaje�
 
 - Botones y zonas táctiles de 44 × 44 px como mínimo; el botón **Hablar**, de 72 px de alto y a todo el ancho.
 - Íconos SVG (Lucide), nunca emojis. Los decorativos con `aria-hidden`, y los botones de solo ícono con `aria-label`.
-- El color nunca es la única señal: los enemigos llevan además un ícono de espadas, y el turno actual un texto.
+- Los retratos son el muñeco de pixel art de cada clase (Tiny Dungeon) en un medallón; los enemigos, una calavera.
+- El color nunca es la única señal: los enemigos llevan además una calavera, y el turno actual un texto.
 - Se respeta "reducir movimiento" (en `globals.css`).
 - Mensajes secretos del DM: borde punteado en `lacre` y la etiqueta "Solo para vos".
 

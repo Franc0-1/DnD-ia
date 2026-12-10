@@ -11,10 +11,11 @@ import {
   Check,
   Dices,
   Flag,
+  ListChecks,
   Lock,
   Map as MapIcono,
+  MapPin,
   ScrollText,
-  Swords,
   UserRound,
   Users,
   Volume2,
@@ -31,6 +32,7 @@ import {
   votarAccion,
 } from "./acciones";
 import { MapaDelMundo } from "./mundo";
+import { Retrato } from "./retrato";
 import { PanelPersonal } from "./personal";
 import { Escuchar, VozDelDm } from "./voz";
 
@@ -149,15 +151,27 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
           aria-label="Narración del DM"
           className={`${ver("historia")} min-h-0 min-w-0 flex-col gap-3`}
         >
-          {mesa.combate && <Combate combate={mesa.combate} />}
-          <header className="flex-none border-b border-linea pb-2">
-            <p className="text-xs font-bold tracking-wide text-oro uppercase">{mesa.nombre}</p>
-            <h1 className="font-titulo text-3xl leading-tight font-bold text-balance text-lacre xl:text-4xl">
+          {mesa.combate && (
+            <Combate
+              combate={mesa.combate}
+              clases={Object.fromEntries(mesa.grupo.map((p) => [p.nombre, p.clase]))}
+            />
+          )}
+          <header className="relative flex-none overflow-hidden rounded-2xl border border-cuero/30 bg-[radial-gradient(ellipse_at_top_left,#fbf4e2,#ecdcb6)] px-5 py-3 shadow-sm sm:pr-56">
+            <Pueblo />
+            <p className="text-xs font-bold tracking-wide text-oro uppercase md:hidden">{mesa.nombre}</p>
+            <h1 className="relative font-titulo text-3xl leading-tight font-bold text-balance text-lacre xl:text-4xl">
               {mesa.escena ?? mesa.mision.titulo}
             </h1>
-            <p className="line-clamp-2 text-sm text-tinta-suave" title={mesa.mision.descripcion ?? undefined}>
-              <b className="text-tinta">Misión:</b> {mesa.mision.titulo}
-              {mesa.mision.descripcion && ` · ${mesa.mision.descripcion}`}
+            <p
+              className="relative mt-1 flex gap-1.5 text-sm text-tinta-suave"
+              title={mesa.mision.descripcion ?? undefined}
+            >
+              <MapPin aria-hidden className="mt-0.5 size-4 shrink-0 text-lacre" />
+              <span className="line-clamp-2">
+                <b className="text-tinta">Misión:</b> {mesa.mision.titulo}
+                {mesa.mision.descripcion && ` · ${mesa.mision.descripcion}`}
+              </span>
             </p>
           </header>
 
@@ -192,7 +206,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
             </section>
           )}
 
-          <div className="min-h-0 flex-1 overflow-y-auto pr-2 [scrollbar-gutter:stable]">
+          <div className="min-h-0 flex-1 overflow-y-auto rounded-2xl border border-linea bg-papel bg-[radial-gradient(ellipse_at_center,#fbf6e8_40%,#f1e5c8)] px-5 py-4 shadow-sm [scrollbar-gutter:stable] sm:px-8">
             <div className="mx-auto flex max-w-[46rem] flex-col gap-5 pb-2">
               {hayAnteriores && (
                 <p className="text-sm text-tinta-suave">
@@ -217,7 +231,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
               </ol>
               {verParcial ? (
                 <p aria-hidden className={narracion}>
-                  {verParcial.texto}
+                  {conNegritas(verParcial.texto)}
                   <span className="ml-0.5 inline-block h-[1em] w-0.5 bg-lacre align-[-0.15em] motion-safe:animate-pulse" />
                 </p>
               ) : (
@@ -232,8 +246,8 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
               {dichos.map((m, i) => (
                 <li
                   key={m.id}
-                  className={`rounded-xl px-3 py-2 text-sm ${
-                    m.secreto ? "border border-dashed border-lacre" : "bg-papel-2"
+                  className={`rounded-xl border bg-papel px-3 py-2 text-sm shadow-sm ${
+                    m.secreto ? "border-dashed border-lacre" : "border-linea"
                   } ${i < dichos.length - 1 ? "hidden sm:block" : ""}`}
                 >
                   <p className="font-bold">
@@ -259,31 +273,36 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
             mesa.mundo && <MapaDelMundo mundo={mesa.mundo} />
           )}
           {mesa.grupo.length > 0 && (
-            <section aria-labelledby="grupo-titulo" className="rounded-xl bg-papel-2 p-3">
+            <section aria-labelledby="grupo-titulo" className="rounded-xl border border-linea bg-papel-2 p-3">
               <h2 id="grupo-titulo" className="font-titulo text-xl font-bold">
                 El grupo
               </h2>
-              <ul className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2">
+              <ul className="mt-2 grid grid-cols-2 gap-x-4 gap-y-3">
                 {mesa.grupo.map((p) => (
-                  <li key={p.nombre} className="min-w-0 text-sm">
-                    <p className="flex justify-between gap-1">
-                      <span className="truncate font-bold">{p.nombre}</span>
-                      <span className="shrink-0 text-tinta-suave tabular-nums">
-                        {p.estado === "consciente" ? `${p.pv}/${p.pvMax}` : p.estado}
-                      </span>
-                    </p>
-                    <div
-                      role="meter"
-                      aria-label={`Puntos de golpe de ${p.nombre}`}
-                      aria-valuemin={0}
-                      aria-valuemax={p.pvMax}
-                      aria-valuenow={p.pv}
-                      className="mt-1 h-2 overflow-hidden rounded-full bg-vida-fondo"
-                    >
+                  <li key={p.nombre} className="flex min-w-0 items-center gap-2 text-sm">
+                    <Retrato clase={p.clase} tamanio="size-8" />
+                    <div className="min-w-0 flex-1">
+                      <p className="flex justify-between gap-1">
+                        <span className="truncate font-bold">{p.nombre}</span>
+                        <span className="shrink-0 text-tinta-suave tabular-nums">
+                          {p.estado === "consciente" ? `${p.pv}/${p.pvMax} PV` : p.estado}
+                        </span>
+                      </p>
                       <div
-                        className="h-full rounded-full bg-vida"
-                        style={{ width: `${Math.round((100 * Math.max(0, p.pv)) / Math.max(1, p.pvMax))}%` }}
-                      />
+                        role="meter"
+                        aria-label={`Puntos de golpe de ${p.nombre}`}
+                        aria-valuemin={0}
+                        aria-valuemax={p.pvMax}
+                        aria-valuenow={p.pv}
+                        className="mt-1 h-2 overflow-hidden rounded-full bg-vida-fondo"
+                      >
+                        <div
+                          className="h-full rounded-full bg-vida"
+                          style={{
+                            width: `${Math.round((100 * Math.max(0, p.pv)) / Math.max(1, p.pvMax))}%`,
+                          }}
+                        />
+                      </div>
                     </div>
                   </li>
                 ))}
@@ -427,7 +446,7 @@ function Ventana({ titulo, Icono, children }: { titulo: string; Icono: LucideIco
       <button
         type="button"
         onClick={() => ref.current?.showModal()}
-        className="flex min-h-14 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-1 text-center text-xs font-bold text-tinta-suave transition-colors hover:bg-papel-2 hover:text-lacre"
+        className="flex min-h-14 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-1 text-center text-xs font-bold text-tinta-suave transition-colors hover:bg-papel-2 hover:text-lacre focus-visible:bg-papel-2"
       >
         <Icono aria-hidden className="size-5" />
         {titulo}
@@ -456,44 +475,98 @@ function Ventana({ titulo, Icono, children }: { titulo: string; Icono: LucideIco
   );
 }
 
-function Combate({ combate }: { combate: NonNullable<Mesa["combate"]> }) {
+function Combate({
+  combate,
+  clases,
+}: {
+  combate: NonNullable<Mesa["combate"]>;
+  /** La clase de cada personaje del grupo, por nombre: para su retrato. */
+  clases: Record<string, string>;
+}) {
   return (
-    <section aria-labelledby="combate-titulo" className="flex flex-col gap-2">
+    <section
+      aria-labelledby="combate-titulo"
+      className="flex flex-none flex-col gap-2 rounded-2xl border border-linea bg-papel px-3 py-2 shadow-sm"
+    >
       <h2 id="combate-titulo" className="sr-only">
         Combate
       </h2>
       <p aria-live="polite" className="text-sm text-tinta-suave">
-        Combate · ronda {combate.ronda} · turno de <strong className="text-tinta">{combate.turnoDe}</strong>
+        Combate · Ronda {combate.ronda} · Turno de <strong className="text-tinta">{combate.turnoDe}</strong>
       </p>
       <ol className="flex flex-wrap gap-2" aria-label="Orden de iniciativa">
-        {combate.participantes.map((p) => (
-          <li
-            key={p.nombre}
-            className={`flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-sm ${
-              p.actual
-                ? "border-lacre bg-lacre text-sobre-lacre"
-                : p.enemigo
-                  ? "border-enemigo/60 bg-papel"
-                  : "border-linea bg-papel-2"
-            } ${p.estado === "caído" || p.estado === "muerto" ? "line-through opacity-60" : ""}`}
-          >
-            {p.enemigo && <Swords aria-hidden className="size-4" />}
-            <span className="font-bold">{p.nombre}</span>
-            {p.enemigo && (
-              <span className="sr-only">
-                {p.jefe ? (p.fase === 2 ? ", jefe furioso" : ", jefe") : ", enemigo"}
+        {combate.participantes.map((p) => {
+          const [pv, max] = (p.pv ?? "").split("/").map(Number);
+          const fuera = p.estado === "caído" || p.estado === "muerto";
+          return (
+            <li
+              key={p.nombre}
+              className={`flex min-h-11 items-center gap-2 rounded-xl border py-1 pr-3 pl-1.5 text-sm ${
+                p.actual
+                  ? "border-oro bg-lacre text-sobre-lacre shadow-md"
+                  : p.enemigo
+                    ? "border-enemigo/60 bg-papel"
+                    : "border-linea bg-papel-2"
+              } ${fuera ? "opacity-60" : ""}`}
+            >
+              <Retrato clase={clases[p.nombre]} enemigo={p.enemigo} />
+              <span className="flex flex-col">
+                <span className={`flex items-baseline gap-1.5 ${fuera ? "line-through" : ""}`}>
+                  <span className="font-bold">{p.nombre}</span>
+                  {p.enemigo && (
+                    <span className="sr-only">
+                      {p.jefe ? (p.fase === 2 ? ", jefe furioso" : ", jefe") : ", enemigo"}
+                    </span>
+                  )}
+                  {p.jefe && <span aria-hidden>{p.fase === 2 ? "· jefe furioso" : "· jefe"}</span>}
+                  <span className={p.actual ? "" : "text-tinta-suave"}>
+                    {p.pv ? `${p.pv} PV` : p.estado}
+                    {p.pv && p.estado !== "consciente" ? `, ${p.estado}` : ""}
+                  </span>
+                </span>
+                {p.pv && max ? (
+                  <span aria-hidden className="mt-0.5 h-1 overflow-hidden rounded-full bg-black/15">
+                    <span
+                      className={`block h-full rounded-full ${p.actual ? "bg-dorado" : "bg-vida"}`}
+                      style={{ width: `${Math.round((100 * Math.max(0, pv ?? 0)) / max)}%` }}
+                    />
+                  </span>
+                ) : null}
               </span>
-            )}
-            {p.jefe && <span aria-hidden>{p.fase === 2 ? "· jefe furioso" : "· jefe"}</span>}
-            <span className={p.actual ? "" : "text-tinta-suave"}>
-              {p.pv ? `${p.pv} PV` : p.estado}
-              {p.pv && p.estado !== "consciente" ? `, ${p.estado}` : ""}
-            </span>
-            {p.actual && <span className="sr-only"> (su turno)</span>}
-          </li>
-        ))}
+              {p.actual && <span className="sr-only"> (su turno)</span>}
+            </li>
+          );
+        })}
       </ol>
     </section>
+  );
+}
+
+/** Lo que el DM marca en **negrita** (markdown), en negrita de verdad; el resto, texto tal cual. */
+function conNegritas(texto: string): ReactNode[] {
+  return texto.split(/\*\*(.+?)\*\*/gs).map((parte, i) => (i % 2 ? <strong key={i}>{parte}</strong> : parte));
+}
+
+/** Un pueblo dibujado a pluma, de adorno en la esquina del título de la escena. */
+function Pueblo() {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 240 90"
+      className="pointer-events-none absolute right-0 bottom-0 hidden h-full w-auto text-cuero/25 sm:block"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinejoin="round"
+    >
+      <path d="M0 80 Q60 66 120 74 T240 64" />
+      <path d="M40 80 V58 L54 46 L68 58 V78 M48 78 V68 H58 V78" />
+      <path d="M78 76 V50 L96 34 L114 50 V74 M90 74 V62 H100 V74 M84 52 H108" />
+      <path d="M122 72 V40 H134 V72 M118 40 L128 26 L138 40" />
+      <path d="M146 70 V54 L160 42 L174 54 V68 M156 68 V60 H164 V68" />
+      <path d="M186 66 Q190 46 196 66 M196 64 Q202 40 210 64 M210 62 Q216 48 222 62" />
+      <path d="M150 20 Q156 14 162 20 M172 14 Q178 8 184 14" strokeWidth="1" />
+    </svg>
   );
 }
 
@@ -750,7 +823,7 @@ function Pendientes({ codigo, pendientes }: { codigo: string; pendientes: Mesa["
             )}
           </div>
         ) : (
-          <p key={t.personaje} role="status" className="rounded-xl border border-linea bg-papel px-3 py-2">
+          <p key={t.personaje} role="status" className="rounded-xl border border-oro/40 bg-oro/10 px-3 py-2">
             Esperando a que <strong>{t.personaje}</strong> tire {t.texto}
           </p>
         ),
@@ -951,8 +1024,11 @@ function ProponerVotacion({ codigo }: { codigo: string }) {
 
   return (
     <details open={abierto} onToggle={(e) => setAbierto(e.currentTarget.open)}>
-      <summary className="min-h-11 cursor-pointer py-2 text-tinta-suave">
-        ¿No se ponen de acuerdo? Proponé una votación
+      <summary className="flex min-h-11 cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 py-1 text-tinta-suave">
+        ¿No se ponen de acuerdo?
+        <span className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-linea bg-papel px-3 font-bold text-tinta shadow-sm transition-colors hover:border-cuero">
+          <ListChecks aria-hidden className="size-4" /> Proponer votación
+        </span>
       </summary>
       <form action={proponer} className="flex flex-col gap-2 rounded-xl border-2 border-linea bg-papel p-4">
         <label className="flex flex-col gap-1">
@@ -1011,8 +1087,8 @@ function Mensaje({ m }: { m: Mesa["mensajes"][number] }) {
           <Lock aria-hidden className="size-4" /> Solo para vos
         </p>
       )}
-      <p className={narracion}>{m.contenido}</p>
-      <Escuchar texto={m.contenido} />
+      <p className={narracion}>{conNegritas(m.contenido)}</p>
+      <Escuchar id={m.id} texto={m.contenido} />
     </div>
   );
 }

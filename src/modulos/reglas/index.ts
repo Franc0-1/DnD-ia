@@ -21,3 +21,4 @@ export * from "./nivel";
 export * from "./progresion";
 export * from "./elecciones";
 export * from "./mundo";
+export * from "./voces";

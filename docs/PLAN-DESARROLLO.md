@@ -113,6 +113,8 @@ Botón Hablar (mantener apretado o tocar para empezar y terminar) con transcripc
 
 ✅ Hecho con lo que trae el navegador (gratis): botón **Hablar** en la mesa (mantener o tocar dos veces; lo que entiende aparece en el cuadro y se manda solo), selector «Voz del DM» (apagada, en esta pantalla, o parlante de la mesa: suena una sola pantalla, anunciada por la presencia del canal, y no lee lo secreto), cada PNJ con su voz y tono (el DM escribe `Nombre: «…»` en una línea aparte), botón «Escuchar» en cada narración y el «Anteriormente en…» se lee al entrar si esa pantalla no lo oyó. Falta probarlo con micrófono de verdad en Chrome y Edge.
 
+✅ Voz del DM con Azure Speech (opcional, plan gratis F0: unos 500.000 caracteres por mes): narrador rioplatense (`es-AR-TomasNeural`) y una voz latinoamericana fija por PNJ, en un solo pedido SSML por narración. El audio se arma una vez por mensaje (tabla `voz_audio`, se borra a los 3 días) y lo escuchan todas las pantallas; la ruta `/voz/[mensaje]` chequea que el jugador pueda oírlo (de su sala y sin secretos ajenos). Sin `AZURE_SPEECH_KEY`/`AZURE_SPEECH_REGION`, o si Azure falla, sigue la voz del navegador. Si el dictado de Google falla («network»), Hablar ofrece bajar el español para dictar en el aparato.
+
 ## Fase 5: Ambiente
 
 Música y sonidos libres de derechos por estado (exploración, combate, jefe) e imágenes de lugares nuevos y jefes, con un proveedor gratis primero.

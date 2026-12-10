@@ -3,33 +3,12 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { MapaMundo } from "@/modulos/dm";
 import { AGUA, NIEBLA, type Punto } from "@/modulos/reglas";
+import { Maximize2, X } from "lucide-react";
+import { COLUMNAS, fondoMunieco } from "./retrato";
 
 const T = 16; // las baldosas de Kenney
-const COLUMNAS = 12; // de cada hoja
 const PASO_MS = 140;
 const TAMANIO_MUNIECO = 1.4; // en casillas: un poco más grandes que el terreno, para verlos
-
-/** El muñeco de cada clase en Tiny Dungeon (índice en su hoja). */
-const MUNIECO: Record<string, number> = {
-  barbaro: 88,
-  bardo: 99,
-  brujo: 98,
-  clerigo: 100,
-  druida: 87,
-  explorador: 112,
-  guerrero: 97,
-  hechicero: 85,
-  mago: 84,
-  monje: 86,
-  paladin: 96,
-  picaro: 111,
-};
-const clave = (s: string) =>
-  s
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase()
-    .trim();
 // Hasta 6 muñecos alrededor de la casilla, sin taparse del todo.
 const DESVIO: [number, number][] = [
   [0, 0],
@@ -55,6 +34,15 @@ export function MapaDelMundo({ mundo }: { mundo: MapaMundo }) {
   const ay = aca?.y;
   const destino = useRef<Punto | null>(pos);
   const marco = useRef<HTMLDivElement>(null);
+  const [grande, setGrande] = useState(false);
+
+  // Con el mapa grande abierto, Escape lo cierra.
+  useEffect(() => {
+    if (!grande) return;
+    const cerrar = (e: KeyboardEvent) => e.key === "Escape" && setGrande(false);
+    window.addEventListener("keydown", cerrar);
+    return () => window.removeEventListener("keydown", cerrar);
+  }, [grande]);
 
   // Al abrir, si el mapa no entra entero, se centra en el grupo.
   useEffect(() => {
@@ -131,19 +119,58 @@ export function MapaDelMundo({ mundo }: { mundo: MapaMundo }) {
 
   return (
     <section aria-labelledby="mundo-titulo" className="flex flex-col gap-2">
-      <h2 id="mundo-titulo" className="font-titulo text-xl font-bold">
-        Mapa de la región
-      </h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2 id="mundo-titulo" className="font-titulo text-xl font-bold">
+          Mapa de la región
+        </h2>
+        <button
+          type="button"
+          onClick={() => setGrande(true)}
+          aria-label="Ver el mapa grande"
+          className="grid size-11 cursor-pointer place-items-center rounded-lg border border-linea text-tinta-suave transition-colors hover:border-cuero hover:text-tinta"
+        >
+          <Maximize2 aria-hidden className="size-4" />
+        </button>
+      </div>
+      {grande && (
+        <div aria-hidden onClick={() => setGrande(false)} className="fixed inset-0 z-40 bg-tinta/50" />
+      )}
       {/* En pantallas angostas el mapa no se achica de más: se desliza de costado, centrado en el grupo. */}
-      <div ref={marco} className="overflow-x-auto rounded-md border-[6px] border-papel-2 ring-1 ring-linea">
+      <div
+        ref={marco}
+        role={grande ? "dialog" : undefined}
+        aria-modal={grande || undefined}
+        aria-label={grande ? "Mapa de la región" : undefined}
+        className={`overflow-x-auto rounded-lg border-[5px] border-double border-cuero/70 bg-[#d9c79f] p-1 shadow-[inset_0_0_0_1px_rgba(43,29,18,0.25)] ${
+          grande
+            ? "fixed inset-x-4 top-1/2 z-50 mx-auto max-w-[min(100%,140dvh)] -translate-y-1/2 shadow-2xl"
+            : ""
+        }`}
+      >
         <div className="relative w-full min-w-[32rem] xl:min-w-0">
           <canvas
             ref={lienzo}
             width={mundo.ancho * T}
             height={mundo.alto * T}
             aria-hidden
-            className="block h-auto w-full [image-rendering:pixelated]"
+            className="block h-auto w-full [image-rendering:pixelated] [filter:sepia(0.3)_saturate(0.85)_contrast(1.05)]"
           />
+          {/* Viñeta de pergamino viejo y la rosa de los vientos, como en los mapas dibujados. */}
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-0 shadow-[inset_0_0_28px_rgba(91,70,54,0.55)]"
+          />
+          <RosaDeLosVientos />
+          {grande && (
+            <button
+              type="button"
+              onClick={() => setGrande(false)}
+              aria-label="Cerrar el mapa grande"
+              className="absolute top-2 right-2 grid size-11 cursor-pointer place-items-center rounded-lg bg-papel/90 shadow"
+            >
+              <X aria-hidden className="size-5" />
+            </button>
+          )}
           {mundo.lugares.map((l) => (
             <span
               key={`${l.x},${l.y}`}
@@ -158,7 +185,6 @@ export function MapaDelMundo({ mundo }: { mundo: MapaMundo }) {
           ))}
           {pos &&
             mundo.grupo.slice(0, DESVIO.length).map((p, i) => {
-              const m = MUNIECO[clave(p.clase)] ?? 85;
               return (
                 <span
                   key={p.nombre}
@@ -168,9 +194,7 @@ export function MapaDelMundo({ mundo }: { mundo: MapaMundo }) {
                     top: pc(pos.y - 0.7 + DESVIO[i]![1], mundo.alto),
                     width: pc(TAMANIO_MUNIECO, mundo.ancho),
                     aspectRatio: "1",
-                    backgroundImage: "url(/pixel/tiny-dungeon.png)",
-                    backgroundSize: `${COLUMNAS * 100}% 1100%`,
-                    backgroundPosition: `${((m % COLUMNAS) / (COLUMNAS - 1)) * 100}% ${(Math.floor(m / COLUMNAS) / 10) * 100}%`,
+                    ...fondoMunieco(p.clase),
                     transitionDuration: `${PASO_MS}ms`,
                   }}
                   className="absolute [image-rendering:pixelated] drop-shadow-[0_1px_0_rgba(0,0,0,0.6)] transition-[left,top] ease-linear motion-reduce:transition-none"
@@ -195,5 +219,33 @@ export function MapaDelMundo({ mundo }: { mundo: MapaMundo }) {
         </p>
       )}
     </section>
+  );
+}
+
+/** La rosa de los vientos de la esquina, en tinta sobre el pergamino. */
+function RosaDeLosVientos() {
+  return (
+    <svg
+      aria-hidden
+      viewBox="-50 -50 100 100"
+      className="pointer-events-none absolute right-[3%] bottom-[4%] w-[17%] max-w-24 text-tinta/75"
+    >
+      <circle r="30" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <circle r="26" fill="none" stroke="currentColor" strokeWidth="0.75" />
+      <path
+        d="M0-44 6-6 0 0-6-6Z M44 0 6 6 0 0 6-6Z M0 44-6 6 0 0 6 6Z M-44 0-6-6 0 0-6 6Z"
+        fill="currentColor"
+      />
+      <path
+        d="M0-44-6-6 0 0Z M44 0 6-6 0 0Z M0 44 6 6 0 0Z M-44 0-6 6 0 0Z"
+        fill="#f3e9d2"
+        stroke="currentColor"
+        strokeWidth="0.75"
+      />
+      <path d="M22-22 4-4 M22 22 4 4 M-22 22-4 4 M-22-22-4-4" stroke="currentColor" strokeWidth="2" />
+      <text y="-46" textAnchor="middle" fontSize="11" fontWeight="bold" fill="currentColor">
+        N
+      </text>
+    </svg>
   );
 }
