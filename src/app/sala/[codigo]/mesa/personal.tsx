@@ -16,6 +16,7 @@ import {
 import { D20 } from "../dado";
 import { tirarAccion, tomarPocionAccion } from "../ficha/acciones";
 import { hablarAccion } from "./acciones";
+import { colorVida } from "./adornos";
 import { BotonHablar } from "./voz";
 
 const signo = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
@@ -65,7 +66,7 @@ export function PanelPersonal({
         <div className="mt-2 grid grid-cols-[1fr_auto_auto] items-center gap-2">
           <div>
             <p className="flex items-center gap-1.5 text-sm">
-              <Heart aria-hidden className="size-4 text-enemigo" />
+              <Heart aria-hidden className="size-4 fill-current text-enemigo" />
               <b className="tabular-nums">
                 {h.pvActual} / {h.pvMax}
               </b>
@@ -80,7 +81,7 @@ export function PanelPersonal({
               className="mt-1 h-2 overflow-hidden rounded-full bg-vida-fondo"
             >
               <div
-                className="h-full rounded-full bg-vida"
+                className={`h-full rounded-full ${colorVida(h.pvActual, h.pvMax)}`}
                 style={{ width: `${Math.round((100 * Math.max(0, h.pvActual)) / Math.max(1, h.pvMax))}%` }}
               />
             </div>

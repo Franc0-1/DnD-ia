@@ -32,6 +32,7 @@ import {
   votarAccion,
 } from "./acciones";
 import { MapaDelMundo } from "./mundo";
+import { colorVida, EtiquetaResultado, Esquinas, partirResultado } from "./adornos";
 import { Retrato } from "./retrato";
 import { PanelPersonal } from "./personal";
 import { Escuchar, VozDelDm } from "./voz";
@@ -157,10 +158,12 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
               clases={Object.fromEntries(mesa.grupo.map((p) => [p.nombre, p.clase]))}
             />
           )}
-          <header className="relative flex-none overflow-hidden rounded-2xl border border-cuero/30 bg-[radial-gradient(ellipse_at_top_left,#fbf4e2,#ecdcb6)] px-5 py-3 shadow-sm sm:pr-56">
+          <header className="relative flex-none overflow-hidden rounded-2xl border-[3px] border-double border-cuero/40 bg-[radial-gradient(ellipse_at_top_left,#fbf4e2,#ecdcb6)] px-6 py-3 shadow-sm sm:pr-56">
             <Pueblo />
+            <Esquinas />
             <p className="text-xs font-bold tracking-wide text-oro uppercase md:hidden">{mesa.nombre}</p>
-            <h1 className="relative font-titulo text-3xl leading-tight font-bold text-balance text-lacre xl:text-4xl">
+            <h1 className="relative flex items-center gap-2 font-titulo text-3xl leading-tight font-bold text-balance text-lacre xl:text-4xl">
+              <ScrollText aria-hidden className="size-7 shrink-0 text-cuero/70" />
               {mesa.escena ?? mesa.mision.titulo}
             </h1>
             <p
@@ -206,7 +209,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
             </section>
           )}
 
-          <div className="min-h-0 flex-1 overflow-y-auto rounded-2xl border border-linea bg-papel bg-[radial-gradient(ellipse_at_center,#fbf6e8_40%,#f1e5c8)] px-5 py-4 shadow-sm [scrollbar-gutter:stable] sm:px-8">
+          <div className="min-h-0 flex-1 overflow-y-auto papel-viejo rounded-2xl border border-cuero/25 px-5 py-4 shadow-[inset_0_0_30px_rgba(91,70,54,0.18)] [scrollbar-gutter:stable] sm:px-8">
             <div className="mx-auto flex max-w-[46rem] flex-col gap-5 pb-2">
               {hayAnteriores && (
                 <p className="text-sm text-tinta-suave">
@@ -254,7 +257,9 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
                     {m.nombre ?? "Alguien"}
                     {m.secreto && <span className="font-normal text-lacre"> · en secreto</span>}
                   </p>
-                  <p className="line-clamp-3">{m.contenido}</p>
+                  <p className="line-clamp-3">
+                    <ConResultado texto={m.contenido} />
+                  </p>
                 </li>
               ))}
             </ul>
@@ -297,7 +302,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
                         className="mt-1 h-2 overflow-hidden rounded-full bg-vida-fondo"
                       >
                         <div
-                          className="h-full rounded-full bg-vida"
+                          className={`h-full rounded-full ${colorVida(p.pv, p.pvMax)}`}
                           style={{
                             width: `${Math.round((100 * Math.max(0, p.pv)) / Math.max(1, p.pvMax))}%`,
                           }}
@@ -492,7 +497,8 @@ function Combate({
         Combate
       </h2>
       <p aria-live="polite" className="text-sm text-tinta-suave">
-        Combate · Ronda {combate.ronda} · Turno de <strong className="text-tinta">{combate.turnoDe}</strong>
+        Combate · Ronda {combate.ronda} · Turno actual:{" "}
+        <strong className="text-tinta">{combate.turnoDe}</strong>
       </p>
       <ol className="flex flex-wrap gap-2" aria-label="Orden de iniciativa">
         {combate.participantes.map((p) => {
@@ -503,7 +509,7 @@ function Combate({
               key={p.nombre}
               className={`flex min-h-11 items-center gap-2 rounded-xl border py-1 pr-3 pl-1.5 text-sm ${
                 p.actual
-                  ? "border-oro bg-lacre text-sobre-lacre shadow-md"
+                  ? "border-dorado bg-lacre text-sobre-lacre shadow-[0_0_0_2px_var(--color-dorado),0_0_14px_rgba(227,194,122,0.8)]"
                   : p.enemigo
                     ? "border-enemigo/60 bg-papel"
                     : "border-linea bg-papel-2"
@@ -527,7 +533,7 @@ function Combate({
                 {p.pv && max ? (
                   <span aria-hidden className="mt-0.5 h-1 overflow-hidden rounded-full bg-black/15">
                     <span
-                      className={`block h-full rounded-full ${p.actual ? "bg-dorado" : "bg-vida"}`}
+                      className={`block h-full rounded-full ${p.actual ? "bg-dorado" : colorVida(pv ?? 0, max)}`}
                       style={{ width: `${Math.round((100 * Math.max(0, pv ?? 0)) / max)}%` }}
                     />
                   </span>
@@ -542,6 +548,19 @@ function Combate({
   );
 }
 
+/** Un mensaje de un jugador; si es una tirada, el «éxito» o «fallo» va como etiqueta. */
+function ConResultado({ texto }: { texto: string }) {
+  const r = partirResultado(texto);
+  if (!r.resultado) return texto;
+  return (
+    <>
+      {r.texto}
+      <EtiquetaResultado resultado={r.resultado} />
+      {r.resto}
+    </>
+  );
+}
+
 /** Lo que el DM marca en **negrita** (markdown), en negrita de verdad; el resto, texto tal cual. */
 function conNegritas(texto: string): ReactNode[] {
   return texto.split(/\*\*(.+?)\*\*/gs).map((parte, i) => (i % 2 ? <strong key={i}>{parte}</strong> : parte));
@@ -553,7 +572,7 @@ function Pueblo() {
     <svg
       aria-hidden
       viewBox="0 0 240 90"
-      className="pointer-events-none absolute right-0 bottom-0 hidden h-full w-auto text-cuero/25 sm:block"
+      className="pointer-events-none absolute right-2 bottom-0 hidden h-full w-52 text-cuero/25 sm:block"
       fill="none"
       stroke="currentColor"
       strokeWidth="1.5"
@@ -1075,7 +1094,8 @@ function Mensaje({ m }: { m: Mesa["mensajes"][number] }) {
         className={`border-l-2 pl-3 text-tinta-suave ${m.secreto ? "border-dashed border-lacre" : "border-cuero/40"}`}
       >
         {m.secreto && <span className="block text-sm font-bold text-lacre">En secreto · solo el DM</span>}
-        <span className="font-bold text-tinta">{m.nombre ?? "Alguien"}:</span> {m.contenido}
+        <span className="font-bold text-tinta">{m.nombre ?? "Alguien"}:</span>{" "}
+        <ConResultado texto={m.contenido} />
       </p>
     );
   }

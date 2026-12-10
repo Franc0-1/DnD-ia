@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { MapaMundo } from "@/modulos/dm";
 import { AGUA, NIEBLA, type Punto } from "@/modulos/reglas";
 import { Maximize2, X } from "lucide-react";
+import { Esquinas } from "./adornos";
 import { COLUMNAS, fondoMunieco } from "./retrato";
 
 const T = 16; // las baldosas de Kenney
@@ -161,6 +162,7 @@ export function MapaDelMundo({ mundo }: { mundo: MapaMundo }) {
             className="pointer-events-none absolute inset-0 shadow-[inset_0_0_28px_rgba(91,70,54,0.55)]"
           />
           <RosaDeLosVientos />
+          <Esquinas />
           {grande && (
             <button
               type="button"

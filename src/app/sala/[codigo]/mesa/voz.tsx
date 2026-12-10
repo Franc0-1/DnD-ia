@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
-import { Mic, Volume2 } from "lucide-react";
+import { AudioLines, Mic, Volume2 } from "lucide-react";
 import type { Mesa } from "@/modulos/dm";
 import { callar, decir, hayVoz, leer } from "../voz";
 
@@ -174,12 +174,15 @@ export function BotonHablar({
           else empezar();
         }}
         onContextMenu={(e) => e.preventDefault()}
-        className={`min-h-18 w-full cursor-pointer touch-none rounded-xl px-5 text-xl font-bold select-none disabled:cursor-wait disabled:opacity-60 ${
-          escuchando ? "animate-pulse bg-tinta text-sobre-lacre" : "bg-lacre text-sobre-lacre"
+        className={`relative flex min-h-18 w-full cursor-pointer touch-none items-center justify-center gap-2 rounded-xl border border-black/20 px-5 text-xl font-bold text-sobre-lacre shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_2px_6px_rgba(43,29,18,0.3)] select-none disabled:cursor-wait disabled:opacity-60 ${
+          escuchando
+            ? "animate-pulse bg-tinta"
+            : "bg-[linear-gradient(180deg,#a32a24,#7a1818)] hover:bg-[linear-gradient(180deg,#b0302a,#851b1b)]"
         }`}
       >
-        <Mic aria-hidden className="mr-2 inline size-6 align-[-0.2em]" />
+        <Mic aria-hidden className="size-6 shrink-0" />
         {escuchando ? "Te escucho… soltá (o tocá) para mandar" : "Hablar"}
+        {!escuchando && <AudioLines aria-hidden className="absolute right-5 size-6 opacity-60" />}
       </button>
       <p className="text-center text-xs text-tinta-suave">
         Mantené apretado, o tocá una vez para empezar y otra para terminar
@@ -337,9 +340,9 @@ export function Escuchar({ id, texto }: { id: string; texto: string }) {
     <button
       type="button"
       onClick={() => decir(id, texto, { cortar: true })}
-      className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 text-sm text-tinta-suave transition-colors hover:text-lacre"
+      className="mt-2 inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-linea bg-papel/70 px-3 text-sm text-tinta-suave transition-colors hover:border-cuero hover:text-lacre"
     >
-      <Volume2 aria-hidden className="size-4" /> Escuchar
+      <Volume2 aria-hidden className="size-4" /> Escuchar narración
     </button>
   );
 }
