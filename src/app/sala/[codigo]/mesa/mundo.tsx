@@ -130,16 +130,13 @@ export function MapaDelMundo({ mundo }: { mundo: MapaMundo }) {
   const sinExplorar = mundo.lugares.filter((l) => !l.nombre).length;
 
   return (
-    <section
-      aria-labelledby="mundo-titulo"
-      className="flex flex-col gap-2 rounded-xl border border-linea bg-papel p-3"
-    >
-      <h2 id="mundo-titulo" className="font-titulo text-2xl font-bold">
+    <section aria-labelledby="mundo-titulo" className="flex flex-col gap-2">
+      <h2 id="mundo-titulo" className="font-titulo text-xl font-bold">
         Mapa de la región
       </h2>
       {/* En pantallas angostas el mapa no se achica de más: se desliza de costado, centrado en el grupo. */}
-      <div ref={marco} className="overflow-x-auto rounded-lg border-2 border-cuero">
-        <div className="relative w-full min-w-[32rem]">
+      <div ref={marco} className="overflow-x-auto rounded-md border-[6px] border-papel-2 ring-1 ring-linea">
+        <div className="relative w-full min-w-[32rem] xl:min-w-0">
           <canvas
             ref={lienzo}
             width={mundo.ancho * T}

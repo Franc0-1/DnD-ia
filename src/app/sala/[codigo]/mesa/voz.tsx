@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
-import { Mic } from "lucide-react";
+import { Mic, Volume2 } from "lucide-react";
 import type { Mesa } from "@/modulos/dm";
 import { callar, hayVoz, leer } from "../voz";
 
@@ -17,8 +17,14 @@ interface Reconocedor {
   onresult: ((e: { results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
   onerror: ((e: { error: string }) => void) | null;
   onend: (() => void) | null;
+  /** Chrome y Edge nuevos: reconocer en el aparato, sin el servicio de Google. */
+  processLocally?: boolean;
 }
-type ConstructorReconocedor = new () => Reconocedor;
+type OpcionesLocal = { langs: string[]; processLocally: true };
+type ConstructorReconocedor = (new () => Reconocedor) & {
+  available?: (o: OpcionesLocal) => Promise<"available" | "downloadable" | "downloading" | "unavailable">;
+  install?: (o: OpcionesLocal) => Promise<boolean>;
+};
 
 const reconocedor = (): ConstructorReconocedor | undefined =>
   typeof window === "undefined"
@@ -38,6 +44,23 @@ const ERRORES: Record<string, string> = {
   "audio-capture": "No encuentro un micrófono conectado.",
   network: "El reconocimiento de voz necesita internet. Probá de nuevo en un rato.",
 };
+// Con internet y aun así "network": no se llegó al servicio de dictado de Google (un antivirus, una VPN, una
+// extensión o la red del lugar lo bloquean; o es un navegador sin ese servicio, como el de una app de escritorio).
+const SIN_SERVICIO =
+  "El dictado no pudo conectarse con el servicio de voz del navegador. Suele pasar con un antivirus, una VPN, una extensión o la red del lugar. Probá en Edge o desde otra red; mientras, escribí lo que hace tu personaje.";
+/** Dónde se guarda el idioma del dictado en el aparato, una vez bajado: se usa siempre después. */
+const CLAVE_LOCAL = "dictado-local";
+const IDIOMAS_LOCAL = ["es-AR", "es-419", "es-US", "es-ES", "es-MX"];
+
+/** El primer español que se puede usar (o bajar) para dictar en el aparato; null si este navegador no puede. */
+async function dictadoLocal(R: ConstructorReconocedor) {
+  if (!R.available) return null;
+  for (const lang of IDIOMAS_LOCAL) {
+    const estado = await R.available({ langs: [lang], processLocally: true }).catch(() => "unavailable");
+    if (estado !== "unavailable") return { lang, listo: estado === "available" };
+  }
+  return null;
+}
 
 /**
  * Mantené apretado para hablar (o tocá para empezar y tocá para terminar). Lo que va entendiendo aparece en el
@@ -61,6 +84,9 @@ export function BotonHablar({
   const [error, setError] = useState<string | null>(null);
   const activo = useRef<Reconocedor | null>(null);
   const desde = useRef(0);
+  // Si el servicio de Google falla, se ofrece bajar el español para dictar en el aparato.
+  const [paraBajar, setParaBajar] = useState<string | null>(null);
+  const [bajando, setBajando] = useState(false);
 
   useEffect(() => () => activo.current?.stop(), []);
 
@@ -74,7 +100,9 @@ export function BotonHablar({
   function empezar() {
     const R = reconocedor()!;
     const r = new R();
-    r.lang = "es-AR";
+    const local = localStorage.getItem(CLAVE_LOCAL);
+    r.lang = local ?? "es-AR";
+    if (local) r.processLocally = true;
     r.continuous = true;
     r.interimResults = true;
     let dicho = "";
@@ -85,7 +113,22 @@ export function BotonHablar({
         .trim();
       alOir(dicho);
     };
-    r.onerror = (e) => setError(ERRORES[e.error] ?? null);
+    r.onerror = (e) => {
+      if (local && (e.error === "language-not-supported" || e.error === "service-not-allowed")) {
+        // Lo bajado ya no sirve (se borró o cambió el navegador): se vuelve al servicio de Google.
+        localStorage.removeItem(CLAVE_LOCAL);
+        return setError("El dictado en el aparato dejó de andar. Tocá Hablar de nuevo.");
+      }
+      if (e.error !== "network" || !navigator.onLine) return setError(ERRORES[e.error] ?? null);
+      setError(SIN_SERVICIO);
+      void dictadoLocal(R).then((d) => {
+        if (!d) return;
+        if (d.listo) {
+          localStorage.setItem(CLAVE_LOCAL, d.lang);
+          setError("Pasé al dictado en el aparato, que no depende de ese servicio. Tocá Hablar de nuevo.");
+        } else setParaBajar(d.lang);
+      });
+    };
     r.onend = () => {
       activo.current = null;
       setEscuchando(false);
@@ -100,6 +143,17 @@ export function BotonHablar({
   }
 
   const terminar = () => activo.current?.stop();
+
+  async function bajar(lang: string) {
+    setBajando(true);
+    const ok = await reconocedor()!
+      .install?.({ langs: [lang], processLocally: true })
+      .catch(() => false);
+    setBajando(false);
+    setParaBajar(null);
+    if (ok) localStorage.setItem(CLAVE_LOCAL, lang);
+    setError(ok ? "Listo: ya podés dictar sin depender de ese servicio. Tocá Hablar." : SIN_SERVICIO);
+  }
 
   return (
     <div className="flex flex-col gap-1">
@@ -127,14 +181,25 @@ export function BotonHablar({
         <Mic aria-hidden className="mr-2 inline size-6 align-[-0.2em]" />
         {escuchando ? "Te escucho… soltá (o tocá) para mandar" : "Hablar"}
       </button>
-      <p className="text-sm text-tinta-suave">
-        Mantené apretado mientras hablás, o tocá para empezar y tocá de nuevo para terminar. Lo que dijiste
-        aparece en el cuadro y se manda solo.
+      <p className="text-center text-xs text-tinta-suave">
+        Mantené apretado, o tocá una vez para empezar y otra para terminar
       </p>
       {error && (
-        <p role="alert" className="text-enemigo">
+        <p role="alert" className="text-sm text-enemigo">
           {error}
         </p>
+      )}
+      {paraBajar && (
+        <button
+          type="button"
+          disabled={bajando}
+          onClick={() => bajar(paraBajar)}
+          className="min-h-11 cursor-pointer rounded-xl border-2 border-lacre px-3 text-sm font-bold text-lacre hover:bg-lacre hover:text-sobre-lacre disabled:cursor-wait disabled:opacity-60"
+        >
+          {bajando
+            ? "Bajando el español…"
+            : "Bajar el dictado en español (una vez, sin depender de internet)"}
+        </button>
       )}
     </div>
   );
@@ -272,9 +337,9 @@ export function Escuchar({ texto }: { texto: string }) {
     <button
       type="button"
       onClick={() => leer(texto, { cortar: true })}
-      className="min-h-11 cursor-pointer text-sm text-tinta-suave underline hover:text-lacre"
+      className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 text-sm text-tinta-suave transition-colors hover:text-lacre"
     >
-      Escuchar
+      <Volume2 aria-hidden className="size-4" /> Escuchar
     </button>
   );
 }

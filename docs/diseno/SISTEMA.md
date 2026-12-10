@@ -35,6 +35,18 @@ El dorado y el verde originales de la maqueta (`#b7791f`, `#3f7d3a`) no llegaban
 
 Se cargan con `next/font/google` en el layout. Texto base de 16 px como mínimo; la narración, de 20 px para arriba en la pantalla de la mesa.
 
+## La mesa
+
+Sigue la maqueta B y ocupa justo el alto de la pantalla. La página no tiene scroll: cada columna tiene el suyo. La barra de arriba (Menú principal, Sala, Mesa, Mi ficha) queda fija.
+
+En la compu, desde 1280 px, hay tres columnas:
+
+- **La página del libro.** Arriba, la iniciativa, el título de la escena y la misión. En el medio, lo que narra el DM (los últimos 20 mensajes; lo anterior, en la crónica), en Newsreader de 21 px con interlineado 1,6. Abajo, lo último que dijeron tres jugadores, en tarjetas, como en la maqueta.
+- **El costado.** Tiene el mapa grande, el grupo y la votación. En combate con grilla, la grilla reemplaza al mapa y la columna se ensancha. Al pie hay botones que abren ventanas: Voz del DM, Personajes, Facciones y Tiradas.
+- **Tu panel.** Es el celular de la maqueta. Arriba van los PV, la CA y la iniciativa. Abajo, siempre a la vista, «¿Qué hace tu personaje?» con Hablar. Lo del medio (tiradas pedidas, secretos, ideas, habilidades, ataques e inventario) tiene su propio scroll.
+
+En el celu y la tablet se ve una cosa por vez, con las pestañas «Tu personaje», «Historia» y «La mesa».
+
 ## Reglas
 
 - Botones y zonas táctiles de 44 × 44 px como mínimo; el botón **Hablar**, de 72 px de alto y a todo el ancho.

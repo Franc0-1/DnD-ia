@@ -11,7 +11,8 @@ export const metadata: Metadata = { title: "La mesa · dnd-ia" };
 
 export default function PaginaMesa({ params }: PageProps<"/sala/[codigo]/mesa">) {
   return (
-    <main className="mx-auto flex w-full max-w-[110rem] flex-col gap-5 px-4 py-6 sm:px-6 sm:py-8">
+    // Del alto de la pantalla menos la barra de arriba: cada columna tiene su propio scroll.
+    <main className="mx-auto flex h-[calc(100dvh-3rem)] w-full max-w-[110rem] flex-col px-3 py-3 sm:px-5 sm:py-4">
       <Suspense fallback={<p className="text-tinta-suave">Abriendo la mesa…</p>}>
         <Contenido params={params} />
       </Suspense>

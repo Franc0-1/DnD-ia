@@ -2,27 +2,45 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import type { Mesa } from "@/modulos/dm";
 import { alcanzables, nombreCasilla, OBSTACULO, type Casilla } from "@/modulos/reglas";
 import type { RealtimeChannel } from "@supabase/supabase-js";
-import { BookOpen, Swords, UserRound } from "lucide-react";
+import {
+  BookOpen,
+  Check,
+  Dices,
+  Flag,
+  Lock,
+  Map as MapIcono,
+  ScrollText,
+  Swords,
+  UserRound,
+  Users,
+  Volume2,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { abrirCanalSala } from "../canal";
 import { D20 } from "../dado";
 import {
   comprarAccion,
-  hablarAccion,
   moverAccion,
   proponerVotacionAccion,
   tirarPedidaAccion,
   votarAccion,
 } from "./acciones";
-import { HojaPersonaje } from "../ficha/hoja";
 import { MapaDelMundo } from "./mundo";
-import { BotonHablar, Escuchar, VozDelDm } from "./voz";
+import { PanelPersonal } from "./personal";
+import { Escuchar, VozDelDm } from "./voz";
 
-/** Las columnas del costado quedan fijas mientras la narración corre. */
-const pegado = "xl:sticky xl:top-4 xl:max-h-[calc(100dvh-2rem)] xl:self-start xl:overflow-y-auto";
+/** La letra de lo que narra el DM: como un libro (Newsreader, 21 px, interlineado 1,6). */
+const narracion = "font-narracion text-[1.3125rem] leading-[1.6] whitespace-pre-line";
+
+/** Cuántos mensajes del DM quedan en la página; lo anterior se lee en la crónica. */
+const MAX_NARRADO = 20;
+
+type Pestania = "yo" | "historia" | "mesa";
 
 export function PanelMesa({ mesa }: { mesa: Mesa }) {
   const router = useRouter();
@@ -35,7 +53,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
   const [canal, setCanal] = useState<RealtimeChannel | null>(null);
   const [presencia, setPresencia] = useState<Record<string, { parlante?: number }[]>>({});
   // En el celu se ve una cosa por vez: primero tu personaje (para hablar), si tenés.
-  const [pestania, setPestania] = useState<"yo" | "mesa">(mesa.tienePersonaje ? "yo" : "mesa");
+  const [pestania, setPestania] = useState<Pestania>(mesa.tienePersonaje ? "yo" : "historia");
 
   useEffect(() => {
     let espera: ReturnType<typeof setTimeout> | undefined;
@@ -82,27 +100,36 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
     mesa.pensando && parcial && !mesa.mensajes.some((m) => m.turnoId === parcial.turno) ? parcial : null;
   useEffect(() => {
     finRef.current?.scrollIntoView({ block: "end" });
-  }, [ultimo, verParcial?.texto]);
+  }, [ultimo, verParcial?.texto, pestania]);
 
-  const columna = "min-w-0 flex-col gap-4";
-  // En la compu van las tres columnas; en el celu o la tablet, una por pestaña.
-  const verMesa = pestania === "mesa" ? "flex" : "hidden xl:flex";
+  // En la compu van las tres columnas del alto de la pantalla; en el celu o la tablet, una por pestaña.
+  const ver = (cual: Pestania) => (pestania === cual ? "flex" : "hidden xl:flex");
   const pestanias = [
     { id: "yo", nombre: "Tu personaje", Icono: UserRound },
-    { id: "mesa", nombre: "La mesa", Icono: BookOpen },
+    { id: "historia", nombre: "Historia", Icono: BookOpen },
+    { id: "mesa", nombre: "La mesa", Icono: MapIcono },
   ] as const;
+  const combateConGrilla = mesa.combate?.participantes.some((p) => p.pos);
+  // La página es lo que narra el DM; lo que dijeron los jugadores va abajo, como en la maqueta (los últimos 3).
+  const narrado = mesa.mensajes.filter((m) => m.autor !== "jugador").slice(-MAX_NARRADO);
+  const dichos = mesa.mensajes.filter((m) => m.autor === "jugador").slice(-3);
+  const hayAnteriores = mesa.mensajes.filter((m) => m.autor !== "jugador").length > narrado.length;
 
   return (
-    <div className="flex flex-col gap-4">
-      <div role="group" aria-label="Qué ver" className="grid grid-cols-2 gap-2 xl:hidden">
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <div
+        role="group"
+        aria-label="Qué ver"
+        className="grid flex-none grid-cols-3 gap-1 rounded-2xl border border-linea bg-papel p-1 xl:hidden"
+      >
         {pestanias.map(({ id, nombre, Icono }) => (
           <button
             key={id}
             type="button"
             aria-pressed={pestania === id}
             onClick={() => setPestania(id)}
-            className={`flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border font-bold ${
-              pestania === id ? "border-lacre bg-lacre text-sobre-lacre" : "border-linea bg-papel-2"
+            className={`flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl text-sm font-bold transition-colors sm:text-base ${
+              pestania === id ? "bg-lacre text-sobre-lacre" : "text-tinta-suave hover:bg-papel-2"
             }`}
           >
             <Icono aria-hidden className="size-5" /> {nombre}
@@ -110,29 +137,40 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
         ))}
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem_24rem]">
-        {/* La página del libro: lo que narra el DM. */}
-        <section aria-label="Narración del DM" className={`${columna} ${verMesa}`}>
+      <div
+        className={`grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5 ${
+          combateConGrilla
+            ? "xl:grid-cols-[minmax(0,1fr)_minmax(0,30rem)_21rem] 2xl:grid-cols-[minmax(0,1fr)_minmax(0,36rem)_23rem]"
+            : "xl:grid-cols-[minmax(0,1fr)_22rem_21rem] 2xl:grid-cols-[minmax(0,1fr)_26rem_23rem]"
+        }`}
+      >
+        {/* La página del libro: el título, lo que narra el DM (con su propio scroll) y lo último que dijeron. */}
+        <section
+          aria-label="Narración del DM"
+          className={`${ver("historia")} min-h-0 min-w-0 flex-col gap-3`}
+        >
           {mesa.combate && <Combate combate={mesa.combate} />}
-          <header>
-            <p className="text-sm font-bold tracking-wide text-oro uppercase">{mesa.nombre}</p>
-            <h1 className="font-titulo text-4xl font-bold text-lacre">{mesa.escena ?? mesa.mision.titulo}</h1>
+          <header className="flex-none border-b border-linea pb-2">
+            <p className="text-xs font-bold tracking-wide text-oro uppercase">{mesa.nombre}</p>
+            <h1 className="font-titulo text-3xl leading-tight font-bold text-balance text-lacre xl:text-4xl">
+              {mesa.escena ?? mesa.mision.titulo}
+            </h1>
+            <p className="line-clamp-2 text-sm text-tinta-suave" title={mesa.mision.descripcion ?? undefined}>
+              <b className="text-tinta">Misión:</b> {mesa.mision.titulo}
+              {mesa.mision.descripcion && ` · ${mesa.mision.descripcion}`}
+            </p>
           </header>
 
           {conexion === "reconectando" && (
-            <p role="status" className="rounded-xl border border-enemigo bg-papel p-3">
+            <p role="status" className="flex-none rounded-xl border border-enemigo bg-papel p-3">
               Se cortó la conexión. Reconectando… Lo que pase mientras tanto aparece cuando vuelva.
             </p>
-          )}
-
-          {mesa.combate?.participantes.some((p) => p.pos) && (
-            <Mapa codigo={mesa.codigo} combate={mesa.combate} />
           )}
 
           {mesa.acertijo && (
             <section
               aria-labelledby="acertijo-titulo"
-              className="rounded-xl border-2 border-oro bg-papel p-4"
+              className="max-h-[40%] flex-none overflow-y-auto rounded-xl border-2 border-oro bg-papel p-4"
             >
               <p className="text-sm font-bold tracking-wide text-oro uppercase">Acertijo</p>
               <h2 id="acertijo-titulo" className="font-titulo text-2xl font-bold">
@@ -154,44 +192,84 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
             </section>
           )}
 
-          <ol className="flex flex-col gap-4" aria-live="polite" aria-label="Narración">
-            {mesa.mensajes.length === 0 && (
-              <li className="text-tinta-suave">Todavía nadie habló. Contale al DM qué hace tu personaje.</li>
-            )}
-            {mesa.mensajes.map((m) => (
-              <li key={m.id}>
-                <Mensaje m={m} />
-              </li>
-            ))}
-          </ol>
-          {verParcial ? (
-            <p aria-hidden className="font-narracion text-xl leading-relaxed whitespace-pre-line">
-              {verParcial.texto}
-            </p>
-          ) : (
-            mesa.pensando && <p className="text-tinta-suave italic">El DM está pensando…</p>
+          <div className="min-h-0 flex-1 overflow-y-auto pr-2 [scrollbar-gutter:stable]">
+            <div className="mx-auto flex max-w-[46rem] flex-col gap-5 pb-2">
+              {hayAnteriores && (
+                <p className="text-sm text-tinta-suave">
+                  Lo anterior está en la{" "}
+                  <Link href={`/sala/${mesa.codigo}/cronica`} className="underline hover:text-lacre">
+                    crónica
+                  </Link>
+                  .
+                </p>
+              )}
+              <ol className="flex flex-col gap-5" aria-live="polite" aria-label="Narración">
+                {narrado.length === 0 && (
+                  <li className="font-narracion text-xl text-tinta-suave">
+                    Todavía nadie habló. Contale al DM qué hace tu personaje.
+                  </li>
+                )}
+                {narrado.map((m) => (
+                  <li key={m.id}>
+                    <Mensaje m={m} />
+                  </li>
+                ))}
+              </ol>
+              {verParcial ? (
+                <p aria-hidden className={narracion}>
+                  {verParcial.texto}
+                  <span className="ml-0.5 inline-block h-[1em] w-0.5 bg-lacre align-[-0.15em] motion-safe:animate-pulse" />
+                </p>
+              ) : (
+                mesa.pensando && <p className="text-tinta-suave italic">El DM está pensando…</p>
+              )}
+              <div ref={finRef} />
+            </div>
+          </div>
+
+          {dichos.length > 0 && (
+            <ul aria-label="Lo último que dijeron" className="grid flex-none gap-2 sm:grid-cols-3">
+              {dichos.map((m, i) => (
+                <li
+                  key={m.id}
+                  className={`rounded-xl px-3 py-2 text-sm ${
+                    m.secreto ? "border border-dashed border-lacre" : "bg-papel-2"
+                  } ${i < dichos.length - 1 ? "hidden sm:block" : ""}`}
+                >
+                  <p className="font-bold">
+                    {m.nombre ?? "Alguien"}
+                    {m.secreto && <span className="font-normal text-lacre"> · en secreto</span>}
+                  </p>
+                  <p className="line-clamp-3">{m.contenido}</p>
+                </li>
+              ))}
+            </ul>
           )}
-          <div ref={finRef} />
           <DadoDeLaMesa tiradas={mesa.tiradas} />
         </section>
 
-        {/* Al costado: dónde están, cómo está el grupo y lo que se decide entre todos. */}
-        <aside aria-label="La mesa" className={`${columna} ${verMesa} ${pegado}`}>
-          {mesa.mundo && !mesa.combate?.participantes.some((p) => p.pos) && (
-            <MapaDelMundo mundo={mesa.mundo} />
+        {/* El costado de la maqueta: el mapa grande, el grupo y la votación. Lo demás, en ventanas. */}
+        <aside
+          aria-label="La mesa"
+          className={`${ver("mesa")} min-h-0 min-w-0 flex-col gap-4 overflow-y-auto rounded-2xl border border-linea bg-papel p-4`}
+        >
+          {combateConGrilla && mesa.combate ? (
+            <Mapa codigo={mesa.codigo} combate={mesa.combate} />
+          ) : (
+            mesa.mundo && <MapaDelMundo mundo={mesa.mundo} />
           )}
           {mesa.grupo.length > 0 && (
-            <section aria-labelledby="grupo-titulo" className="rounded-xl border border-linea bg-papel-2 p-3">
+            <section aria-labelledby="grupo-titulo" className="rounded-xl bg-papel-2 p-3">
               <h2 id="grupo-titulo" className="font-titulo text-xl font-bold">
                 El grupo
               </h2>
-              <ul className="mt-2 flex flex-col gap-2">
+              <ul className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2">
                 {mesa.grupo.map((p) => (
-                  <li key={p.nombre} className="text-sm">
-                    <p className="flex justify-between gap-2">
-                      <span className="font-bold">{p.nombre}</span>
-                      <span className="text-tinta-suave">
-                        {p.estado === "consciente" ? `${p.pv}/${p.pvMax} PV` : p.estado}
+                  <li key={p.nombre} className="min-w-0 text-sm">
+                    <p className="flex justify-between gap-1">
+                      <span className="truncate font-bold">{p.nombre}</span>
+                      <span className="shrink-0 text-tinta-suave tabular-nums">
+                        {p.estado === "consciente" ? `${p.pv}/${p.pvMax}` : p.estado}
                       </span>
                     </p>
                     <div
@@ -212,34 +290,34 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
               </ul>
             </section>
           )}
-          <div className="rounded-xl border border-linea bg-papel p-3">
-            <p className="text-sm font-bold tracking-wide text-oro uppercase">Misión actual</p>
-            <p className="font-titulo text-xl font-bold">{mesa.mision.titulo}</p>
-            {mesa.mision.descripcion && <p className="mt-1 text-sm">{mesa.mision.descripcion}</p>}
-          </div>
           {mesa.votacion ? (
             <Votacion codigo={mesa.codigo} votacion={mesa.votacion} puedeVotar={mesa.tienePersonaje} />
           ) : (
             mesa.tienePersonaje && <ProponerVotacion codigo={mesa.codigo} />
           )}
-          <VozDelDm
-            campaniaId={mesa.campaniaId}
-            mensajes={mesa.mensajes}
-            // Al reconectar se vuelve a pasar: la presencia se anuncia de nuevo.
-            canal={conexion === "conectado" ? canal : null}
-            pantalla={pantalla}
-            presencia={presencia}
-          />
-          {mesa.pnj.length > 0 && (
-            <section aria-labelledby="pnj-titulo" className="flex flex-col gap-2">
-              <h2 id="pnj-titulo" className="font-titulo text-2xl font-bold">
-                Personajes que conocieron
-              </h2>
-              <ul className="flex flex-col gap-2">
+          <nav
+            aria-label="Más de la mesa"
+            className="mt-auto grid grid-cols-4 gap-1 border-t border-linea pt-2"
+          >
+            <Ventana titulo="Voz del DM" Icono={Volume2}>
+              <VozDelDm
+                campaniaId={mesa.campaniaId}
+                mensajes={mesa.mensajes}
+                // Al reconectar se vuelve a pasar: la presencia se anuncia de nuevo.
+                canal={conexion === "conectado" ? canal : null}
+                pantalla={pantalla}
+                presencia={presencia}
+              />
+            </Ventana>
+            <Ventana titulo={`Personajes (${mesa.pnj.length})`} Icono={Users}>
+              <ul className="flex flex-col gap-2 text-sm">
+                {mesa.pnj.length === 0 && (
+                  <li className="text-tinta-suave">Todavía no conocieron a nadie.</li>
+                )}
                 {mesa.pnj.map((n) => (
                   <li
                     key={n.nombre}
-                    className={`rounded-xl border border-linea bg-papel px-3 py-2 text-sm ${n.vivo ? "" : "opacity-60"}`}
+                    className={`rounded-lg bg-papel-2 px-3 py-2 ${n.vivo ? "" : "opacity-60"}`}
                   >
                     <p>
                       <span className="font-bold">{n.nombre}</span>
@@ -253,16 +331,14 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
                   </li>
                 ))}
               </ul>
-            </section>
-          )}
-          {mesa.facciones.length > 0 && (
-            <section aria-labelledby="facciones-titulo" className="flex flex-col gap-2">
-              <h2 id="facciones-titulo" className="font-titulo text-2xl font-bold">
-                Facciones
-              </h2>
-              <ul className="flex flex-col gap-2">
+            </Ventana>
+            <Ventana titulo={`Facciones (${mesa.facciones.length})`} Icono={Flag}>
+              <ul className="flex flex-col gap-2 text-sm">
+                {mesa.facciones.length === 0 && (
+                  <li className="text-tinta-suave">Todavía no hay facciones.</li>
+                )}
                 {mesa.facciones.map((f) => (
-                  <li key={f.nombre} className="rounded-xl border border-linea bg-papel px-3 py-2 text-sm">
+                  <li key={f.nombre} className="rounded-lg bg-papel-2 px-3 py-2">
                     <p className="flex items-baseline justify-between gap-2">
                       <span className="font-bold">{f.nombre}</span>
                       <span className={f.reputacion < 0 ? "text-enemigo" : "text-tinta-suave"}>
@@ -274,81 +350,109 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
                   </li>
                 ))}
               </ul>
-            </section>
-          )}
-          <h2 className="font-titulo text-2xl font-bold">Tiradas</h2>
-          {mesa.tiradas.length === 0 ? (
-            <p className="text-tinta-suave">Cuando alguien tire dados, aparece acá.</p>
-          ) : (
-            <ul className="flex flex-col gap-2">
-              {mesa.tiradas.map((t) => (
-                <li key={t.id} className="rounded-xl border border-linea bg-papel px-3 py-2 text-sm">
-                  {t.texto}
-                </li>
-              ))}
-            </ul>
-          )}
-          <Link href={`/sala/${mesa.codigo}/cronica`} className="text-tinta-suave underline">
-            Crónica de la campaña
-          </Link>
+            </Ventana>
+            <Ventana titulo="Tiradas" Icono={Dices}>
+              <ul className="flex flex-col gap-2 text-sm">
+                {mesa.tiradas.length === 0 ? (
+                  <li className="text-tinta-suave">Cuando alguien tire dados, aparece acá.</li>
+                ) : (
+                  mesa.tiradas.map((t) => (
+                    <li key={t.id} className="rounded-lg bg-papel-2 px-3 py-2">
+                      {t.texto}
+                    </li>
+                  ))
+                )}
+              </ul>
+              <Link
+                href={`/sala/${mesa.codigo}/cronica`}
+                className="mt-3 flex min-h-11 items-center gap-2 text-sm underline hover:text-lacre"
+              >
+                <ScrollText aria-hidden className="size-4" /> Toda la crónica de la campaña
+              </Link>
+            </Ventana>
+          </nav>
         </aside>
 
-        {/* Tu panel: lo que te toca a vos. */}
+        {/* Tu panel: el celular de la maqueta, con lo del medio en scroll y Hablar siempre abajo. */}
         <aside
           aria-label="Tu personaje"
-          className={`${columna} ${pestania === "yo" ? "flex" : "hidden xl:flex"} ${pegado}`}
+          className={`${ver("yo")} min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-linea bg-papel shadow-sm`}
         >
-          <Pendientes codigo={mesa.codigo} pendientes={mesa.pendientes} />
-          {mesa.misionesPersonales.length > 0 && (
-            <div className="flex flex-col gap-3 rounded-xl border-2 border-dashed border-oro bg-papel p-4">
-              <p className="text-sm font-bold tracking-wide text-oro uppercase">
-                Tus misiones personales · solo vos las ves
-              </p>
-              {mesa.misionesPersonales
-                .filter((m) => m.estado === "activa")
-                .map((m) => (
-                  <div key={m.titulo}>
-                    <p className="font-titulo text-xl font-bold">{m.titulo}</p>
-                    {m.descripcion && <p className="mt-1">{m.descripcion}</p>}
-                  </div>
-                ))}
-              {mesa.misionesPersonales.some((m) => m.estado !== "activa") && (
-                <ul className="text-sm text-tinta-suave">
-                  {mesa.misionesPersonales
-                    .filter((m) => m.estado !== "activa")
-                    .map((m) => (
-                      <li key={m.titulo}>
-                        {m.estado === "completada" ? "✓ Cumplida" : "✗ Perdida"}: {m.titulo}
-                      </li>
-                    ))}
-                </ul>
-              )}
-            </div>
-          )}
-
-          {mesa.tienePersonaje ? (
-            <FormularioHablar codigo={mesa.codigo} sugerencias={mesa.sugerencias} />
-          ) : (
-            <Link
-              href={`/sala/${mesa.codigo}/personaje`}
-              className="flex min-h-12 items-center justify-center rounded-xl bg-lacre px-5 font-bold text-sobre-lacre"
-            >
-              Para jugar, sumá tu personaje
-            </Link>
-          )}
-          {mesa.tiendas.map((t) => (
-            <Tienda
-              key={t.pnjId}
-              codigo={mesa.codigo}
-              tienda={t}
-              monedas={mesa.monedas}
-              vendibles={mesa.vendibles}
-            />
-          ))}
-          {mesa.hoja && <HojaPersonaje hoja={mesa.hoja} sala={mesa.codigo} />}
+          <PanelPersonal codigo={mesa.codigo} hoja={mesa.hoja} sugerencias={mesa.sugerencias}>
+            <Pendientes codigo={mesa.codigo} pendientes={mesa.pendientes} />
+            {mesa.misionesPersonales.length > 0 && (
+              <section
+                aria-label="Tus misiones personales"
+                className="flex gap-2 rounded-xl border border-dashed border-lacre p-3 text-sm"
+              >
+                <Lock aria-hidden className="mt-0.5 size-4 shrink-0 text-lacre" />
+                <div className="flex flex-col gap-1">
+                  <p className="font-bold text-lacre">Solo para vos: tus misiones personales</p>
+                  {mesa.misionesPersonales.map((m) => (
+                    <p key={m.titulo} className={m.estado === "activa" ? "" : "text-tinta-suave"}>
+                      {m.estado === "completada" && (
+                        <Check aria-label="Cumplida" className="mr-1 inline size-4" />
+                      )}
+                      {m.estado !== "activa" && m.estado !== "completada" && (
+                        <X aria-label="Perdida" className="mr-1 inline size-4" />
+                      )}
+                      <b>{m.titulo}</b>
+                      {m.estado === "activa" && m.descripcion && `: ${m.descripcion}`}
+                    </p>
+                  ))}
+                </div>
+              </section>
+            )}
+            {mesa.tiendas.map((t) => (
+              <Tienda
+                key={t.pnjId}
+                codigo={mesa.codigo}
+                tienda={t}
+                monedas={mesa.monedas}
+                vendibles={mesa.vendibles}
+              />
+            ))}
+          </PanelPersonal>
         </aside>
       </div>
     </div>
+  );
+}
+
+/** Lo que se consulta de vez en cuando: un botón al pie del costado que abre una ventana. */
+function Ventana({ titulo, Icono, children }: { titulo: string; Icono: LucideIcon; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => ref.current?.showModal()}
+        className="flex min-h-14 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-1 text-center text-xs font-bold text-tinta-suave transition-colors hover:bg-papel-2 hover:text-lacre"
+      >
+        <Icono aria-hidden className="size-5" />
+        {titulo}
+      </button>
+      {/* El contenido queda montado aunque esté cerrada: la voz del DM sigue leyendo. */}
+      <dialog
+        ref={ref}
+        aria-label={titulo}
+        onClick={(e) => e.target === e.currentTarget && ref.current?.close()}
+        className="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-2xl border border-linea bg-papel p-0 text-tinta shadow-xl backdrop:bg-tinta/40"
+      >
+        <div className="flex items-center justify-between border-b border-linea py-1 pr-1 pl-4">
+          <h2 className="font-titulo text-xl font-bold">{titulo}</h2>
+          <button
+            type="button"
+            onClick={() => ref.current?.close()}
+            aria-label="Cerrar"
+            className="grid size-11 cursor-pointer place-items-center rounded-lg hover:bg-papel-2"
+          >
+            <X aria-hidden className="size-5" />
+          </button>
+        </div>
+        <div className="max-h-[70dvh] overflow-y-auto p-4">{children}</div>
+      </dialog>
+    </>
   );
 }
 
@@ -892,129 +996,23 @@ function Mensaje({ m }: { m: Mesa["mensajes"][number] }) {
   if (m.autor === "jugador") {
     return (
       <p
-        className={`ml-auto w-fit max-w-[85%] rounded-xl bg-papel-2 px-4 py-2 ${m.secreto ? "border-2 border-dashed border-lacre" : ""}`}
+        className={`border-l-2 pl-3 text-tinta-suave ${m.secreto ? "border-dashed border-lacre" : "border-cuero/40"}`}
       >
         {m.secreto && <span className="block text-sm font-bold text-lacre">En secreto · solo el DM</span>}
-        <span className="font-bold">{m.nombre ?? "Alguien"}:</span> {m.contenido}
+        <span className="font-bold text-tinta">{m.nombre ?? "Alguien"}:</span> {m.contenido}
       </p>
     );
   }
-  if (m.autor === "sistema") return <p className="text-tinta-suave italic">{m.contenido}</p>;
+  if (m.autor === "sistema") return <p className="text-sm text-tinta-suave italic">{m.contenido}</p>;
   return (
-    <div className={m.secreto ? "rounded-xl border-2 border-dashed border-lacre p-3" : ""}>
-      {m.secreto && <p className="text-sm font-bold text-lacre">Solo para vos</p>}
-      <p className="font-narracion text-xl leading-relaxed whitespace-pre-line">{m.contenido}</p>
-      <Escuchar texto={m.contenido} />
-    </div>
-  );
-}
-
-function FormularioHablar({ codigo, sugerencias }: { codigo: string; sugerencias: Mesa["sugerencias"] }) {
-  const router = useRouter();
-  const [texto, setTexto] = useState("");
-  const [secreto, setSecreto] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [enviando, startTransition] = useTransition();
-
-  function enviar(dicho = texto) {
-    if (!dicho.trim() || enviando) return;
-    startTransition(async () => {
-      // Sin red la acción tira: se avisa y el texto queda para reintentar.
-      const r = await hablarAccion(codigo, dicho, secreto).catch(() => ({
-        ok: false as const,
-        error: "No hay conexión: tu mensaje no se mandó. Probá de nuevo en un rato.",
-      }));
-      if (r.ok) {
-        setTexto("");
-        setSecreto(false);
-        setError(null);
-        // El aviso de Realtime puede llegar mientras la acción sigue en vuelo: quien habla recarga al terminar.
-        router.refresh();
-      } else setError(r.error);
-    });
-  }
-
-  return (
-    <form
-      className="flex flex-col gap-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        enviar();
-      }}
-    >
-      <label htmlFor="hablar" className="font-bold">
-        ¿Qué hace tu personaje?
-      </label>
-      {sugerencias.length > 0 && (
-        <div className="flex flex-col gap-1">
-          <p id="ideas" className="text-sm text-tinta-suave">
-            Ideas para tu personaje (tocá una para usarla o cambiarla):
-          </p>
-          <ul aria-labelledby="ideas" className="flex flex-wrap gap-2">
-            {sugerencias.map((s) => (
-              <li key={s.texto}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTexto(s.texto);
-                    document.getElementById("hablar")?.focus();
-                  }}
-                  className="min-h-11 cursor-pointer rounded-xl border border-linea bg-papel-2 px-3 py-2 text-left text-sm hover:border-lacre"
-                >
-                  {s.texto}
-                  {s.detalle && <span className="text-tinta-suave"> · {s.detalle}</span>}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      <textarea
-        id="hablar"
-        value={texto}
-        onChange={(e) => setTexto(e.target.value)}
-        onKeyDown={(e) => {
-          // Enter manda; Shift+Enter baja de línea.
-          if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            enviar();
-          }
-        }}
-        maxLength={2000}
-        rows={2}
-        placeholder="Ej.: Me acerco a la tabernera y le pregunto por el faro"
-        aria-describedby={error ? "hablar-error" : undefined}
-        className="rounded-xl border border-linea bg-papel p-3"
-      />
-      {error && (
-        <p id="hablar-error" role="alert" className="text-enemigo">
-          {error}
+    <div className={m.secreto ? "rounded-xl border border-dashed border-lacre p-3" : ""}>
+      {m.secreto && (
+        <p className="mb-1 flex items-center gap-1.5 text-sm font-bold text-lacre">
+          <Lock aria-hidden className="size-4" /> Solo para vos
         </p>
       )}
-      <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={secreto}
-          onChange={(e) => setSecreto(e.target.checked)}
-          className="size-5 accent-lacre"
-        />
-        En secreto: solo lo ve el DM (para robar, mentir o algo que los demás no deben saber)
-      </label>
-      <button
-        type="submit"
-        disabled={enviando || !texto.trim()}
-        className="min-h-12 cursor-pointer rounded-xl bg-lacre px-5 font-bold text-sobre-lacre disabled:cursor-default disabled:opacity-60"
-      >
-        {enviando ? "Mandando…" : secreto ? "Decírselo al DM en secreto" : "Mandar"}
-      </button>
-      <BotonHablar
-        deshabilitado={enviando}
-        alOir={setTexto}
-        alTerminar={(dicho) => {
-          setTexto(dicho);
-          enviar(dicho);
-        }}
-      />
-    </form>
+      <p className={narracion}>{m.contenido}</p>
+      <Escuchar texto={m.contenido} />
+    </div>
   );
 }
