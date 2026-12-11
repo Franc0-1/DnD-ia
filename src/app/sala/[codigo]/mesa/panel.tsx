@@ -23,7 +23,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { abrirCanalSala } from "../canal";
-import { D20 } from "../dado";
+import { Dado } from "../dado";
 import {
   comprarAccion,
   moverAccion,
@@ -34,15 +34,15 @@ import {
 import { MapaDelMundo } from "./mundo";
 import { colorVida, EtiquetaResultado, Esquinas, partirResultado } from "./adornos";
 import { Retrato } from "./retrato";
-import { CaraDado, DadosLibres } from "./dados";
+import { DadosLibres } from "./dados";
 import { FormularioHablar, PanelPersonal } from "./personal";
 import { Escuchar, VozDelDm } from "./voz";
 
 /** La letra de lo que narra el DM: como un libro (Newsreader, 21 px, interlineado 1,6). */
 const narracion = "font-narracion text-[1.3125rem] leading-[1.6] whitespace-pre-line";
 
-/** Cuántos mensajes del DM quedan en la página; lo anterior se lee en la crónica. */
-const MAX_NARRADO = 20;
+/** Cuántos mensajes (del DM y de los jugadores) quedan en la página; lo anterior se lee en la crónica. */
+const MAX_NARRADO = 30;
 
 type Pestania = "historia" | "mapa" | "ficha" | "grupo" | "dados";
 
@@ -51,7 +51,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
   const [conexion, setConexion] = useState<"conectando" | "conectado" | "reconectando">("conectando");
   // Lo que el DM está narrando ahora, antes de que llegue el mensaje final.
   const [parcial, setParcial] = useState<{ turno: string; texto: string } | null>(null);
-  const finRef = useRef<HTMLDivElement>(null);
+  const hojaRef = useRef<HTMLDivElement>(null);
   // Para la voz: el canal conectado y quién anuncia ser el parlante de la mesa.
   const [pantalla] = useState(() => crypto.randomUUID());
   const [canal, setCanal] = useState<RealtimeChannel | null>(null);
@@ -111,7 +111,20 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
   const verParcial =
     mesa.pensando && parcial && !mesa.mensajes.some((m) => m.turnoId === parcial.turno) ? parcial : null;
   useEffect(() => {
-    finRef.current?.scrollIntoView({ block: "end" });
+    const hoja = hojaRef.current;
+    const seccion = hoja?.parentElement;
+    if (!hoja || !seccion) return;
+    // En la compu scrollea la narración; en el celu, la historia entera (la sección que la contiene).
+    const bajar = () => [hoja, seccion].forEach((e) => e.scrollTo({ top: e.scrollHeight }));
+    bajar();
+    // Lo de adentro crece un rato después (la letra, el combate, el título): se sigue bajando mientras tanto.
+    const crece = new ResizeObserver(bajar);
+    [seccion, ...seccion.children].forEach((e) => crece.observe(e));
+    const basta = setTimeout(() => crece.disconnect(), 2000);
+    return () => {
+      crece.disconnect();
+      clearTimeout(basta);
+    };
   }, [ultimo, verParcial?.texto, pestania]);
 
   // En la compu van las tres columnas del alto de la pantalla; en el celu o la tablet, una pestaña por vez.
@@ -126,9 +139,8 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
   ] as const;
   const combateConGrilla = mesa.combate?.participantes.some((p) => p.pos);
   // La página es lo que narra el DM; lo que dijeron los jugadores va abajo, como en la maqueta (los últimos 3).
-  const narrado = mesa.mensajes.filter((m) => m.autor !== "jugador").slice(-MAX_NARRADO);
-  const dichos = mesa.mensajes.filter((m) => m.autor === "jugador").slice(-3);
-  const hayAnteriores = mesa.mensajes.filter((m) => m.autor !== "jugador").length > narrado.length;
+  const narrado = mesa.mensajes.slice(-MAX_NARRADO);
+  const hayAnteriores = mesa.mensajes.length > narrado.length;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -143,7 +155,9 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
         {/* La página del libro: el título, lo que narra el DM (con su propio scroll) y lo último que dijeron. */}
         <section
           aria-label="Narración del DM"
-          className={`${ver("historia")} row-start-1 min-h-0 min-w-0 flex-col gap-3 xl:row-span-2`}
+          // En el celu la historia entera scrollea, como un chat (el combate y el título se van para arriba): con la
+          // pantalla chica, cajas fijas dejaban a la narración sin lugar. En la compu scrollea solo la narración.
+          className={`${ver("historia")} row-start-1 min-h-0 min-w-0 flex-col gap-3 overflow-y-auto xl:row-span-2 xl:overflow-visible`}
         >
           {mesa.combate && (
             <Combate
@@ -201,7 +215,10 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
             </section>
           )}
 
-          <div className="min-h-0 flex-1 overflow-y-auto papel-viejo rounded-2xl border border-cuero/25 px-5 py-4 shadow-[inset_0_0_30px_rgba(91,70,54,0.18)] [scrollbar-gutter:stable] sm:px-8">
+          <div
+            ref={hojaRef}
+            className="flex-none papel-viejo rounded-2xl border border-cuero/25 px-5 py-4 shadow-[inset_0_0_30px_rgba(91,70,54,0.18)] sm:px-8 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:[scrollbar-gutter:stable]"
+          >
             <div className="mx-auto flex max-w-[46rem] flex-col gap-5 pb-2">
               {hayAnteriores && (
                 <p className="text-sm text-tinta-suave">
@@ -232,30 +249,8 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
               ) : (
                 mesa.pensando && <p className="text-tinta-suave italic">El DM está pensando…</p>
               )}
-              <div ref={finRef} />
             </div>
           </div>
-
-          {dichos.length > 0 && (
-            <ul aria-label="Lo último que dijeron" className="grid flex-none gap-2 sm:grid-cols-3">
-              {dichos.map((m, i) => (
-                <li
-                  key={m.id}
-                  className={`rounded-xl border bg-papel px-3 py-2 text-sm shadow-sm ${
-                    m.secreto ? "border-dashed border-lacre" : "border-linea"
-                  } ${i < dichos.length - 1 ? "hidden sm:block" : ""}`}
-                >
-                  <p className="font-bold">
-                    {m.nombre ?? "Alguien"}
-                    {m.secreto && <span className="font-normal text-lacre"> · en secreto</span>}
-                  </p>
-                  <p className="line-clamp-3">
-                    <ConResultado texto={m.contenido} />
-                  </p>
-                </li>
-              ))}
-            </ul>
-          )}
         </section>
 
         {/* El costado de la maqueta: el mapa grande, el grupo y la votación. Lo demás, en ventanas. */}
@@ -437,7 +432,10 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
           {mesa.hoja ? (
             <>
               <FormularioHablar codigo={mesa.codigo} texto={texto} setTexto={setTexto} />
-              <DadosLibres codigo={mesa.codigo} />
+              {/* En pantallas bajas no entran: quedan en la pestaña Dados. */}
+              <div className="[@media(max-height:700px)]:max-xl:hidden">
+                <DadosLibres codigo={mesa.codigo} />
+              </div>
             </>
           ) : (
             <Link
@@ -579,54 +577,101 @@ function Combate({
         Combate · Ronda {combate.ronda} · Turno actual:{" "}
         <strong className="text-tinta">{combate.turnoDe}</strong>
       </p>
-      <ol
-        className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 xl:flex-wrap xl:overflow-visible"
-        aria-label="Orden de iniciativa"
-      >
-        {combate.participantes.map((p) => {
-          const [pv, max] = (p.pv ?? "").split("/").map(Number);
-          const fuera = p.estado === "caído" || p.estado === "muerto";
-          return (
-            <li
-              key={p.nombre}
-              className={`flex min-h-11 shrink-0 items-center gap-2 rounded-xl border py-1 pr-3 pl-1.5 text-sm ${
-                p.actual
-                  ? "border-dorado bg-lacre text-sobre-lacre shadow-[0_0_0_2px_var(--color-dorado),0_0_14px_rgba(227,194,122,0.8)]"
-                  : p.enemigo
-                    ? "border-enemigo/60 bg-papel"
-                    : "border-linea bg-papel-2"
-              } ${fuera ? "opacity-60" : ""}`}
-            >
-              <Retrato clase={clases[p.nombre]} enemigo={p.enemigo} />
-              <span className="flex flex-col">
-                <span className={`flex items-baseline gap-1.5 ${fuera ? "line-through" : ""}`}>
-                  <span className="font-bold">{p.nombre}</span>
-                  {p.enemigo && (
-                    <span className="sr-only">
-                      {p.jefe ? (p.fase === 2 ? ", jefe furioso" : ", jefe") : ", enemigo"}
-                    </span>
-                  )}
-                  {p.jefe && <span aria-hidden>{p.fase === 2 ? "· jefe furioso" : "· jefe"}</span>}
-                  <span className={p.actual ? "" : "text-tinta-suave"}>
-                    {p.pv ? `${p.pv} PV` : p.estado}
-                    {p.pv && p.estado !== "consciente" ? `, ${p.estado}` : ""}
-                  </span>
-                </span>
-                {p.pv && max ? (
-                  <span aria-hidden className="mt-0.5 h-1 overflow-hidden rounded-full bg-black/15">
-                    <span
-                      className={`block h-full rounded-full ${p.actual ? "bg-dorado" : colorVida(pv ?? 0, max)}`}
-                      style={{ width: `${Math.round((100 * Math.max(0, pv ?? 0)) / max)}%` }}
+      {/* Aliados y enemigos por separado, cada lado en orden de iniciativa; el número es su lugar en la ronda. */}
+      <div className="flex flex-col gap-1.5 xl:flex-row xl:gap-4">
+        {(
+          [
+            ["Aliados", combate.participantes.filter((p) => !p.enemigo)],
+            ["Enemigos", combate.participantes.filter((p) => p.enemigo)],
+          ] as const
+        ).map(
+          ([lado, lista]) =>
+            lista.length > 0 && (
+              <div
+                key={lado}
+                className={`min-w-0 ${lado === "Enemigos" ? "xl:border-l xl:border-linea xl:pl-4" : ""}`}
+              >
+                <p
+                  className={`text-xs font-bold tracking-wide uppercase ${lado === "Enemigos" ? "text-enemigo" : "text-cuero"}`}
+                >
+                  {lado}
+                </p>
+                <ol
+                  className="-mx-1 mt-1 flex gap-2 overflow-x-auto px-1 pb-1 xl:flex-wrap xl:overflow-visible"
+                  aria-label={`${lado}, en orden de iniciativa`}
+                >
+                  {lista.map((p) => (
+                    <Luchador
+                      key={p.nombre}
+                      p={p}
+                      turno={combate.participantes.indexOf(p) + 1}
+                      clase={clases[p.nombre]}
                     />
-                  </span>
-                ) : null}
-              </span>
-              {p.actual && <span className="sr-only"> (su turno)</span>}
-            </li>
-          );
-        })}
-      </ol>
+                  ))}
+                </ol>
+              </div>
+            ),
+        )}
+      </div>
     </section>
+  );
+}
+
+/** Uno en el orden de combate: retrato, nombre, PV y su lugar en la ronda; brilla si es su turno. */
+function Luchador({
+  p,
+  turno,
+  clase,
+}: {
+  p: NonNullable<Mesa["combate"]>["participantes"][number];
+  turno: number;
+  clase: string | undefined;
+}) {
+  const [pv, max] = (p.pv ?? "").split("/").map(Number);
+  const fuera = p.estado === "caído" || p.estado === "muerto";
+  return (
+    <li
+      key={p.nombre}
+      className={`flex min-h-11 shrink-0 items-center gap-2 rounded-xl border py-1 pr-3 pl-1.5 text-sm ${
+        p.actual
+          ? "border-dorado bg-lacre text-sobre-lacre shadow-[0_0_0_2px_var(--color-dorado),0_0_14px_rgba(227,194,122,0.8)]"
+          : p.enemigo
+            ? "border-enemigo/60 bg-papel"
+            : "border-linea bg-papel-2"
+      } ${fuera ? "opacity-60" : ""}`}
+    >
+      <span
+        className={`w-4 text-center text-xs font-bold tabular-nums ${p.actual ? "" : "text-tinta-suave"}`}
+      >
+        <span className="sr-only">Turno </span>
+        {turno}
+      </span>
+      <Retrato clase={clase} enemigo={p.enemigo} />
+      <span className="flex flex-col">
+        <span className={`flex items-baseline gap-1.5 ${fuera ? "line-through" : ""}`}>
+          <span className="font-bold">{p.nombre}</span>
+          {p.enemigo && (
+            <span className="sr-only">
+              {p.jefe ? (p.fase === 2 ? ", jefe furioso" : ", jefe") : ", enemigo"}
+            </span>
+          )}
+          {p.jefe && <span aria-hidden>{p.fase === 2 ? "· jefe furioso" : "· jefe"}</span>}
+          <span className={p.actual ? "" : "text-tinta-suave"}>
+            {p.pv ? `${p.pv} PV` : p.estado}
+            {p.pv && p.estado !== "consciente" ? `, ${p.estado}` : ""}
+          </span>
+        </span>
+        {p.pv && max ? (
+          <span aria-hidden className="mt-0.5 h-1 overflow-hidden rounded-full bg-black/15">
+            <span
+              className={`block h-full rounded-full ${p.actual ? "bg-dorado" : colorVida(pv ?? 0, max)}`}
+              style={{ width: `${Math.round((100 * Math.max(0, pv ?? 0)) / max)}%` }}
+            />
+          </span>
+        ) : null}
+      </span>
+      {p.actual && <span className="sr-only"> (su turno)</span>}
+    </li>
   );
 }
 
@@ -866,7 +911,8 @@ function DadoDeLaMesa({ tiradas }: { tiradas: Mesa["tiradas"] }) {
   }
   useEffect(() => {
     if (!actual) return;
-    const t = setTimeout(() => setActual(null), 4000);
+    // 1,2 s de tirada y unos segundos para leerla.
+    const t = setTimeout(() => setActual(null), 5000);
     return () => clearTimeout(t);
   }, [actual]);
   if (!actual) return null;
@@ -875,12 +921,15 @@ function DadoDeLaMesa({ tiradas }: { tiradas: Mesa["tiradas"] }) {
       role="status"
       className="fixed top-14 left-1/2 z-30 xl:top-auto xl:bottom-4 flex w-[min(28rem,calc(100%-2rem))] -translate-x-1/2 items-center gap-3 rounded-2xl border-2 border-cuero bg-papel p-3 shadow-xl"
     >
-      {actual.caras && actual.caras !== 20 ? (
-        <CaraDado key={actual.id} caras={actual.caras} valor={actual.dado!} />
-      ) : (
-        <D20 key={actual.id} valor={actual.dado!} exito={actual.exito} tamanio="size-16" />
-      )}
-      <p className="text-sm">{actual.texto}</p>
+      <Dado
+        key={actual.id}
+        caras={actual.caras ?? 20}
+        valor={actual.dado!}
+        exito={actual.exito}
+        tamanio="size-16"
+      />
+      {/* El texto (con el número) aparece cuando el dado termina de caer. */}
+      <p className="text-sm motion-safe:animate-revelar">{actual.texto}</p>
     </div>
   );
 }
@@ -1176,11 +1225,12 @@ function ProponerVotacion({ codigo }: { codigo: string }) {
 function Mensaje({ m }: { m: Mesa["mensajes"][number] }) {
   if (m.autor === "jugador") {
     return (
+      // Lo que dijo un jugador, entre la narración: como una nota al margen, con su nombre.
       <p
-        className={`border-l-2 pl-3 text-tinta-suave ${m.secreto ? "border-dashed border-lacre" : "border-cuero/40"}`}
+        className={`rounded-r-lg border-l-[3px] bg-white/35 py-2 pr-3 pl-3 ${m.secreto ? "border-dashed border-lacre" : "border-cuero/50"}`}
       >
         {m.secreto && <span className="block text-sm font-bold text-lacre">En secreto · solo el DM</span>}
-        <span className="font-bold text-tinta">{m.nombre ?? "Alguien"}:</span>{" "}
+        <span className="font-bold text-lacre">{m.nombre ?? "Alguien"}:</span>{" "}
         <ConResultado texto={m.contenido} />
       </p>
     );

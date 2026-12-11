@@ -171,7 +171,7 @@ export function HojaPersonaje({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
           </p>
         )}
         {tiradas[0] ? (
-          <Resultado t={tiradas[0]} />
+          <Resultado key={tiradas[0].id} t={tiradas[0]} />
         ) : (
           <p className={`${tarjeta} text-tinta-suave`}>
             Tocá una habilidad para tirar el dado. Cuando el DM te pida una tirada (por ejemplo «tirá
@@ -316,7 +316,7 @@ function Resultado({ t }: { t: Tirada }) {
       <p className="text-tinta-suave">{t.nombre}</p>
       <p className="flex items-center gap-3">
         <D20 valor={natural} />
-        <span className="font-titulo text-6xl font-bold text-lacre">{total}</span>
+        <span className="font-titulo text-6xl font-bold text-lacre motion-safe:animate-revelar">{total}</span>
         <span className="text-lg">
           {t.tirada.d20.length > 1 ? (
             <>

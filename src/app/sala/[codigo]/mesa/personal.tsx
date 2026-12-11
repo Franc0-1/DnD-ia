@@ -145,6 +145,8 @@ function TuHoja({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
   const router = useRouter();
   const [pestania, setPestania] = useState<(typeof PESTANIAS)[number]>("Habilidades");
   const [tirada, setTirada] = useState<ResultadoTirada | null>(null);
+  // Cuenta las tiradas: cada una monta un dado nuevo, que vuelve a rodar aunque salga lo mismo.
+  const [vez, setVez] = useState(0);
   const [aviso, setAviso] = useState<string | null>(null);
   const [ocupado, startTransition] = useTransition();
 
@@ -155,6 +157,7 @@ function TuHoja({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
         error: "No hay conexión: la tirada no se hizo. Probá de nuevo en un rato.",
       }));
       setTirada(r.ok ? r.resultado : null);
+      setVez((v) => v + 1);
       setAviso(r.ok ? null : r.error);
     });
   }
@@ -209,9 +212,9 @@ function TuHoja({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
 
       <div aria-live="polite" aria-busy={ocupado}>
         {tirada && (
-          <div className="flex items-center gap-3 rounded-xl border border-cuero bg-papel p-2">
+          <div key={vez} className="flex items-center gap-3 rounded-xl border border-cuero bg-papel p-2">
             <D20 valor={tirada.tirada.natural} tamanio="size-12" />
-            <p className="text-sm">
+            <p className="text-sm motion-safe:animate-revelar">
               {tirada.nombre}: <b className="font-titulo text-3xl text-lacre">{tirada.tirada.total}</b>
               <br />
               <span className="text-tinta-suave">

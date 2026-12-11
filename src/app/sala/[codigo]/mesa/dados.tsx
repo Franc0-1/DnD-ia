@@ -65,23 +65,11 @@ export function DadosLibres({ codigo, grande = false }: { codigo: string; grande
       {ultimo && (grande || ultimo.error) && (
         <p
           role={ultimo.error ? "alert" : "status"}
-          className={`text-center ${ultimo.error ? "text-sm text-enemigo" : "text-lg font-bold"}`}
+          className={`text-center ${ultimo.error ? "text-sm text-enemigo" : "text-lg font-bold motion-safe:animate-revelar"}`}
         >
           {tirando ? "Tirando…" : ultimo.texto}
         </p>
       )}
     </div>
-  );
-}
-
-/** Un dado que no es un d20, como lo muestra el aviso de la mesa: su número dentro de un cuadrado. */
-export function CaraDado({ caras, valor }: { caras: number; valor: number }) {
-  return (
-    <span className="grid size-16 shrink-0 place-items-center rounded-xl border-2 border-cuero bg-papel-2 motion-safe:animate-rodar">
-      <span className="text-center leading-none">
-        <b className="block font-titulo text-3xl text-lacre">{valor}</b>
-        <span className="text-xs text-tinta-suave">d{caras}</span>
-      </span>
-    </span>
   );
 }

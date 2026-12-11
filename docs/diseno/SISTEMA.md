@@ -47,6 +47,8 @@ En la compu, desde 1280 px, hay tres columnas:
 
 En el celu y la tablet (menos de 1280 px) se ve una cosa por vez, con una barra de cuero abajo: Historia, Mapa, Ficha, Grupo y Dados (ícono y nombre, la activa en dorado). Hablar va al pie de la Historia, como un chat, con los dados sueltos debajo; en la compu va al pie de tu panel. Arriba, en vez de los enlaces, una flecha para volver y «Mesa: nombre de la campaña».
 
+Los dados (`Dado` en `dado.tsx`, del d4 al d20, cada uno con su forma) se tiran sobre la mesa: entran girando de costado, rebotan dos veces con su sombra, los números frenan y caen derechos en 1,2 s. Al caer: el máximo en dorado con el número oscuro (y un destello en el 20 natural), el 1 natural tiembla en rojo, y un aro verde o rojo si salió o no. El total se muestra recién cuando el dado cae. Con «reducir movimiento», quietos.
+
 ## Reglas
 
 - Botones y zonas táctiles de 44 × 44 px como mínimo; el botón **Hablar**, de 72 px de alto y a todo el ancho.

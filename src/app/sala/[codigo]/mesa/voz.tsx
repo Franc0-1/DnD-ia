@@ -209,7 +209,7 @@ export function BotonHablar({
         {escuchando ? "Te escucho… soltá (o tocá) para mandar" : "Hablar"}
         {!escuchando && <AudioLines aria-hidden className="absolute right-5 size-6 opacity-60" />}
       </button>
-      <p className="text-center text-xs text-tinta-suave">
+      <p className="text-center text-xs text-tinta-suave [@media(max-height:700px)]:max-xl:hidden">
         Mantené apretado, o tocá una vez para empezar y otra para terminar
       </p>
       {error && (

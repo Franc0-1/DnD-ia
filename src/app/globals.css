@@ -23,21 +23,114 @@
   --font-narracion: var(--font-newsreader), Georgia, serif;
   --font-sans: var(--font-atkinson), system-ui, sans-serif;
 
-  /* El d20 que rueda: cae girando en 3D y rebota un poco al frenar. */
-  --animate-rodar: rodar 0.9s cubic-bezier(0.2, 0.7, 0.3, 1);
-  @keyframes rodar {
+  /*
+   * La tirada (1,2 s, igual que DURACION_MS en dado.tsx): el dado entra de arriba a la izquierda girando, toca la
+   * mesa (se aplasta un poco), rebota, toca de nuevo, rebota apenas y se asienta derecho (360°: el número queda
+   * parado). La sombra acompaña la altura.
+   */
+  --animate-lanzar: lanzar 1.2s cubic-bezier(0.25, 0.6, 0.35, 1) both;
+  @keyframes lanzar {
     0% {
-      transform: perspective(500px) translateY(-60px) rotateX(0) rotateY(0) rotateZ(0) scale(0.6);
+      transform: translate(-150%, -130%) rotate(-260deg) scale(0.7);
       opacity: 0;
     }
-    15% {
+    10% {
       opacity: 1;
     }
-    70% {
-      transform: perspective(500px) translateY(4px) rotateX(640deg) rotateY(320deg) rotateZ(20deg) scale(1.05);
+    34% {
+      transform: translate(-45%, 0) rotate(-80deg) scale(1.1, 0.88);
+    }
+    50% {
+      transform: translate(-18%, -42%) rotate(40deg) scale(0.97, 1.03);
+    }
+    66% {
+      transform: translate(0, 0) rotate(250deg) scale(1.06, 0.93);
+    }
+    77% {
+      transform: translate(4%, -13%) rotate(320deg);
+    }
+    88% {
+      transform: translate(0, 0) rotate(352deg) scale(1.02, 0.98);
     }
     100% {
-      transform: perspective(500px) translateY(0) rotateX(720deg) rotateY(360deg) rotateZ(0) scale(1);
+      transform: translate(0, 0) rotate(360deg) scale(1);
+    }
+  }
+  --animate-sombra-dado: sombra-dado 1.2s cubic-bezier(0.25, 0.6, 0.35, 1) both;
+  @keyframes sombra-dado {
+    0% {
+      transform: translateX(-150%) scale(0.3);
+      opacity: 0;
+    }
+    34% {
+      transform: translateX(-45%) scale(1);
+      opacity: 1;
+    }
+    50% {
+      transform: translateX(-18%) scale(0.6);
+      opacity: 0.5;
+    }
+    66%,
+    88%,
+    100% {
+      transform: translateX(0) scale(1);
+      opacity: 1;
+    }
+    77% {
+      transform: translateX(4%) scale(0.85);
+      opacity: 0.8;
+    }
+  }
+  /* El número final salta al aparecer. */
+  --animate-asomar: asomar 0.35s cubic-bezier(0.3, 1.6, 0.5, 1);
+  @keyframes asomar {
+    0% {
+      transform: scale(1.8);
+      opacity: 0.4;
+    }
+    100% {
+      transform: scale(1);
+      opacity: 1;
+    }
+  }
+  /* El aro que se abre al caer (y el brillo del 20 natural). */
+  --animate-destello: destello 0.8s ease-out both;
+  @keyframes destello {
+    0% {
+      transform: scale(0.7);
+      opacity: 0.9;
+    }
+    100% {
+      transform: scale(1.7);
+      opacity: 0;
+    }
+  }
+  /* Un 1 natural: el dado tiembla. */
+  --animate-temblor: temblor 0.45s ease-in-out;
+  @keyframes temblor {
+    0%,
+    100% {
+      transform: translateX(0);
+    }
+    20%,
+    60% {
+      transform: translateX(-6%) rotate(-4deg);
+    }
+    40%,
+    80% {
+      transform: translateX(6%) rotate(4deg);
+    }
+  }
+  /* El total de una tirada aparece cuando el dado termina de caer. */
+  --animate-revelar: revelar 0.35s ease-out 1.2s both;
+  @keyframes revelar {
+    0% {
+      transform: translateY(6px) scale(0.9);
+      opacity: 0;
+    }
+    100% {
+      transform: none;
+      opacity: 1;
     }
   }
 }
