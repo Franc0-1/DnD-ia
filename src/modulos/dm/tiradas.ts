@@ -1,7 +1,16 @@
 import "server-only";
 import { ErrorSala } from "@/modulos/campania";
 import { db } from "@/modulos/db";
-import { aplicarDanio, rngDelSistema, tirar, tirarD20, type ModoMuerte, type Rng } from "@/modulos/reglas";
+import {
+  aplicarDanio,
+  ErrorReglas,
+  gastarDadoDeGolpe,
+  rngDelSistema,
+  tirar,
+  tirarD20,
+  type ModoMuerte,
+  type Rng,
+} from "@/modulos/reglas";
 import { revisarFinDelCombate, tirarAtaque, tirarDanioPedido } from "./combate";
 import {
   ErrorHerramienta,
@@ -42,7 +51,7 @@ export async function tirarPedida(
     let p = t.datos as Pedido;
     if (conInspiracion) {
       if (!t.inspiracion) throw new ErrorSala("No tenés inspiración para gastar.");
-      if (p.tipo === "danio")
+      if (p.tipo === "danio" || p.tipo === "dado_golpe")
         throw new ErrorSala("La inspiración sirve para pruebas y ataques, no para el daño.");
       if (p.modo === "ventaja") throw new ErrorSala("Esta tirada ya es con ventaja: guardá la inspiración.");
       p = { ...p, modo: p.modo === "desventaja" ? "normal" : "ventaja" };
@@ -71,6 +80,15 @@ export async function tirarPedida(
             ? "pega. Falta tirar el daño"
             : "falla";
         detalle = `ataque a ${p.objetivo}: ${r.tirada.total} contra CA ${r.ca} (${dado(r.tirada.d20)}, ${signo(p.bono)}) · ${cierre}`;
+      } else if (p.tipo === "dado_golpe") {
+        // Lo cura a él: el DM lo ve en sus PV del próximo turno, no hace falta despertarlo.
+        avisarDm = false;
+        const pj = await personaje(c, t.nombre);
+        const dados = { caras: p.caras, total: pj.nivel, usados: pj.dados_golpe_usados };
+        const r = gastarDadoDeGolpe(vidaDe(pj), dados, p.bono, rng);
+        await guardarVida(c, pj.id, r.vida);
+        await tx`update personaje set dados_golpe_usados = ${r.dados.usados} where id = ${pj.id}`;
+        detalle = `dado de golpe (d${p.caras}${signo(p.bono)}): recupera ${r.curado} PV, queda con ${r.vida.pv} de ${r.vida.pvMax}`;
       } else if (p.tipo === "salvacion") {
         const d = tirarD20(p.bono, p.modo, rng);
         exito = d.total >= p.cd;
@@ -93,7 +111,7 @@ export async function tirarPedida(
         detalle = `daño a ${p.objetivo}: ${r.danio} ${p.tipoDanio} (${p.danio}${p.critico ? ", crítico" : ""}) · ${r.estado === "caído" ? "cae" : `queda ${r.estado}`}${r.fase ? ` · ¡${r.fase}!` : ""}${fin}`;
       }
     } catch (e) {
-      if (!(e instanceof ErrorHerramienta)) throw e;
+      if (!(e instanceof ErrorHerramienta || e instanceof ErrorReglas)) throw e;
       await tx`update tirada set estado = 'cancelada', updated_at = now() where id = ${t.id}`;
       return { campaniaId: t.campania_id, avisarDm: false, aviso: `Esa tirada ya no vale: ${e.message}` };
     }

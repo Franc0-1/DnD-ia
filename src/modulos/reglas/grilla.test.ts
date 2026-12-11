@@ -3,6 +3,7 @@ import { crearRng } from "./azar";
 import {
   alcanzables,
   aLaVista,
+  camino,
   distanciaPies,
   explorar,
   generarMapa,
@@ -22,6 +23,22 @@ const llano = mapaLlano();
 const pared: Mapa = { tipo: "mazmorra", filas: ["..#..", "..#..", "..#..", "..#..", "....."] };
 
 describe("grilla de combate", () => {
+  it("el camino rodea la pared, pisa una casilla por paso y no incluye adonde llega", () => {
+    const pasos = camino(pared, { x: 0, y: 0 }, { x: 4, y: 0 });
+    expect(pasos[0]).toEqual({ x: 0, y: 0 });
+    expect(pasos).toContainEqual({ x: 2, y: 4 });
+    expect(pasos).toHaveLength(recorrido(pared, { x: 0, y: 0 })[4]! / 5);
+    expect(pasos.some((c) => pared.filas[c.y]![c.x] === "#")).toBe(false);
+    expect(camino(llano, { x: 1, y: 1 }, { x: 4, y: 1 })).toEqual([
+      { x: 1, y: 1 },
+      { x: 2, y: 1 },
+      { x: 3, y: 1 },
+    ]);
+    expect(camino({ tipo: "cueva", filas: [".#.", "###", "..."] }, { x: 0, y: 0 }, { x: 2, y: 0 })).toEqual(
+      [],
+    );
+  });
+
   it("mide en casillas de 5 pies; la diagonal cuesta como una recta", () => {
     expect(distanciaPies({ x: 0, y: 0 }, { x: 1, y: 0 })).toBe(5);
     expect(distanciaPies({ x: 0, y: 0 }, { x: 3, y: 3 })).toBe(15);

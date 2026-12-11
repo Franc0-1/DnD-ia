@@ -65,8 +65,21 @@ export function sugerirAcciones(
     const habilidades = (Object.keys(FUERA_DE_COMBATE) as Habilidad[])
       .map((h) => ({ h, bono: bonoDeTirada(p.ficha, { tipo: "habilidad", habilidad: h }).bono }))
       .sort((a, b) => b.bono - a.bono);
+    // Herido y sin pelea: lo que más le sirve es descansar (el DM decide si se puede).
+    const descansar: Sugerencia[] =
+      p.pv >= p.pvMax
+        ? []
+        : p.pv <= p.pvMax / 2
+          ? [{ texto: "Propongo acampar y hacer un descanso largo", detalle: "8 horas: recuperás todo" }]
+          : [
+              {
+                texto: "Propongo parar a hacer un descanso corto",
+                detalle: "una hora: tirás un dado de golpe",
+              },
+            ];
     return [
       ...curarse,
+      ...descansar,
       ...habilidades.map(({ h }) => ({ texto: FUERA_DE_COMBATE[h]!, detalle: tirada(p, h) })),
     ].slice(0, 3);
   }

@@ -23,6 +23,7 @@ import {
   ponerEnInventario,
   TIPOS_OBJETO,
   vidaDe,
+  type Contexto,
   type Resultado,
 } from "./herramienta";
 import { cerrarVotacion, votacionAbierta } from "./votaciones";
@@ -33,6 +34,10 @@ import {
   aplicarDanio,
   ATRIBUTOS,
   curar,
+  dadoDeGolpe,
+  descansoLargo,
+  modificador,
+  recuperarEspacios,
   ErrorReglas,
   esAtributo,
   esHabilidad,
@@ -59,6 +64,21 @@ function tirable(s: string): Tirable {
   if (s.startsWith("salvacion_")) return { tipo: "salvacion", atributo: s.slice(10) as Atributo };
   if (esAtributo(s)) return { tipo: "atributo", atributo: s };
   throw new ErrorHerramienta(`Tirada desconocida: ${s}`);
+}
+
+/** El dado de golpe de su clase; una clase rara (de un PDF importado) usa d8. */
+function carasDe(clase: string) {
+  try {
+    return dadoDeGolpe(clase);
+  } catch (e) {
+    if (!(e instanceof ErrorReglas)) throw e;
+    return 8;
+  }
+}
+
+async function sinCombate(c: Contexto) {
+  const [co] = await c.tx`select 1 from combate where campania_id = ${c.campaniaId} and estado = 'activo'`;
+  if (co) throw new ErrorHerramienta("No se puede descansar en pleno combate: terminalo primero.");
 }
 
 export const ACTITUDES = ["hostil", "desconfiado", "neutral", "amistoso", "aliado"] as const;
@@ -577,6 +597,68 @@ const HERRAMIENTAS = [
       // En otro lugar las tiendas de antes ya no están a mano.
       await c.tx`delete from mercancia where pnj_id in (select id from pnj where campania_id = ${c.campaniaId})`;
       return { escena: orden, titulo: e.titulo };
+    },
+  ),
+  herramienta(
+    "descanso_corto",
+    "El grupo descansa una hora (fuera de combate). A cada personaje herido que tiene dados de golpe le pide que tire uno desde su panel: se cura lo que sale más su Constitución. Si después alguno quiere gastar otro, volvé a llamarla.",
+    z.object({}),
+    async (c) => {
+      await sinCombate(c);
+      const pjs =
+        await c.tx`select * from personaje where campania_id = ${c.campaniaId} and estado <> 'muerto'
+        order by created_at for update`;
+      const tiran: string[] = [];
+      const no: string[] = [];
+      for (const p of pjs) {
+        if (p.pv_actual === 0 || p.pv_actual >= p.pv_max || p.dados_golpe_usados >= p.nivel) {
+          no.push(
+            `${p.nombre} (${p.pv_actual === 0 ? "está a 0 PV" : p.pv_actual >= p.pv_max ? "no está herido" : "no le quedan dados de golpe"})`,
+          );
+          continue;
+        }
+        await pedirTirada(c, p.id, { tipo: "dado_golpe", caras: carasDe(p.clase), bono: modificador(p.con) });
+        tiran.push(p.nombre);
+      }
+      return {
+        tiran_dado_de_golpe: tiran,
+        no_tiran: no,
+        nota: tiran.length ? "Lo tiran los jugadores desde su panel; no hace falta que esperes." : undefined,
+      };
+    },
+  ),
+  herramienta(
+    "descanso_largo",
+    "El grupo duerme o descansa 8 horas (fuera de combate): recuperan todos los PV, la mitad de sus dados de golpe y los espacios de conjuro, y se les van las condiciones. Quien está a 0 PV no recupera nada.",
+    z.object({}),
+    async (c) => {
+      await sinCombate(c);
+      const pjs =
+        await c.tx`select * from personaje where campania_id = ${c.campaniaId} and estado <> 'muerto'
+        order by created_at for update`;
+      const resultado = [];
+      for (const p of pjs) {
+        const dados = { caras: carasDe(p.clase), total: p.nivel, usados: p.dados_golpe_usados };
+        const r = descansoLargo(vidaDe(p), dados);
+        if (r.vida.pv === 0) {
+          resultado.push({ personaje: p.nombre, nada: "está a 0 PV: el descanso no le sirve" });
+          continue;
+        }
+        await guardarVida(c, p.id, r.vida);
+        await c.tx`update personaje set dados_golpe_usados = ${r.dados.usados}, condiciones = '{}',
+          espacios_conjuro = ${c.tx.json(recuperarEspacios(p.espacios_conjuro))} where id = ${p.id}`;
+        resultado.push({
+          personaje: p.nombre,
+          pv: `${r.vida.pv}/${r.vida.pvMax}`,
+          dados_de_golpe: p.nivel - r.dados.usados,
+        });
+      }
+      // Un dado de golpe que quedó sin tirar ya no hace falta.
+      await c.tx`update tirada set estado = 'cancelada', updated_at = now()
+        where campania_id = ${c.campaniaId} and estado = 'pendiente' and tipo = 'dado_golpe'`;
+      await c.tx`insert into evento (campania_id, tipo, actor, datos) values (${c.campaniaId}, 'descanso', 'dm',
+        ${c.tx.json({ texto: "El grupo hizo un descanso largo: recuperan PV, dados de golpe y conjuros." })})`;
+      return { descansaron: resultado };
     },
   ),
   ...HERRAMIENTAS_COMBATE,

@@ -505,4 +505,115 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
     await gestionarCampania(ana, codigo, "abrir");
     await unirseASala(beto, codigo);
   });
+  it("condiciones: un enemigo aturdido pierde el turno y un personaje envenenado ataca con desventaja", async () => {
+    const codigo = await crearSala({ perfilId: solo, nombre: "Condiciones", modoMuerte: "suave" });
+    salas.push(codigo);
+    await guardarPersonaje(solo, codigo, ficha("Solo"));
+    const campania = await campaniaDe(codigo);
+    await herramienta(campania, "iniciar_combate", { enemigos: [{ monstruo: "Goblin" }] });
+    await db()`update participante set pos_x = 1, pos_y = 1 where nombre = 'Goblin'
+      and combate_id = (select id from combate where campania_id = ${campania})`;
+    await db()`update participante set pos_x = 2, pos_y = 1 where nombre = 'Solo'
+      and combate_id = (select id from combate where campania_id = ${campania})`;
+
+    expect(
+      (await herramienta(campania, "condicion", { quien: "goblin", condicion: "aturdido" })).datos,
+    ).toEqual({
+      quien: "Goblin",
+      condiciones: ["aturdido"],
+    });
+    await herramienta(campania, "condicion", { quien: "Solo", condicion: "envenenado" });
+    expect((await herramienta(campania, "condicion", { quien: "Nadie", condicion: "cegado" })).error).toBe(
+      true,
+    );
+    const vista = (await verMesa(solo, codigo))!.combate!;
+    expect(vista.participantes.map((p) => [p.nombre, p.condiciones])).toEqual(
+      expect.arrayContaining([
+        ["Goblin", ["aturdido"]],
+        ["Solo", ["envenenado"]],
+      ]),
+    );
+
+    // Pasan rondas y el goblin aturdido no ataca nunca.
+    for (let i = 0; i < 3; i++) {
+      const r = (await herramienta(campania, "pasar_turno", {})).datos;
+      expect(JSON.stringify(r)).not.toMatch(/"impacta"/);
+    }
+    // Contra alguien aturdido tendría ventaja y se anularían: se le pasa antes.
+    await herramienta(campania, "condicion", { quien: "Goblin", condicion: "aturdido", poner: false });
+    const ataque = await herramienta(campania, "atacar", {
+      atacante: "Solo",
+      objetivo: "Goblin",
+      bono: 5,
+      dados: "1d8+3",
+    });
+    expect(ataque.datos.tirada).toMatch(/con desventaja/);
+
+    await herramienta(campania, "condicion", { quien: "Solo", condicion: "envenenado", poner: false });
+    const [pj] = await db()`select condiciones from personaje where campania_id = ${campania}`;
+    expect(pj!.condiciones).toEqual([]);
+  });
+
+  it("descansos: el corto pide el dado de golpe, el largo devuelve todo y no se descansa en combate", async () => {
+    const codigo = await crearSala({ perfilId: solo, nombre: "Descansos", modoMuerte: "suave" });
+    salas.push(codigo);
+    await guardarPersonaje(solo, codigo, ficha("Solo"));
+    const campania = await campaniaDe(codigo);
+    await db()`update personaje set pv_actual = 2, condiciones = '{derribado}', espacios_conjuro = ${db().json({ 1: { max: 2, usados: 2 } })}
+      where campania_id = ${campania}`;
+
+    const corto = (await herramienta(campania, "descanso_corto", {})).datos;
+    expect(corto.tiran_dado_de_golpe).toEqual(["Solo"]);
+    expect((await verMesa(solo, codigo))!.pendientes[0]).toMatchObject({
+      texto: "dado de golpe (d10+2)",
+      conInspiracion: false,
+    });
+    expect(await tirarPedida(solo, codigo, crearRng(1))).toMatchObject({ avisarDm: false });
+    const [tras] =
+      await db()`select pv_actual, dados_golpe_usados from personaje where campania_id = ${campania}`;
+    expect(tras!.pv_actual).toBeGreaterThanOrEqual(5);
+    expect(tras!.dados_golpe_usados).toBe(1);
+    expect((await herramienta(campania, "descanso_corto", {})).datos.no_tiran).toEqual([
+      expect.stringMatching(/no le quedan dados de golpe|no está herido/),
+    ]);
+
+    await herramienta(campania, "descanso_largo", {});
+    const [p] = await db()`select pv_actual, dados_golpe_usados, condiciones, espacios_conjuro from personaje
+      where campania_id = ${campania}`;
+    expect(p).toMatchObject({
+      pv_actual: 12,
+      dados_golpe_usados: 0,
+      condiciones: [],
+      espacios_conjuro: { 1: { max: 2, usados: 0 } },
+    });
+
+    await herramienta(campania, "iniciar_combate", { enemigos: [{ monstruo: "Goblin" }] });
+    expect((await herramienta(campania, "descanso_largo", {})).texto).toMatch(/pleno combate/);
+  });
+
+  it("huellas: la ficha deja marcado el camino de su turno y deshacer lo borra", async () => {
+    const codigo = await crearSala({ perfilId: solo, nombre: "Huellas", modoMuerte: "suave" });
+    salas.push(codigo);
+    await guardarPersonaje(solo, codigo, ficha("Solo"));
+    const campania = await campaniaDe(codigo);
+    await herramienta(campania, "iniciar_combate", { enemigos: [{ monstruo: "Goblin" }] });
+    // Le toca a Solo, en un llano, lejos del goblin.
+    const [co] = await db()`select id, orden from combate where campania_id = ${campania}`;
+    await db()`update combate set mapa = null, turno_idx = (select array_position(orden, pa.id) - 1 from participante pa
+      where pa.combate_id = ${co!.id} and pa.personaje_id is not null) where id = ${co!.id}`;
+    await db()`update participante set pos_x = case when personaje_id is null then 11 else 0 end,
+      pos_y = case when personaje_id is null then 7 else 0 end where combate_id = ${co!.id}`;
+
+    await moverMiFicha(solo, codigo, { x: 2, y: 0 });
+    await moverMiFicha(solo, codigo, { x: 2, y: 2 });
+    const yo = () => verMesa(solo, codigo).then((m) => m!.combate!.participantes.find((p) => !p.enemigo)!);
+    expect((await yo()).huella).toEqual([
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 2, y: 0 },
+      { x: 2, y: 1 },
+    ]);
+    await deshacerMovimiento(solo, codigo);
+    expect((await yo()).huella).toEqual([]);
+  });
 });

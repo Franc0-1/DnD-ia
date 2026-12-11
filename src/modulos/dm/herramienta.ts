@@ -117,7 +117,9 @@ export type Pedido =
       contra: string;
       danio: string;
       tipoDanio: string;
-    };
+    }
+  // Descanso corto: gasta un dado de golpe y cura lo que sale más la Constitución.
+  | { tipo: "dado_golpe"; caras: number; bono: number };
 
 /** El bono de un personaje (una fila de `personaje`) para una tirada, con su magia. */
 export async function bonoDe(c: Contexto, p: Record<string, unknown>, t: Tirable) {
@@ -156,6 +158,7 @@ export function textoPedido(p: Pedido): string {
     return `ataque a ${p.objetivo} (d20${signo(p.bono)}${p.modo === "normal" ? "" : `, con ${p.modo}`})`;
   if (p.tipo === "salvacion")
     return `${p.nombre} contra ${p.contra} (d20${signo(p.bono)}${p.modo === "normal" ? "" : `, con ${p.modo}`})`;
+  if (p.tipo === "dado_golpe") return `dado de golpe (d${p.caras}${signo(p.bono)})`;
   return `daño a ${p.objetivo} (${p.danio}${p.critico ? ", crítico: dados dobles" : ""})`;
 }
 

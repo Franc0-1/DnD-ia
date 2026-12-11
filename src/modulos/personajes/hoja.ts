@@ -49,6 +49,8 @@ export interface Hoja {
   pvActual: number;
   pvMax: number;
   pvTemp: number;
+  /** Las que le puso el DM: envenenado, derribado… */
+  condiciones: string[];
   /** consciente, inconsciente o muerto. */
   estado: string;
   ca: number;
@@ -175,6 +177,7 @@ export async function verHoja(perfilId: string, codigoSala: string): Promise<Hoj
     pvActual: p.pv_actual,
     pvMax: p.pv_max,
     pvTemp: p.pv_temp,
+    condiciones: p.condiciones,
     estado: p.estado,
     ca: p.ca + p.magia.ca,
     velocidad: p.velocidad,

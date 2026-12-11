@@ -8,12 +8,18 @@ import {
   distanciaPies,
   entero,
   alcanzables,
+  camino,
+  CONDICIONES,
+  combinarModos,
+  condicionesEfectivas,
   ErrorReglas,
   explorar,
   generarMapa,
   lineaDeVision,
   mapaLlano,
   modificador,
+  modoDeAtaque,
+  puedeActuar,
   nombreCasilla,
   OBSTACULO,
   pasoHacia,
@@ -32,6 +38,7 @@ import {
   xpPorVd,
   type Casilla,
   type Mapa,
+  type Modo,
   type ModoMuerte,
 } from "@/modulos/reglas";
 import {
@@ -87,6 +94,26 @@ interface Participante {
   fase: number;
   /** Qué hace el jefe al pasar a la fase 2; null en los demás (y en los jefes de antes: furia). */
   fase2: Fase2 | null;
+  /** Las que puso el DM (los personajes las llevan en su ficha; los enemigos, solo en este combate). */
+  condiciones: string[];
+  /** Por dónde caminó en su último turno, sin la casilla donde quedó. */
+  huella: Casilla[];
+}
+
+/** Las condiciones que cuentan en una tirada: las suyas más las de estar a 0 PV. */
+const condicionesDe = (p: Participante) =>
+  condicionesEfectivas(p.estado === "inconsciente" ? [...p.condiciones, "inconsciente"] : p.condiciones);
+
+/** Ventaja o desventaja según las condiciones de los dos, combinada con la que pidió el DM. */
+function modoContra(atacante: Participante, objetivo: Participante, pedido: Modo = "normal"): Modo {
+  const cuerpoACuerpo =
+    !atacante.pos || !objetivo.pos || distanciaPies(atacante.pos, objetivo.pos) <= ALCANCE_CUERPO_A_CUERPO;
+  const porCondiciones = modoDeAtaque({
+    atacante: condicionesDe(atacante),
+    objetivo: condicionesDe(objetivo),
+    cuerpoACuerpo,
+  });
+  return combinarModos(pedido, porCondiciones);
 }
 
 export const FASES_2 = ["furia", "refuerzos", "aguante"] as const;
@@ -130,7 +157,8 @@ async function cargar(
   if (!c) return null;
   const filas =
     await q`select pa.id, pa.nombre, pa.personaje_id, pa.ca, pa.pv_actual, pa.pv_max, m.datos, m.vd,
-      pa.pos_x, pa.pos_y, pa.movido, pa.es_jefe, pa.fase, pa.fase2, p.velocidad as p_velocidad,
+      pa.pos_x, pa.pos_y, pa.movido, pa.es_jefe, pa.fase, pa.fase2, pa.huella, p.velocidad as p_velocidad,
+      coalesce(p.condiciones, pa.condiciones) as condiciones,
       p.pv_actual as p_pv, p.pv_max as p_pv_max, p.estado as p_estado,
       p.ca + (magia(p.id)->>'ca')::int as p_ca
     from participante pa
@@ -145,6 +173,8 @@ async function cargar(
         jefe: f.es_jefe,
         fase: f.fase,
         fase2: f.fase2,
+        condiciones: f.condiciones,
+        huella: f.huella,
         velocidad: f.personaje_id ? f.p_velocidad : ((f.datos as DatosMonstruo).velocidad ?? 30),
       };
       return [
@@ -228,9 +258,10 @@ async function explorarMapa(c: Contexto, co: Combate) {
 
 /** Lo mueve a `hasta` gastando `costo` pies de su turno (en la base y en memoria). */
 async function moverA(c: Contexto, co: Combate, p: Participante, hasta: Casilla, costo: number) {
+  const huella = p.pos ? [...p.huella, ...camino(co.mapa, p.pos, hasta)] : p.huella;
   await c.tx`update participante set pos_x = ${hasta.x}, pos_y = ${hasta.y}, movido = movido + ${costo},
-    version = version + 1, updated_at = now() where id = ${p.id}`;
-  Object.assign(p, { pos: hasta, movido: p.movido + costo });
+    huella = ${c.tx.json(huella as never)}, version = version + 1, updated_at = now() where id = ${p.id}`;
+  Object.assign(p, { pos: hasta, movido: p.movido + costo, huella });
   if (!esEnemigo(p)) await explorarMapa(c, co);
 }
 
@@ -369,6 +400,8 @@ async function segundaFase(c: Contexto, co: Combate, jefe: Participante): Promis
       jefe: false,
       fase: 1,
       fase2: null,
+      condiciones: [],
+      huella: [],
     };
     await c.tx`insert into participante (id, combate_id, monstruo_id, nombre, iniciativa, pv_actual, pv_max, ca, pos_x, pos_y)
       values (${nuevo.id}, ${co.id}, ${m!.id}, ${nuevo.nombre}, ${iniciativa}, ${d.pv}, ${d.pv}, ${d.ca},
@@ -438,10 +471,10 @@ async function hastaUnJugador(c: Contexto, co: Combate, avanzar: boolean) {
     if (avanzar || !puedeJugar(orden.ids[orden.indice]!)) orden = siguienteTurno(orden, puedeJugar);
     avanzar = true;
     const actual = co.participantes.get(orden.ids[orden.indice]!)!;
-    // Empieza su turno: recupera todo su movimiento.
-    if (actual.movido > 0) {
-      await c.tx`update participante set movido = 0 where id = ${actual.id}`;
-      actual.movido = 0;
+    // Empieza su turno: recupera todo su movimiento y se borran las huellas del turno anterior.
+    if (actual.movido > 0 || actual.huella.length > 0) {
+      await c.tx`update participante set movido = 0, huella = '[]' where id = ${actual.id}`;
+      Object.assign(actual, { movido: 0, huella: [] });
     }
     if (!esEnemigo(actual)) {
       if (actual.estado === "consciente") break;
@@ -456,11 +489,20 @@ async function hastaUnJugador(c: Contexto, co: Combate, avanzar: boolean) {
       if (actual.estado === "consciente") break;
       continue;
     }
+    if (!puedeActuar(condicionesDe(actual))) {
+      acciones.push({ pierde_el_turno: actual.nombre, condiciones: actual.condiciones });
+      continue;
+    }
     const objetivos = [...co.participantes.values()].filter((p) => !esEnemigo(p) && enPie(p));
     if (!actual.pos) {
       // Combate sin grilla (empezado antes de la 3.1): ataca a cualquiera, como antes.
       const objetivo = objetivos[entero(c.rng, 0, objetivos.length - 1)]!;
-      acciones.push(await resolver(c, co, actual.nombre, objetivo, actual.ataque!));
+      acciones.push(
+        await resolver(c, co, actual.nombre, objetivo, {
+          ...actual.ataque!,
+          modo: modoContra(actual, objetivo),
+        }),
+      );
       fin = await verFin(c, co);
       continue;
     }
@@ -481,7 +523,12 @@ async function hastaUnJugador(c: Contexto, co: Combate, avanzar: boolean) {
       // Un jefe furioso ataca dos veces (al mismo, si sigue en pie).
       const ataques = actual.jefe && actual.fase === 2 && (actual.fase2?.tipo ?? "furia") === "furia" ? 2 : 1;
       for (let n = 0; n < ataques && enPie(objetivo) && !fin; n++) {
-        acciones.push(await resolver(c, co, actual.nombre, objetivo, actual.ataque!));
+        acciones.push(
+          await resolver(c, co, actual.nombre, objetivo, {
+            ...actual.ataque!,
+            modo: modoContra(actual, objetivo),
+          }),
+        );
         fin = await verFin(c, co);
       }
     } else {
@@ -695,7 +742,7 @@ export const HERRAMIENTAS_COMBATE = [
         };
         const pedido: Pedido = e.impacto_seguro
           ? { tipo: "danio", ...comun, critico: false }
-          : { tipo: "ataque", ...comun, bono, modo: e.modo };
+          : { tipo: "ataque", ...comun, bono, modo: modoContra(atacante, objetivo, e.modo) };
         await pedirTirada(c, atacante.personajeId, pedido);
         return {
           pendiente: true,
@@ -708,7 +755,7 @@ export const HERRAMIENTAS_COMBATE = [
         bono,
         danio,
         tipo: e.tipo ?? base?.tipo ?? "contundente",
-        modo: e.modo,
+        modo: modoContra(atacante, objetivo, e.modo),
         seguro: e.impacto_seguro,
       });
       const fin = await verFin(c, co);
@@ -786,6 +833,36 @@ export const HERRAMIENTAS_COMBATE = [
         le_quedan: restantes - costo,
         cuerpo_a_cuerpo_con: cerca,
       };
+    },
+  ),
+
+  herramienta(
+    "condicion",
+    "Pone o saca una condición del SRD (envenenado, derribado, asustado…) a un personaje jugador, en cualquier momento, o a un enemigo del combate. Cuentan solas en los ataques (ventaja o desventaja) y un enemigo incapacitado, aturdido, paralizado o petrificado pierde sus turnos. Sacala cuando se termine (se levanta, se le pasa el veneno). El descanso largo saca las de los personajes.",
+    z.object({
+      quien: z.string().min(1).describe("Personaje o enemigo, tal como figura"),
+      condicion: z.enum(CONDICIONES).exclude(["inconsciente"]),
+      poner: z.boolean().default(true).describe("false para sacarla"),
+    }),
+    async (c, e) => {
+      const co = await cargar(c.tx, c.campaniaId, true);
+      const enemigo =
+        co &&
+        [...co.participantes.values()].find(
+          (p) => esEnemigo(p) && normalizar(p.nombre) === normalizar(e.quien),
+        );
+      const fila = enemigo ? null : await personaje(c, e.quien);
+      const antes: string[] = enemigo ? enemigo.condiciones : fila!.condiciones;
+      const despues = e.poner
+        ? [...new Set([...antes, e.condicion])]
+        : antes.filter((x) => x !== e.condicion);
+      if (enemigo) await c.tx`update participante set condiciones = ${despues} where id = ${enemigo.id}`;
+      else
+        await c.tx`update personaje set condiciones = ${despues}, updated_at = now() where id = ${fila!.id}`;
+      const nombre = enemigo?.nombre ?? fila!.nombre;
+      await c.tx`insert into evento (campania_id, tipo, actor, datos) values (${c.campaniaId}, 'condicion',
+        ${fila?.id ?? "dm"}, ${c.tx.json({ texto: `${nombre} ${e.poner ? "queda" : "ya no está"} ${e.condicion}` })})`;
+      return { quien: nombre, condiciones: despues };
     },
   ),
 
@@ -920,7 +997,7 @@ export async function deshacerMovimiento(perfilId: string, codigoSala: string): 
     if (pasos.length === 0 || total !== turno.movido)
       throw new ErrorSala("Ese movimiento no se puede deshacer: contale al DM adónde querés volver.");
     const inicio = pasos[0]!.desde;
-    await tx`update participante set pos_x = ${inicio.x}, pos_y = ${inicio.y}, movido = 0,
+    await tx`update participante set pos_x = ${inicio.x}, pos_y = ${inicio.y}, movido = 0, huella = '[]',
       version = version + 1, updated_at = now() where id = ${turno.id}`;
     await tx`delete from evento where id in ${tx(pasos.map((p) => p.id))}`;
     await tx`insert into evento (campania_id, tipo, actor, datos) values (${pj.campania_id}, 'mover', ${pj.id},
@@ -954,6 +1031,9 @@ export interface VistaCombate {
     pos: Casilla | null;
     jefe: boolean;
     fase: number;
+    condiciones: string[];
+    /** Por dónde caminó en su último turno. */
+    huella: Casilla[];
   }[];
 }
 
@@ -983,6 +1063,8 @@ export async function verCombate(campaniaId: string): Promise<VistaCombate | nul
         pos: p.pos,
         jefe: p.jefe,
         fase: p.fase,
+        condiciones: p.condiciones,
+        huella: p.huella,
       };
     }),
   };

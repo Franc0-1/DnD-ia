@@ -11,6 +11,7 @@ import {
   Check,
   Dices,
   Flag,
+  Footprints,
   ListChecks,
   LocateFixed,
   Minus,
@@ -45,7 +46,7 @@ import { MapaDelMundo } from "./mundo";
 import { colorVida, EtiquetaResultado, Esquinas, partirResultado } from "./adornos";
 import { Retrato } from "./retrato";
 import { DadosLibres } from "./dados";
-import { FormularioHablar, PanelPersonal } from "./personal";
+import { Condiciones, FormularioHablar, PanelPersonal } from "./personal";
 import { Escuchar, VozDelDm } from "./voz";
 
 /** La letra de lo que narra el DM: como un libro (Newsreader, 21 px, interlineado 1,6). */
@@ -300,6 +301,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
                             {p.estado === "consciente" ? `${p.pv}/${p.pvMax} PV` : p.estado}
                           </span>
                         </p>
+                        {p.condiciones.length > 0 && <Condiciones lista={p.condiciones} className="mt-0.5" />}
                         <div
                           role="meter"
                           aria-label={`Puntos de golpe de ${p.nombre}`}
@@ -660,6 +662,11 @@ function Luchador({
             <span className="text-[0.65rem] font-bold tracking-wide text-dorado uppercase">· tu turno</span>
           )}
         </span>
+        {p.condiciones.length > 0 && (
+          <span className={`text-xs font-bold ${p.actual ? "text-dorado" : "text-enemigo"}`}>
+            {p.condiciones.join(" · ")}
+          </span>
+        )}
         {p.pv && max ? (
           <span aria-hidden className="mt-0.5 h-1 overflow-hidden rounded-full bg-black/15">
             <span
@@ -773,6 +780,8 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
   const clave = (c: Casilla) => `${c.x},${c.y}`;
   const libres = new Set(destinos.map(clave));
   const enCasilla = new Map(fichas.map((p) => [clave(p.pos!), p]));
+  // Por dónde caminó cada uno en su último turno (se borra cuando le vuelve a tocar).
+  const pisadas = new Map(combate.participantes.flatMap((p) => p.huella.map((c) => [clave(c), p] as const)));
 
   // Mover, deshacer y terminar el turno: lo mismo con otra acción; sin red, se avisa.
   function hacer(accion: () => Promise<{ ok: true } | { ok: false; error: string }>) {
@@ -879,6 +888,7 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
                 const terreno = filas[y]![x];
                 const fondo = terreno === "?" ? tema.oscuro : terreno === "#" ? tema.obstaculo : tema.suelo;
                 const turno = p ? combate.participantes.indexOf(p) + 1 : 0;
+                const pisada = p ? undefined : pisadas.get(clave(c));
                 return (
                   <div
                     key={x}
@@ -901,13 +911,21 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
                     onDragOver={libre ? (e) => e.preventDefault() : undefined}
                     onDrop={libre ? () => mover(c) : undefined}
                   >
+                    {pisada && (
+                      <Footprints
+                        aria-hidden
+                        className={`pointer-events-none absolute z-10 size-[45%] rotate-12 drop-shadow-[0_1px_0_rgba(255,255,255,0.6)] ${
+                          pisada.enemigo ? "text-lacre" : "text-tinta"
+                        }`}
+                      />
+                    )}
                     {p ? (
                       <>
                         <span
                           draggable={p === mia}
                           data-centro={p === centro || undefined}
-                          title={`${p.nombre} · ${nombre}`}
-                          aria-label={`${p.nombre}${p.enemigo ? ", enemigo" : ""}, ${p.estado}, en ${nombre}, turno ${turno}${p.actual ? ", tiene el turno" : ""}`}
+                          title={`${p.nombre} · ${nombre}${p.condiciones.length ? ` · ${p.condiciones.join(", ")}` : ""}`}
+                          aria-label={`${p.nombre}${p.enemigo ? ", enemigo" : ""}, ${[p.estado, ...p.condiciones].join(", ")}, en ${nombre}, turno ${turno}${p.actual ? ", tiene el turno" : ""}`}
                           // Las fichas, por encima de los carteles de las vecinas; los carteles, sobre las casillas.
                           className={`relative z-20 flex size-[80%] items-center justify-center rounded-full border-2 border-dorado text-xs font-bold shadow-[0_2px_4px_rgba(0,0,0,0.45)] ${
                             p.enemigo ? "bg-lacre text-sobre-lacre" : "bg-papel text-tinta"
@@ -921,6 +939,12 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
                         >
                           {/* Los enemigos llevan su número en la ronda: con dos «Goblin», así se sabe cuál es cuál. */}
                           {p.enemigo ? `#${turno}` : sigla(p.nombre)}
+                          {p.condiciones.length > 0 && (
+                            <span
+                              aria-hidden
+                              className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full border border-papel bg-enemigo"
+                            />
+                          )}
                         </span>
                         {/* El cartel: el nombre del enemigo o los PV del aliado. Si las casillas son chicas, no entra. */}
                         <span
@@ -980,6 +1004,18 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
               de la vista
             </span>
           </>
+        )}
+        {pisadas.size > 0 && (
+          <span>
+            <Footprints aria-hidden className="mr-1 inline-block size-3.5 align-middle text-cuero-oscuro" />{" "}
+            por dónde caminó en su turno
+          </span>
+        )}
+        {fichas.some((p) => p.condiciones.length > 0) && (
+          <span>
+            <span className="mr-1 inline-block size-2.5 rounded-full bg-enemigo align-middle" /> tiene una
+            condición
+          </span>
         )}
         {mia && (
           <span>

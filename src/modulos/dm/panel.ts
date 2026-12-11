@@ -43,7 +43,14 @@ export interface Mesa {
   /** Tu personaje entero, para tu panel al lado de la mesa; null si no tenés. */
   hoja: Hoja | null;
   /** Los personajes de la campaña con sus PV, para «El grupo». */
-  grupo: { nombre: string; clase: string; pv: number; pvMax: number; estado: string }[];
+  grupo: {
+    nombre: string;
+    clase: string;
+    pv: number;
+    pvMax: number;
+    estado: string;
+    condiciones: string[];
+  }[];
   /** El mapa del mundo como lo conoce el grupo; null mientras la campaña no tiene lugares. */
   mundo: MapaMundo | null;
   /** De la más nueva a la más vieja. */
@@ -84,6 +91,10 @@ export interface Mesa {
       /** 2: el jefe pasó a su segunda fase. */
       fase: number;
       pos: { x: number; y: number } | null;
+      /** Envenenado, derribado…; "inconsciente" va en `estado`. */
+      condiciones: string[];
+      /** Por dónde caminó en su último turno (de un enemigo, solo lo que el grupo ve). */
+      huella: { x: number; y: number }[];
     }[];
   } | null;
   /** Ideas de qué hacer, desde la ficha del jugador. En combate, solo en su turno. */
@@ -332,9 +343,16 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
     escena: escena?.titulo ?? null,
     hoja,
     grupo: (
-      await sql`select nombre, clase, pv_actual, pv_max, estado from personaje
+      await sql`select nombre, clase, pv_actual, pv_max, estado, condiciones from personaje
         where campania_id = ${c.id} and estado <> 'muerto' order by created_at`
-    ).map((p) => ({ nombre: p.nombre, clase: p.clase, pv: p.pv_actual, pvMax: p.pv_max, estado: p.estado })),
+    ).map((p) => ({
+      nombre: p.nombre,
+      clase: p.clase,
+      pv: p.pv_actual,
+      pvMax: p.pv_max,
+      estado: p.estado,
+      condiciones: p.condiciones,
+    })),
     mundo: await verMundo(c.id),
     mensajes: mensajes.reverse().map((m) => ({
       id: m.id,
@@ -378,7 +396,11 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
       texto: textoPedido(t.datos as Pedido),
       mia: t.mia,
       // Inspiración: solo para pruebas y ataques propios que no tengan ya ventaja.
-      conInspiracion: t.mia && c.inspiracion && t.datos.tipo !== "danio" && t.datos.modo !== "ventaja",
+      conInspiracion:
+        t.mia &&
+        c.inspiracion &&
+        !["danio", "dado_golpe"].includes(t.datos.tipo) &&
+        t.datos.modo !== "ventaja",
     })),
     inspiracion: c.inspiracion,
     monedas: hoja ? textoMonedas(hoja.monedas) : null,
@@ -443,9 +465,10 @@ function conNiebla(co: VistaCombate, miPersonaje: string | null) {
       ),
       vista: co.mapa.filas.map((_, y) => vista.slice(y * ancho, (y + 1) * ancho)),
     },
-    participantes: co.participantes.map(({ pv, pvMax, personajeId, pos, ...p }) => ({
+    participantes: co.participantes.map(({ pv, pvMax, personajeId, pos, huella, ...p }) => ({
       ...p,
       pos: pos && (!p.enemigo || seVe(pos)) ? pos : null,
+      huella: p.enemigo ? huella.filter(seVe) : huella,
       mio: personajeId !== null && personajeId === miPersonaje,
       pv: p.enemigo ? null : `${pv}/${pvMax}`,
     })),

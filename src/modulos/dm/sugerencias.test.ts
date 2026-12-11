@@ -36,6 +36,18 @@ describe("sugerencias de acción", () => {
     ]);
   });
 
+  it("herida y sin pelea, propone descansar: corto si le falta poco, largo si está muy golpeada", () => {
+    expect(sugerirAcciones({ ...lia, pv: 8 }, null)[0]!.texto).toBe(
+      "Propongo parar a hacer un descanso corto",
+    );
+    expect(sugerirAcciones({ ...lia, pv: 4 }, null)[0]!.texto).toBe(
+      "Propongo acampar y hacer un descanso largo",
+    );
+    expect(sugerirAcciones({ ...lia, pv: 4 }, combate("Lía")).map((s) => s.texto)).not.toContainEqual(
+      expect.stringMatching(/descanso/),
+    );
+  });
+
   it("en su turno ataca al enemigo más golpeado y ayuda al caído", () => {
     expect(sugerirAcciones(lia, combate("Lía")).map((s) => s.texto)).toEqual([
       "Ataco a Goblin 2 con mi daga",

@@ -84,6 +84,27 @@ export function recorrido(m: Mapa, desde: Casilla): number[] {
   return pies;
 }
 
+/**
+ * Las casillas que pisa por el camino más corto de `desde` a `hasta`, empezando por `desde` y sin `hasta`
+ * (vacío si no hay camino). Entre caminos igual de cortos, prefiere los pasos rectos.
+ */
+export function camino(m: Mapa, desde: Casilla, hasta: Casilla): Casilla[] {
+  const pies = recorrido(m, desde);
+  if (pies[indice(m, hasta)] === Infinity) return [];
+  const pasos: Casilla[] = [];
+  // De atrás para adelante: cada paso va a un vecino que está 5 pies más cerca del inicio.
+  for (let c = hasta; !misma(c, desde);) {
+    const antes = VECINOS.map(({ dx, dy }) => ({ x: c.x + dx, y: c.y + dy }))
+      .filter((v) => dentro(v, m) && pies[indice(m, v)] === pies[indice(m, c)]! - PIES_POR_CASILLA)
+      .sort(
+        (a, b) => Math.abs(a.x - c.x) + Math.abs(a.y - c.y) - (Math.abs(b.x - c.x) + Math.abs(b.y - c.y)),
+      )[0]!;
+    pasos.unshift(antes);
+    c = antes;
+  }
+  return pasos;
+}
+
 /** Valida un movimiento y devuelve cuántos pies cuesta (por el camino más corto, rodeando paredes). */
 export function validarMovimiento(m: {
   desde: Casilla;

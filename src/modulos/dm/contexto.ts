@@ -165,7 +165,7 @@ export async function armarContexto(llm: Llm, campaniaId: string): Promise<Conte
   ]);
 
   const personajes =
-    await sql`select nombre, raza, clase, nivel, pv_actual, pv_max, estado, ataques, conjuros, historia, inspiracion,
+    await sql`select nombre, raza, clase, nivel, pv_actual, pv_max, estado, condiciones, ataques, conjuros, historia, inspiracion,
       mo_cobre, mo_plata, mo_electro, mo_oro, mo_platino, fue, des, con, intel, sab, car, competencias,
       magia(p.id) as magia, ca + (magia(p.id)->>'ca')::int as ca,
       coalesce((select jsonb_agg(jsonb_build_object('nombre', o.nombre, 'arma', o.datos->'bonos'->'arma'))
@@ -222,7 +222,7 @@ export async function armarContexto(llm: Llm, campaniaId: string): Promise<Conte
     `Misión: ${mision?.titulo ?? "todavía ninguna (fijala con fijar_mision)"}`,
     "Personajes:",
     ...personajes.flatMap((p) => [
-      `- ${p.nombre} (${p.raza}, ${p.clase} nivel ${p.nivel}): PV ${p.pv_actual}/${p.pv_max}, CA ${p.ca}, ${p.estado}${p.inspiracion ? ", con inspiración" : ""}`,
+      `- ${p.nombre} (${p.raza}, ${p.clase} nivel ${p.nivel}): PV ${p.pv_actual}/${p.pv_max}, CA ${p.ca}, ${p.estado}${p.condiciones.length ? `, ${p.condiciones.join(", ")}` : ""}${p.inspiracion ? ", con inspiración" : ""}`,
       ataquesCon(p).length > 0 && `  Ataques: ${ataquesCon(p).join("; ")}`,
       p.conjuros.length > 0 && `  Conjuros: ${p.conjuros.join("; ")}`,
       p.equipo.length > 0 && `  Lleva: ${p.equipo.join("; ")}`,
@@ -233,7 +233,7 @@ export async function armarContexto(llm: Llm, campaniaId: string): Promise<Conte
     combate &&
       `Combate en curso, ronda ${combate.ronda}. Turno de ${combate.turnoDe} (le quedan ${combate.restantes} pies de movimiento).`,
     combate &&
-      `Orden: ${combate.participantes.map((p) => `${p.nombre} (${p.enemigo ? (p.jefe ? `jefe en fase ${p.fase}, ` : "enemigo, ") : ""}PV ${p.pv}/${p.pvMax}, ${p.estado}${p.pos ? `, en ${nombreCasilla(p.pos)}` : ""})`).join(" → ")}`,
+      `Orden: ${combate.participantes.map((p) => `${p.nombre} (${p.enemigo ? (p.jefe ? `jefe en fase ${p.fase}, ` : "enemigo, ") : ""}PV ${p.pv}/${p.pvMax}, ${[p.estado, ...p.condiciones].join(", ")}${p.pos ? `, en ${nombreCasilla(p.pos)}` : ""})`).join(" → ")}`,
     combate && `Cuerpo a cuerpo (a 5 pies): ${cuerpoACuerpo(combate) || "nadie todavía"}.`,
     combate?.mapa.tipo !== "llano" && combate && mapaEnTexto(combate),
     trampas.length > 0 && "Trampas puestas (las ocultas no las ven los jugadores):",

@@ -98,6 +98,7 @@ export function PanelPersonal({
           <span className={pildora} title="Iniciativa: se suma al tirar quién actúa primero en combate">
             Ini <b>{signo(h.calculo.iniciativa)}</b>
           </span>
+          {h.condiciones.length > 0 && <Condiciones lista={h.condiciones} className="col-span-3" />}
         </div>
       </header>
 
@@ -453,3 +454,37 @@ export function FormularioHablar({
     </form>
   );
 }
+
+/** Las condiciones que le puso el DM (envenenado, derribado…), como etiquetas. */
+export function Condiciones({ lista, className = "" }: { lista: string[]; className?: string }) {
+  return (
+    <ul aria-label="Condiciones" className={`flex flex-wrap gap-1 ${className}`}>
+      {lista.map((c) => (
+        <li
+          key={c}
+          title={AYUDA_CONDICION[c]}
+          className="rounded-full border border-enemigo/60 bg-enemigo/10 px-2 text-xs font-bold text-enemigo capitalize"
+        >
+          {c}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Qué hace cada condición, en criollo (SRD 5.1). */
+const AYUDA_CONDICION: Record<string, string> = {
+  agarrado: "No te podés mover",
+  asustado: "Desventaja mientras ves lo que te asusta",
+  aturdido: "No podés actuar; te pegan con ventaja",
+  cegado: "Atacás con desventaja y te pegan con ventaja",
+  derribado: "En el piso: atacás con desventaja; de cerca te pegan con ventaja",
+  ensordecido: "No oís nada",
+  envenenado: "Desventaja en ataques y pruebas",
+  hechizado: "No podés atacar a quien te hechizó",
+  incapacitado: "No podés actuar",
+  invisible: "Atacás con ventaja y te pegan con desventaja",
+  paralizado: "No podés moverte ni actuar; de cerca, cada golpe es crítico",
+  petrificado: "Convertido en piedra: no podés actuar",
+  restringido: "Atrapado: atacás con desventaja y te pegan con ventaja",
+};
