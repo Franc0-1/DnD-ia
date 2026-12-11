@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import type { Mesa } from "@/modulos/dm";
-import { alcanzables, nombreCasilla, OBSTACULO, type Casilla } from "@/modulos/reglas";
+import { alcanzables, nombreCasilla, OBSTACULO, type Casilla, type TipoMapa } from "@/modulos/reglas";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import {
   BookOpen,
@@ -12,22 +12,32 @@ import {
   Dices,
   Flag,
   ListChecks,
+  LocateFixed,
+  Minus,
+  Plus,
+  RotateCcw,
   Lock,
   Map as MapIcono,
   MapPin,
   ScrollText,
   Shield,
+  TriangleAlert,
+  Undo2,
   Users,
   Volume2,
   X,
+  ZoomIn,
   type LucideIcon,
 } from "lucide-react";
 import { abrirCanalSala } from "../canal";
 import { Dado } from "../dado";
 import {
   comprarAccion,
+  deshacerMovimientoAccion,
+  hablarAccion,
   moverAccion,
   proponerVotacionAccion,
+  reintentarAccion,
   tirarPedidaAccion,
   votarAccion,
 } from "./acciones";
@@ -235,9 +245,9 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
                     Todavía nadie habló. Contale al DM qué hace tu personaje.
                   </li>
                 )}
-                {narrado.map((m) => (
+                {narrado.map((m, i) => (
                   <li key={m.id}>
-                    <Mensaje m={m} />
+                    <Mensaje m={m} codigo={mesa.codigo} ultimo={i === narrado.length - 1} />
                   </li>
                 ))}
               </ol>
@@ -271,9 +281,10 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
           </div>
           <div className={soloEn("grupo")}>
             {mesa.grupo.length > 0 && (
+              // En combate, la compu le da el lugar al tablero (el orden de arriba ya muestra a todos).
               <section
                 aria-labelledby="grupo-titulo"
-                className="rounded-xl border border-linea bg-papel-2 p-3"
+                className={`rounded-xl border border-linea bg-papel-2 p-3 ${combateConGrilla ? "xl:hidden" : ""}`}
               >
                 <h2 id="grupo-titulo" className="font-titulo text-xl font-bold">
                   El grupo
@@ -388,6 +399,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
             hoja={mesa.hoja}
             sugerencias={mesa.sugerencias}
             usarIdea={usarIdea}
+            enCombate={!!mesa.combate}
           >
             {mesa.misionesPersonales.length > 0 && (
               <section
@@ -577,42 +589,26 @@ function Combate({
         Combate · Ronda {combate.ronda} · Turno actual:{" "}
         <strong className="text-tinta">{combate.turnoDe}</strong>
       </p>
-      {/* Aliados y enemigos por separado, cada lado en orden de iniciativa; el número es su lugar en la ronda. */}
-      <div className="flex flex-col gap-1.5 xl:flex-row xl:gap-4">
-        {(
-          [
-            ["Aliados", combate.participantes.filter((p) => !p.enemigo)],
-            ["Enemigos", combate.participantes.filter((p) => p.enemigo)],
-          ] as const
-        ).map(
-          ([lado, lista]) =>
-            lista.length > 0 && (
-              <div
-                key={lado}
-                className={`min-w-0 ${lado === "Enemigos" ? "xl:border-l xl:border-linea xl:pl-4" : ""}`}
-              >
-                <p
-                  className={`text-xs font-bold tracking-wide uppercase ${lado === "Enemigos" ? "text-enemigo" : "text-cuero"}`}
-                >
-                  {lado}
-                </p>
-                <ol
-                  className="-mx-1 mt-1 flex gap-2 overflow-x-auto px-1 pb-1 xl:flex-wrap xl:overflow-visible"
-                  aria-label={`${lado}, en orden de iniciativa`}
-                >
-                  {lista.map((p) => (
-                    <Luchador
-                      key={p.nombre}
-                      p={p}
-                      turno={combate.participantes.indexOf(p) + 1}
-                      clase={clases[p.nombre]}
-                    />
-                  ))}
-                </ol>
-              </div>
-            ),
-        )}
-      </div>
+      {/* Una sola fila en el orden de la ronda: el color del borde dice de qué lado está cada uno. */}
+      <ol
+        className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 xl:flex-wrap xl:overflow-visible"
+        aria-label="Orden de iniciativa"
+      >
+        {combate.participantes.map((p, i) => (
+          // El lugar en la ronda: único aunque dos enemigos se llamen igual (combates viejos).
+          <Luchador key={i} p={p} turno={i + 1} clase={clases[p.nombre]} />
+        ))}
+      </ol>
+      <p aria-hidden className="flex gap-3 text-xs text-tinta-suave">
+        <span>
+          <span className="mr-1 inline-block size-2.5 rounded-sm border-2 border-vida align-middle" />
+          Aliados
+        </span>
+        <span>
+          <span className="mr-1 inline-block size-2.5 rounded-sm border-2 border-enemigo align-middle" />
+          Enemigos
+        </span>
+      </p>
     </section>
   );
 }
@@ -631,13 +627,12 @@ function Luchador({
   const fuera = p.estado === "caído" || p.estado === "muerto";
   return (
     <li
-      key={p.nombre}
-      className={`flex min-h-11 shrink-0 items-center gap-2 rounded-xl border py-1 pr-3 pl-1.5 text-sm ${
+      className={`flex min-h-11 max-w-full shrink-0 items-center gap-2 rounded-xl border-2 py-1 pr-3 pl-1.5 text-sm ${
         p.actual
           ? "border-dorado bg-lacre text-sobre-lacre shadow-[0_0_0_2px_var(--color-dorado),0_0_14px_rgba(227,194,122,0.8)]"
           : p.enemigo
-            ? "border-enemigo/60 bg-papel"
-            : "border-linea bg-papel-2"
+            ? "border-enemigo/70 bg-papel"
+            : "border-vida/60 bg-papel-2"
       } ${fuera ? "opacity-60" : ""}`}
     >
       <span
@@ -650,6 +645,7 @@ function Luchador({
       <span className="flex flex-col">
         <span className={`flex items-baseline gap-1.5 ${fuera ? "line-through" : ""}`}>
           <span className="font-bold">{p.nombre}</span>
+          {!p.enemigo && <span className="sr-only">, aliado</span>}
           {p.enemigo && (
             <span className="sr-only">
               {p.jefe ? (p.fase === 2 ? ", jefe furioso" : ", jefe") : ", enemigo"}
@@ -660,6 +656,9 @@ function Luchador({
             {p.pv ? `${p.pv} PV` : p.estado}
             {p.pv && p.estado !== "consciente" ? `, ${p.estado}` : ""}
           </span>
+          {p.actual && p.mio && (
+            <span className="text-[0.65rem] font-bold tracking-wide text-dorado uppercase">· tu turno</span>
+          )}
         </span>
         {p.pv && max ? (
           <span aria-hidden className="mt-0.5 h-1 overflow-hidden rounded-full bg-black/15">
@@ -726,10 +725,37 @@ const sigla = (nombre: string) => {
  * La grilla del combate. En tu turno se marcan las casillas a las que llegás: tocá una (o arrastrá tu ficha)
  * para moverte. El servidor valida el movimiento; acá solo se marca para ayudar.
  */
+/**
+ * Cómo se ve cada lugar de pelea: el suelo, lo que tapa el paso y lo que todavía no exploraron.
+ * `repite`: el suelo es un dibujo que se repite (pasto, piedritas); cada casilla lo corre un poco.
+ */
+// `rango`: adonde llegás; verde sobre piedra, claro sobre pasto (el verde ahí no se distingue).
+const PIEDRA = "bg-vida/40 outline-[#e9f0d8]/80 hover:bg-vida/55";
+const PASTO = "bg-[#f4efd9]/30 outline-[#fffbe8] hover:bg-[#f4efd9]/45";
+const TEMA: Record<
+  TipoMapa,
+  { suelo: string; obstaculo: string; oscuro: string; repite: boolean; rango: string }
+> = {
+  mazmorra: { suelo: "losa", obstaculo: "muro", oscuro: "grano bg-[#5f4e3d]", repite: false, rango: PIEDRA },
+  cueva: {
+    suelo: "suelo-cueva",
+    obstaculo: "roca",
+    oscuro: "grano bg-[#2f2924]",
+    repite: true,
+    rango: PIEDRA,
+  },
+  bosque: { suelo: "pasto", obstaculo: "arbol", oscuro: "grano bg-[#33402a]", repite: true, rango: PASTO },
+  llano: { suelo: "pradera", obstaculo: "muro", oscuro: "grano bg-[#5f4e3d]", repite: true, rango: PASTO },
+};
+/** Ancho de casilla con zoom (0 = que entre la grilla entera). */
+const ZOOM = [0, 2.75, 3.5, 4.5];
+
 function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["combate"]> }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [moviendo, startTransition] = useTransition();
+  const [zoom, setZoom] = useState(0);
+  const marco = useRef<HTMLDivElement>(null);
   const fichas = combate.participantes.filter((p) => p.pos && p.estado !== "muerto" && p.estado !== "caído");
   const mia = combate.miTurno ? fichas.find((p) => p.mio && p.actual) : undefined;
   const { tipo, filas, vista } = combate.mapa;
@@ -748,33 +774,88 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
   const libres = new Set(destinos.map(clave));
   const enCasilla = new Map(fichas.map((p) => [clave(p.pos!), p]));
 
-  function mover(c: Casilla) {
+  // Mover, deshacer y terminar el turno: lo mismo con otra acción; sin red, se avisa.
+  function hacer(accion: () => Promise<{ ok: true } | { ok: false; error: string }>) {
     startTransition(async () => {
-      const r = await moverAccion(codigo, c.x, c.y).catch(() => ({
+      const r = await accion().catch(() => ({
         ok: false as const,
-        error: "No hay conexión: no te moviste. Probá de nuevo en un rato.",
+        error: "No hay conexión: no pasó nada. Probá de nuevo en un rato.",
       }));
       setError(r.ok ? null : r.error);
       router.refresh();
     });
   }
+  const mover = (c: Casilla) => hacer(() => moverAccion(codigo, c.x, c.y));
+  const tema = TEMA[tipo];
+  // «Centrar» va a tu ficha (o a la de quien juega, si no tenés).
+  const centro = fichas.find((p) => p.mio) ?? fichas.find((p) => p.actual);
+  function centrar(suave: boolean) {
+    const quieto = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    marco.current?.querySelector("[data-centro]")?.scrollIntoView({
+      block: "nearest",
+      inline: "center",
+      behavior: suave && !quieto ? "smooth" : "auto",
+    });
+  }
+  // Al acercar, la vista sigue en tu ficha.
+  useEffect(() => {
+    if (zoom > 0) centrar(false);
+  }, [zoom]);
+  const boton =
+    "flex size-10 cursor-pointer items-center justify-center rounded-lg border border-linea bg-papel-2 hover:border-cuero disabled:cursor-default disabled:opacity-40";
 
   return (
     <section aria-labelledby="mapa-titulo" className="flex flex-col gap-2">
-      <h2 id="mapa-titulo" className="font-titulo text-2xl font-bold">
-        Mapa del combate{tipo !== "llano" && ` · ${tipo}`}
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="mapa-titulo" className="font-titulo text-2xl font-bold">
+          Mapa del combate{tipo !== "llano" && ` · ${tipo}`}
+        </h2>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => centrar(true)}
+            className={`${boton} w-auto gap-1.5 px-3 text-sm font-bold`}
+          >
+            <LocateFixed aria-hidden className="size-4" /> Centrar
+          </button>
+          <ZoomIn aria-hidden className="mx-1 size-4 text-tinta-suave" />
+          <button
+            type="button"
+            aria-label="Alejar el mapa"
+            disabled={zoom === 0}
+            onClick={() => setZoom((z) => z - 1)}
+            className={boton}
+          >
+            <Minus aria-hidden className="size-4" />
+          </button>
+          <button
+            type="button"
+            aria-label="Acercar el mapa"
+            disabled={zoom === ZOOM.length - 1}
+            onClick={() => setZoom((z) => z + 1)}
+            className={boton}
+          >
+            <Plus aria-hidden className="size-4" />
+          </button>
+        </div>
+      </div>
       <p className="text-sm text-tinta-suave">
         {mia
           ? `Es tu turno: te quedan ${combate.restantes} pies (${combate.restantes / 5} casillas). Tocá una casilla marcada o arrastrá tu ficha para moverte; después contale al DM qué hacés.`
           : `Cada casilla son 5 pies. Turno de ${combate.turnoDe}.`}
       </p>
-      <div className="overflow-x-auto">
+      {/* Sin zoom, las casillas se achican hasta que entra la grilla entera; con zoom, se desliza. */}
+      <div ref={marco} className="@container overflow-x-auto">
         <div
           role="grid"
           aria-label="Grilla del combate"
-          className="grid w-max gap-px rounded-lg border-2 border-cuero bg-linea"
-          style={{ gridTemplateColumns: `1.5rem repeat(${combate.ancho}, 2.75rem)` }}
+          className={`grid gap-px rounded-lg border-2 border-cuero bg-[#cdbd9c] ${zoom ? "w-max" : "w-full"}`}
+          style={{
+            gridTemplateColumns: zoom
+              ? `1.25rem repeat(${combate.ancho}, ${ZOOM[zoom]}rem)`
+              : `1.25rem repeat(${combate.ancho}, minmax(1.5rem, 1fr))`,
+            maxWidth: zoom ? undefined : `calc(1.25rem + ${combate.ancho} * 3.25rem)`,
+          }}
         >
           <span aria-hidden className="bg-papel" />
           {Array.from({ length: combate.ancho }, (_, x) => (
@@ -796,16 +877,8 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
                 const libre = libres.has(clave(c));
                 const nombre = nombreCasilla(c);
                 const terreno = filas[y]![x];
-                const fondo =
-                  terreno === "?"
-                    ? "bg-tinta"
-                    : terreno === "#"
-                      ? tipo === "bosque"
-                        ? "bg-vida"
-                        : "bg-tinta-suave"
-                      : libre
-                        ? "bg-vida/30"
-                        : "bg-mapa";
+                const fondo = terreno === "?" ? tema.oscuro : terreno === "#" ? tema.obstaculo : tema.suelo;
+                const turno = p ? combate.participantes.indexOf(p) + 1 : 0;
                 return (
                   <div
                     key={x}
@@ -817,33 +890,52 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
                           ? `${nombre}, ${OBSTACULO[tipo]}`
                           : undefined
                     }
-                    className={`flex size-11 items-center justify-center ${fondo} ${
+                    className={`relative flex aspect-square items-center justify-center ${fondo} ${
                       terreno !== "?" && vista[y]![x] !== "1" ? "brightness-75" : ""
                     }`}
+                    style={
+                      tema.repite && terreno === "."
+                        ? { backgroundPosition: `${(x * 37) % 96}px ${(y * 53) % 96}px` }
+                        : undefined
+                    }
                     onDragOver={libre ? (e) => e.preventDefault() : undefined}
                     onDrop={libre ? () => mover(c) : undefined}
                   >
                     {p ? (
-                      <span
-                        draggable={p === mia}
-                        title={`${p.nombre} · ${nombre}`}
-                        aria-label={`${p.nombre}${p.enemigo ? ", enemigo" : ""}, ${p.estado}, en ${nombre}${p.actual ? ", tiene el turno" : ""}`}
-                        className={`flex size-9 items-center justify-center rounded-full border-2 text-xs font-bold ${
-                          p.enemigo
-                            ? "border-enemigo bg-enemigo text-sobre-lacre"
-                            : "border-cuero bg-cuero text-sobre-lacre"
-                        } ${p.actual ? "ring-2 ring-oro ring-offset-1" : ""} ${p === mia ? "cursor-grab" : ""} ${
-                          p.estado !== "consciente" && !p.enemigo ? "opacity-60" : ""
-                        }`}
-                      >
-                        {sigla(p.nombre)}
-                      </span>
+                      <>
+                        <span
+                          draggable={p === mia}
+                          data-centro={p === centro || undefined}
+                          title={`${p.nombre} · ${nombre}`}
+                          aria-label={`${p.nombre}${p.enemigo ? ", enemigo" : ""}, ${p.estado}, en ${nombre}, turno ${turno}${p.actual ? ", tiene el turno" : ""}`}
+                          // Las fichas, por encima de los carteles de las vecinas; los carteles, sobre las casillas.
+                          className={`relative z-20 flex size-[80%] items-center justify-center rounded-full border-2 border-dorado text-xs font-bold shadow-[0_2px_4px_rgba(0,0,0,0.45)] ${
+                            p.enemigo ? "bg-lacre text-sobre-lacre" : "bg-papel text-tinta"
+                          } ${
+                            p.actual
+                              ? "ring-2 ring-dorado ring-offset-2 ring-offset-cuero-oscuro/60 shadow-[0_0_12px_rgba(227,194,122,0.9)]"
+                              : ""
+                          } ${p === mia ? "cursor-grab" : ""} ${
+                            p.estado !== "consciente" && !p.enemigo ? "opacity-60" : ""
+                          }`}
+                        >
+                          {/* Los enemigos llevan su número en la ronda: con dos «Goblin», así se sabe cuál es cuál. */}
+                          {p.enemigo ? `#${turno}` : sigla(p.nombre)}
+                        </span>
+                        {/* El cartel: el nombre del enemigo o los PV del aliado. Si las casillas son chicas, no entra. */}
+                        <span
+                          aria-hidden
+                          className={`pointer-events-none absolute top-[84%] left-1/2 z-10 -translate-x-1/2 rounded-sm bg-papel/90 px-1 text-[0.6rem] leading-tight font-bold whitespace-nowrap text-tinta shadow-sm ${zoom ? "block" : "hidden @md:block"}`}
+                        >
+                          {p.enemigo ? p.nombre : (p.pv ?? p.estado)}
+                        </span>
+                      </>
                     ) : libre ? (
                       <button
                         type="button"
                         onClick={() => mover(c)}
                         aria-label={`Moverte a ${nombre}`}
-                        className="size-full cursor-pointer hover:bg-vida/40 focus-visible:outline-2 focus-visible:outline-lacre"
+                        className={`size-full cursor-pointer outline-2 -outline-offset-3 outline-dashed focus-visible:outline-solid focus-visible:outline-dorado ${tema.rango}`}
                       />
                     ) : null}
                   </div>
@@ -855,38 +947,72 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
       </div>
       <p className="flex flex-wrap gap-3 text-xs text-tinta-suave">
         <span>
-          <span className="mr-1 inline-block size-3 rounded-full bg-cuero align-middle" /> personajes
+          <span className="mr-1 inline-block size-3 rounded-full border-2 border-dorado bg-papel align-middle" />{" "}
+          personajes
         </span>
         <span>
-          <span className="mr-1 inline-block size-3 rounded-full bg-enemigo align-middle" /> enemigos
+          <span className="mr-1 inline-block size-3 rounded-full border-2 border-dorado bg-lacre align-middle" />{" "}
+          enemigos
         </span>
         <span>
-          <span className="mr-1 inline-block size-3 rounded-full ring-2 ring-oro align-middle" /> tiene el
+          <span className="mr-1 inline-block size-3 rounded-full ring-2 ring-dorado align-middle" /> tiene el
           turno
         </span>
+        <span>
+          <span className="mr-1 inline-block rounded-full bg-lacre px-1 align-middle text-[10px] font-bold text-sobre-lacre">
+            #2
+          </span>
+          su lugar en la ronda
+        </span>
+        {filas.some((f) => f.includes("#")) && (
+          <span>
+            <span className={`${tema.obstaculo} mr-1 inline-block size-3 align-middle`} />{" "}
+            {OBSTACULO[tipo].replace(/^una? /, "")}
+          </span>
+        )}
         {tipo !== "llano" && (
           <>
             <span>
-              <span
-                className={`mr-1 inline-block size-3 align-middle ${tipo === "bosque" ? "bg-vida" : "bg-tinta-suave"}`}
-              />{" "}
-              {OBSTACULO[tipo].replace(/^una? /, "")}
+              <span className={`${tema.oscuro} mr-1 inline-block size-3 align-middle`} /> sin explorar
             </span>
             <span>
-              <span className="mr-1 inline-block size-3 bg-tinta align-middle" /> sin explorar
-            </span>
-            <span>
-              <span className="mr-1 inline-block size-3 bg-mapa brightness-75 align-middle" /> fuera de la
-              vista
+              <span className={`${tema.suelo} mr-1 inline-block size-3 brightness-75 align-middle`} /> fuera
+              de la vista
             </span>
           </>
         )}
         {mia && (
           <span>
-            <span className="mr-1 inline-block size-3 bg-vida/30 align-middle" /> adonde llegás
+            <span className={`${tema.suelo} mr-1 inline-block size-3 align-middle`}>
+              <span className={`block size-full outline-2 -outline-offset-2 outline-dashed ${tema.rango}`} />
+            </span>{" "}
+            adonde llegás (rango)
           </span>
         )}
       </p>
+      {mia && (
+        <div className="flex flex-wrap justify-end gap-2 border-t border-linea pt-2">
+          {combate.movido > 0 && (
+            <button
+              type="button"
+              disabled={moviendo}
+              onClick={() => hacer(() => deshacerMovimientoAccion(codigo))}
+              className="flex min-h-11 items-center gap-2 rounded-xl border-2 border-cuero bg-papel px-4 font-bold disabled:opacity-60"
+            >
+              <Undo2 aria-hidden className="size-4" /> Deshacer movimiento
+            </button>
+          )}
+          {/* Le avisa al DM: él cierra tu turno, narra y mueve a los que siguen. */}
+          <button
+            type="button"
+            disabled={moviendo}
+            onClick={() => hacer(() => hablarAccion(codigo, "Termino mi turno."))}
+            className="flex min-h-11 items-center gap-2 rounded-xl bg-cuero-oscuro px-4 font-bold text-sobre-lacre disabled:opacity-60"
+          >
+            <Check aria-hidden className="size-4" /> Terminar turno
+          </button>
+        </div>
+      )}
       {error && (
         <p role="alert" className="text-enemigo">
           {error}
@@ -1222,7 +1348,48 @@ function ProponerVotacion({ codigo }: { codigo: string }) {
   );
 }
 
-function Mensaje({ m }: { m: Mesa["mensajes"][number] }) {
+/** El DM falló: un aviso con «Reintentar» (solo si es lo último de la mesa; si la charla siguió, ya no). */
+function Trabado({ codigo, reintentable }: { codigo: string; reintentable: boolean }) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [enviando, startTransition] = useTransition();
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-dorado bg-dorado/20 px-3 py-2 text-sm">
+      <TriangleAlert aria-hidden className="size-4 shrink-0 text-cuero" />
+      <p className="flex-1">
+        <strong>El DM se trabó.</strong>{" "}
+        {reintentable ? "Podés reintentar tu última acción." : "La mesa siguió después."}
+      </p>
+      {reintentable && (
+        <button
+          type="button"
+          disabled={enviando}
+          onClick={() =>
+            startTransition(async () => {
+              const r = await reintentarAccion(codigo).catch(() => ({
+                ok: false as const,
+                error: "No hay conexión: probá de nuevo en un rato.",
+              }));
+              setError(r.ok ? null : r.error);
+              router.refresh();
+            })
+          }
+          className="flex min-h-11 items-center gap-1.5 rounded-lg border border-cuero bg-papel px-3 font-bold disabled:opacity-60"
+        >
+          <RotateCcw aria-hidden className={`size-4 ${enviando ? "motion-safe:animate-spin" : ""}`} />
+          {enviando ? "Reintentando…" : "Reintentar"}
+        </button>
+      )}
+      {error && (
+        <p role="alert" className="w-full text-enemigo">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Mensaje({ m, codigo, ultimo }: { m: Mesa["mensajes"][number]; codigo: string; ultimo: boolean }) {
   if (m.autor === "jugador") {
     return (
       // Lo que dijo un jugador, entre la narración: como una nota al margen, con su nombre.
@@ -1235,7 +1402,12 @@ function Mensaje({ m }: { m: Mesa["mensajes"][number] }) {
       </p>
     );
   }
-  if (m.autor === "sistema") return <p className="text-sm text-tinta-suave italic">{m.contenido}</p>;
+  if (m.autor === "sistema")
+    return m.contenido.startsWith("El DM se trabó") ? (
+      <Trabado codigo={codigo} reintentable={ultimo} />
+    ) : (
+      <p className="text-sm text-tinta-suave italic">{m.contenido}</p>
+    );
   return (
     <div className={m.secreto ? "rounded-xl border border-dashed border-lacre p-3" : ""}>
       {m.secreto && (

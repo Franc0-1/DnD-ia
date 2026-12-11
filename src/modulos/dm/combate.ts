@@ -574,6 +574,13 @@ export const HERRAMIENTAS_COMBATE = [
         }
         return m;
       };
+      // El mismo monstruo pedido en varias partes se numera seguido (Goblin 1, Goblin 2): dos iguales confunden.
+      const cuantos = new Map<string, number>();
+      for (const pedido of e.enemigos) {
+        const id = delCatalogo(pedido.monstruo).id as string;
+        cuantos.set(id, (cuantos.get(id) ?? 0) + pedido.cantidad);
+      }
+      const numerados = new Map<string, number>();
       for (const pedido of e.enemigos) {
         const m = delCatalogo(pedido.monstruo);
         const d = m.datos as DatosMonstruo;
@@ -590,7 +597,9 @@ export const HERRAMIENTAS_COMBATE = [
             : { tipo: pedido.fase2 === "aguante" ? "aguante" : "furia" };
         for (let i = 1; i <= pedido.cantidad; i++) {
           const id = crypto.randomUUID();
-          const nombre = pedido.cantidad > 1 ? `${m.nombre} ${i}` : m.nombre;
+          const n = (numerados.get(m.id) ?? 0) + 1;
+          numerados.set(m.id, n);
+          const nombre = cuantos.get(m.id)! > 1 ? `${m.nombre} ${n}` : m.nombre;
           const pv = pedido.jefe ? d.pv * 2 : d.pv;
           filas.push({
             id,
@@ -869,10 +878,53 @@ export async function moverMiFicha(perfilId: string, codigoSala: string, hasta: 
       throw e;
     }
     const c = { tx, campaniaId: pj.campania_id, rng: rngDelSistema };
+    const desde = turno.pos;
     await moverA(c, co, turno, hasta, costo);
-    // El evento avisa a la sala por Realtime y deja el movimiento en el registro.
+    // El evento avisa a la sala por Realtime y deja el movimiento en el registro. `desde`, `costo` y `turno`
+    // (combate, ronda y lugar en la ronda) sirven para deshacerlo mientras sea su turno.
     await tx`insert into evento (campania_id, tipo, actor, datos) values (${pj.campania_id}, 'mover', ${pj.id},
-      ${tx.json({ texto: `${turno.nombre} se movió a ${nombreCasilla(hasta)} (${costo} pies)` })})`;
+      ${tx.json({
+        texto: `${turno.nombre} se movió a ${nombreCasilla(hasta)} (${costo} pies)`,
+        desde,
+        costo,
+        turno: claveTurno(co),
+      })})`;
+    return pj.campania_id as string;
+  });
+}
+
+/** Qué turno es: el mismo combate, la misma ronda y el mismo lugar en la ronda. */
+const claveTurno = (co: Combate) => `${co.id}:${co.ronda}:${co.indice}`;
+
+/**
+ * Deshacer: tu ficha vuelve adonde empezó tu turno y recuperás los pies. Solo en tu turno y si todo lo que te
+ * moviste fue tuyo (si el DM te movió, no se deshace). Lo que ya vieron del mapa queda visto.
+ */
+export async function deshacerMovimiento(perfilId: string, codigoSala: string): Promise<string> {
+  return db().begin(async (tx) => {
+    const [pj] = await tx`select p.id, p.campania_id from personaje p join campania c on c.id = p.campania_id
+      where c.codigo_sala = ${codigoSala} and c.deleted_at is null and p.perfil_id = ${perfilId}
+        and p.estado <> 'muerto'`;
+    if (!pj) throw new ErrorSala("Todavía no tenés personaje en esta sala.");
+    const co = await cargar(tx, pj.campania_id, true);
+    if (!co) throw new ErrorSala("No hay ningún combate en curso.");
+    const turno = co.participantes.get(co.orden[co.indice]!)!;
+    if (turno.personajeId !== pj.id) throw new ErrorSala(`Es el turno de ${turno.nombre}: esperá el tuyo.`);
+    if (turno.movido === 0) throw new ErrorSala("Todavía no te moviste en este turno.");
+    const pasos = await tx<{ id: string; desde: Casilla; costo: number }[]>`
+      select id, datos->'desde' as desde, (datos->>'costo')::int as costo from evento
+      where campania_id = ${pj.campania_id} and tipo = 'mover' and actor = ${pj.id}
+        and datos->>'turno' = ${claveTurno(co)}
+      order by created_at`;
+    const total = pasos.reduce((s, p) => s + p.costo, 0);
+    if (pasos.length === 0 || total !== turno.movido)
+      throw new ErrorSala("Ese movimiento no se puede deshacer: contale al DM adónde querés volver.");
+    const inicio = pasos[0]!.desde;
+    await tx`update participante set pos_x = ${inicio.x}, pos_y = ${inicio.y}, movido = 0,
+      version = version + 1, updated_at = now() where id = ${turno.id}`;
+    await tx`delete from evento where id in ${tx(pasos.map((p) => p.id))}`;
+    await tx`insert into evento (campania_id, tipo, actor, datos) values (${pj.campania_id}, 'mover', ${pj.id},
+      ${tx.json({ texto: `${turno.nombre} volvió a ${nombreCasilla(inicio)} (deshizo su movimiento)` })})`;
     return pj.campania_id as string;
   });
 }
@@ -882,6 +934,8 @@ export interface VistaCombate {
   turnoDe: string;
   /** Pies de movimiento que le quedan a quien tiene el turno. */
   restantes: number;
+  /** Pies que ya se movió en su turno (para ofrecer «Deshacer»). */
+  movido: number;
   ancho: number;
   alto: number;
   mapa: Mapa;
@@ -912,6 +966,7 @@ export async function verCombate(campaniaId: string): Promise<VistaCombate | nul
     ronda: co.ronda,
     turnoDe: turno.nombre,
     restantes: Math.max(0, turno.velocidad - turno.movido),
+    movido: turno.movido,
     ...tamanio(co.mapa),
     mapa: co.mapa,
     explorado: co.explorado,

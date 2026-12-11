@@ -7,11 +7,13 @@ import { ErrorImportacion, tirarDadoLibre } from "@/modulos/personajes";
 import { z } from "zod";
 import {
   comprar,
+  deshacerMovimiento,
   enviarMensaje,
   llmDelDm,
   moverMiFicha,
   procesarMesa,
   proponerVotacion,
+  reintentarTurno,
   tirarPedida,
   vender,
   votar,
@@ -154,6 +156,37 @@ export async function moverAccion(codigo: string, x: unknown, y: unknown): Promi
   if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
   try {
     await moverMiFicha(id, sala.data, casilla.data);
+    return { ok: true };
+  } catch (e) {
+    if (e instanceof ErrorSala) return { ok: false, error: e.message };
+    throw e;
+  }
+}
+
+/** Tu ficha vuelve adonde empezó tu turno, con todos tus pies. */
+export async function deshacerMovimientoAccion(codigo: string): Promise<RespuestaHablar> {
+  const sala = codigoSala.safeParse(codigo);
+  if (!sala.success) return { ok: false, error: "No se pudo deshacer." };
+  const id = await idJugador();
+  if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
+  try {
+    await deshacerMovimiento(id, sala.data);
+    return { ok: true };
+  } catch (e) {
+    if (e instanceof ErrorSala) return { ok: false, error: e.message };
+    throw e;
+  }
+}
+
+/** «Reintentar» después de que el DM se trabó: vuelve a mandarle lo mismo. */
+export async function reintentarAccion(codigo: string): Promise<RespuestaHablar> {
+  const sala = codigoSala.safeParse(codigo);
+  if (!sala.success) return { ok: false, error: "No se pudo reintentar." };
+  const id = await idJugador();
+  if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
+  try {
+    const campania = await reintentarTurno(id, sala.data);
+    after(() => procesarMesa(llmDelDm(), campania).catch((e) => console.error("Falló la mesa del DM", e)));
     return { ok: true };
   } catch (e) {
     if (e instanceof ErrorSala) return { ok: false, error: e.message };

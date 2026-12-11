@@ -6,7 +6,7 @@ import { db } from "@/modulos/db";
 import { guardarPersonaje, type Borrador } from "@/modulos/personajes";
 import { crearRng } from "@/modulos/reglas";
 import { pvAproximado, verCombate } from "./combate";
-import { ejecutarHerramienta, moverMiFicha, tirarPedida, verMesa } from "./index";
+import { deshacerMovimiento, ejecutarHerramienta, moverMiFicha, tirarPedida, verMesa } from "./index";
 
 describe("vida aproximada de los enemigos", () => {
   it("ileso, herido, muy herido y caído", () => {
@@ -151,6 +151,18 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
     expect(xp.every((p) => p.xp === 33)).toBe(true);
   }, 15_000); // con la suite entera corriendo, a veces pasa de 5 s
 
+  it("el mismo monstruo pedido en partes se numera seguido: no quedan dos con el mismo nombre", async () => {
+    const codigo = await crearSala({ perfilId: solo, nombre: "Nombres", modoMuerte: "suave" });
+    salas.push(codigo);
+    await guardarPersonaje(solo, codigo, ficha("Solo"));
+    const campania = await campaniaDe(codigo);
+    await herramienta(campania, "iniciar_combate", {
+      enemigos: [{ monstruo: "goblin" }, { monstruo: "lobo" }, { monstruo: "goblin", cantidad: 2 }],
+    });
+    const nombres = (await verCombate(campania))!.participantes.map((p) => p.nombre);
+    expect(nombres.filter((n) => n !== "Solo").sort()).toEqual(["Goblin 1", "Goblin 2", "Goblin 3", "Lobo"]);
+  });
+
   it("en la grilla: cada uno se mueve en su turno hasta su velocidad y el cuerpo a cuerpo llega a 5 pies", async () => {
     const codigo = await crearSala({ perfilId: solo, nombre: "Grilla", modoMuerte: "suave" });
     salas.push(codigo);
@@ -184,6 +196,16 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
     await moverMiFicha(solo, codigo, { x: 3, y: 3 });
     expect((await verMesa(solo, codigo))!.combate!.restantes).toBe(20);
     expect((await verMesa(solo, codigo))!.tiradas[0]!.texto).toBe("Solo se movió a D4 (10 pies)");
+    // Deshacer: vuelve adonde empezó el turno (B4) con todos sus pies, aunque se haya movido en dos pasos.
+    await moverMiFicha(solo, codigo, { x: 4, y: 3 });
+    expect((await verMesa(solo, codigo))!.combate).toMatchObject({ restantes: 15, movido: 15 });
+    await deshacerMovimiento(solo, codigo);
+    const deshecho = (await verMesa(solo, codigo))!;
+    expect(deshecho.combate).toMatchObject({ restantes: 30, movido: 0 });
+    expect(deshecho.combate!.participantes.find((p) => p.nombre === "Solo")!.pos).toEqual({ x: 1, y: 3 });
+    expect(deshecho.tiradas[0]!.texto).toBe("Solo volvió a B4 (deshizo su movimiento)");
+    await expect(deshacerMovimiento(solo, codigo)).rejects.toThrow(/Todavía no te moviste/);
+    await moverMiFicha(solo, codigo, { x: 3, y: 3 });
     expect(
       (
         await herramienta(campania, "atacar", {

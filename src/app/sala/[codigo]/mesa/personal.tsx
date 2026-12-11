@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
-import { Heart, Shield, Sparkles } from "lucide-react";
+import { Crosshair, Heart, Shield, Sparkles, Sword } from "lucide-react";
 import type { Mesa } from "@/modulos/dm";
 import type { Hoja, ResultadoTirada } from "@/modulos/personajes";
 import {
@@ -16,6 +16,7 @@ import {
 import { D20 } from "../dado";
 import { tirarAccion, tomarPocionAccion } from "../ficha/acciones";
 import { hablarAccion } from "./acciones";
+import { leerAtaque } from "./ataques";
 import { colorVida } from "./adornos";
 import { BotonHablar } from "./voz";
 
@@ -33,10 +34,13 @@ export function PanelPersonal({
   hoja: h,
   sugerencias,
   usarIdea,
+  enCombate,
   children,
 }: {
   codigo: string;
   hoja: Hoja | null;
+  /** En combate la hoja abre en Ataques. */
+  enCombate: boolean;
   sugerencias: Mesa["sugerencias"];
   /** Lleva la idea al cuadro de Hablar (que en el celu está en la Historia). */
   usarIdea: (texto: string) => void;
@@ -89,8 +93,7 @@ export function PanelPersonal({
           </div>
           <span className={pildora} title="Clase de armadura: lo difícil que es pegarte">
             <Shield aria-hidden className="size-4" />
-            <span className="sr-only">Armadura</span>
-            <b>{h.ca}</b>
+            <b>{h.ca}</b> CA
           </span>
           <span className={pildora} title="Iniciativa: se suma al tirar quién actúa primero en combate">
             Ini <b>{signo(h.calculo.iniciativa)}</b>
@@ -135,15 +138,21 @@ export function PanelPersonal({
             ))}
           </section>
         )}
-        <TuHoja hoja={h} sala={codigo} />
+        <TuHoja hoja={h} sala={codigo} enCombate={enCombate} />
       </div>
     </>
   );
 }
 
-function TuHoja({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
+function TuHoja({ hoja: h, sala, enCombate }: { hoja: Hoja; sala: string; enCombate: boolean }) {
   const router = useRouter();
-  const [pestania, setPestania] = useState<(typeof PESTANIAS)[number]>("Habilidades");
+  const [pestania, setPestania] = useState<(typeof PESTANIAS)[number]>(enCombate ? "Ataques" : "Habilidades");
+  // Cuando arranca (o termina) un combate, la hoja salta a lo que sirve; después elegís vos.
+  const [combateVisto, setCombateVisto] = useState(enCombate);
+  if (enCombate !== combateVisto) {
+    setCombateVisto(enCombate);
+    setPestania(enCombate ? "Ataques" : "Habilidades");
+  }
   const [tirada, setTirada] = useState<ResultadoTirada | null>(null);
   // Cuenta las tiradas: cada una monta un dado nuevo, que vuelve a rodar aunque salga lo mismo.
   const [vez, setVez] = useState(0);
@@ -201,7 +210,7 @@ function TuHoja({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
             onClick={() => setPestania(p)}
             className={`min-h-9 flex-1 cursor-pointer rounded-lg px-3 text-sm font-bold transition-colors ${
               pestania === p
-                ? "border border-linea bg-white/80 text-tinta shadow-sm"
+                ? "bg-cuero-oscuro text-sobre-lacre shadow-sm"
                 : "text-tinta-suave hover:bg-papel hover:text-tinta"
             }`}
           >
@@ -262,7 +271,45 @@ function TuHoja({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
       )}
       {pestania === "Ataques" && (
         <>
-          {lista(h.ataques, "No tenés ataques anotados.")}
+          {h.ataques.length ? (
+            <ul className="flex flex-col gap-1.5 text-sm">
+              {h.ataques.map((linea) => {
+                const a = leerAtaque(linea);
+                if (!a)
+                  return (
+                    <li key={linea} className="rounded-lg bg-papel-2 px-3 py-2">
+                      {linea}
+                    </li>
+                  );
+                const Icono = a.tipo === "Distancia" ? Crosshair : Sword;
+                return (
+                  <li key={linea} className="rounded-xl border border-linea bg-papel-2 px-3 py-2 shadow-sm">
+                    <p className="flex items-center gap-1.5">
+                      <Icono aria-hidden className="size-4 text-cuero" />
+                      <b>{a.nombre}</b>
+                      <span className="text-tinta-suave">· {a.tipo}</span>
+                    </p>
+                    <dl className="mt-1 grid grid-cols-[auto_1fr_auto] gap-x-3 text-xs text-tinta-suave">
+                      <div>
+                        <dt className="inline">Ataque: </dt>
+                        <dd className="inline font-bold text-tinta">{a.ataque}</dd>
+                      </div>
+                      <div>
+                        <dt className="inline">Daño: </dt>
+                        <dd className="inline font-bold text-tinta">{a.danio}</dd>
+                      </div>
+                      <div>
+                        <dt className="inline">Alcance: </dt>
+                        <dd className="inline font-bold text-tinta">{a.alcance}</dd>
+                      </div>
+                    </dl>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="text-sm text-tinta-suave">No tenés ataques anotados.</p>
+          )}
           {h.conjuros.length > 0 && (
             <>
               <h3 className="font-titulo text-lg font-bold">Conjuros</h3>

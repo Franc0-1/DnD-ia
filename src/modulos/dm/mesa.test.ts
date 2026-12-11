@@ -5,7 +5,15 @@ import { db } from "@/modulos/db";
 import { crearLlmFalso, respuestaHerramientas, respuestaTexto, type Llm } from "@/modulos/ia";
 import { guardarPersonaje, type Borrador } from "@/modulos/personajes";
 import { guardarBibliaDePrueba } from "./biblia-prueba";
-import { enviarMensaje, procesarMesa, proponerVotacion, verCronica, verMesa, votar } from "./index";
+import {
+  enviarMensaje,
+  procesarMesa,
+  proponerVotacion,
+  reintentarTurno,
+  verCronica,
+  verMesa,
+  votar,
+} from "./index";
 
 const ficha = (nombre: string): Borrador => ({
   nombre,
@@ -316,6 +324,22 @@ describe.skipIf(!process.env.DATABASE_URL)("mesa: un turno a la vez (base real)"
     await enviarMensaje(jugadores[0]!, codigo, "Abro la puerta otra vez");
     await procesarMesa(crearLlmFalso([respuestaTexto("Se abre.")]).llm, campania, opciones);
     expect(await turnos()).toEqual(["fallido", "terminado"]);
+  });
+
+  it("Reintentar después de que el DM se trabó vuelve a mandar lo mismo, sin escribirlo de nuevo", async () => {
+    await enviarMensaje(jugadores[0]!, codigo, "Abro la puerta");
+    await procesarMesa(crearLlmFalso([]).llm, campania, opciones);
+    expect((await publicados()).map((m) => m.autor_tipo)).toEqual(["sistema"]);
+
+    await expect(reintentarTurno(crypto.randomUUID(), codigo)).rejects.toThrow(/personaje/);
+    await reintentarTurno(jugadores[1]!, codigo);
+    expect(await publicados()).toEqual([]); // el aviso se fue
+    const { llm, peticiones } = crearLlmFalso([respuestaTexto("Se abre.")]);
+    await procesarMesa(llm, campania, opciones);
+    expect(JSON.stringify(peticiones[0])).toContain("Abro la puerta");
+    expect((await publicados()).map((m) => m.contenido)).toEqual(["Se abre."]);
+    // Si la mesa ya siguió, no hay nada que reintentar.
+    await expect(reintentarTurno(jugadores[0]!, codigo)).rejects.toThrow(/ya siguió/);
   });
 
   it("sin personaje no se le puede hablar al DM", async () => {

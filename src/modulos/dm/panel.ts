@@ -60,6 +60,8 @@ export interface Mesa {
     miTurno: boolean;
     /** Pies de movimiento que le quedan a quien tiene el turno. */
     restantes: number;
+    /** Pies que ya se movió quien tiene el turno. */
+    movido: number;
     ancho: number;
     alto: number;
     /**
@@ -352,6 +354,7 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
       turnoDe: combate.turnoDe,
       miTurno: combate.participantes.some((p) => p.actual && p.personajeId === c.personaje_id),
       restantes: combate.restantes,
+      movido: combate.movido,
       ancho: combate.ancho,
       alto: combate.alto,
       ...conNiebla(combate, c.personaje_id),

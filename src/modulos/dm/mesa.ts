@@ -37,6 +37,30 @@ export async function enviarMensaje(
 }
 
 /**
+ * «Reintentar» después de «El DM se trabó»: los mensajes de ese turno vuelven a la fila (sin escribirlos de
+ * nuevo) y se borra el aviso. Solo si lo último de la mesa sigue siendo ese aviso: si la charla siguió, no.
+ * Devuelve la campaña, para correr el DM.
+ */
+export async function reintentarTurno(perfilId: string, codigoSala: string): Promise<string> {
+  return db().begin(async (tx) => {
+    const [p] = await tx`select p.campania_id from personaje p join campania c on c.id = p.campania_id
+      where c.codigo_sala = ${codigoSala} and c.deleted_at is null and c.estado = 'activa'
+        and p.perfil_id = ${perfilId} and p.estado <> 'muerto'`;
+    if (!p) throw new ErrorSala("Para reintentar necesitás un personaje en esta sala.");
+    const [ultimo] = await tx`select m.turno_id, m.autor_tipo, t.estado from mensaje m
+      left join turno t on t.id = m.turno_id
+      where m.campania_id = ${p.campania_id} order by m.created_at desc limit 1 for update of m`;
+    if (ultimo?.autor_tipo !== "sistema" || ultimo.estado !== "fallido")
+      throw new ErrorSala("La mesa ya siguió: escribí de nuevo lo que querías hacer.");
+    await tx`delete from mensaje where turno_id = ${ultimo.turno_id} and autor_tipo = 'sistema'`;
+    const r = await tx`update mensaje set turno_id = null
+      where turno_id = ${ultimo.turno_id} and autor_tipo = 'jugador'`;
+    if (r.count === 0) throw new ErrorSala("No quedó nada para reintentar: escribí de nuevo.");
+    return p.campania_id as string;
+  });
+}
+
+/**
  * Procesa los mensajes pendientes de la mesa, un turno a la vez por campaña.
  * Todos los que reciben un mensaje la llaman; solo quien consigue el turno (índice único) trabaja,
  * espera la ventana para juntar a los que hablan casi a la vez, y repite mientras queden mensajes.
