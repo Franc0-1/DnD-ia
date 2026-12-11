@@ -3,6 +3,7 @@
 import { after } from "next/server";
 import { codigoSala, ErrorSala } from "@/modulos/campania";
 import { idJugador } from "@/modulos/db";
+import { ErrorImportacion, tirarDadoLibre } from "@/modulos/personajes";
 import { z } from "zod";
 import {
   comprar,
@@ -156,6 +157,23 @@ export async function moverAccion(codigo: string, x: unknown, y: unknown): Promi
     return { ok: true };
   } catch (e) {
     if (e instanceof ErrorSala) return { ok: false, error: e.message };
+    throw e;
+  }
+}
+
+/** Un dado suelto (d4 a d20): lo tira el servidor y lo ven todos en la mesa. */
+export async function tirarDadoAccion(
+  codigo: string,
+  caras: unknown,
+): Promise<{ ok: true; total: number } | { ok: false; error: string }> {
+  const sala = codigoSala.safeParse(codigo);
+  if (!sala.success || typeof caras !== "number") return { ok: false, error: "Ese dado no existe." };
+  const id = await idJugador();
+  if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
+  try {
+    return { ok: true, total: await tirarDadoLibre(id, sala.data, caras) };
+  } catch (e) {
+    if (e instanceof ErrorImportacion) return { ok: false, error: e.message };
     throw e;
   }
 }

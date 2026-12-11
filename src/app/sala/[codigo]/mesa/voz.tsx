@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { AudioLines, Mic, Volume2 } from "lucide-react";
 import type { Mesa } from "@/modulos/dm";
-import { callar, decir, hayVoz, leer } from "../voz";
+import { callar, decir, hayVoz, leer, unirDictado } from "../voz";
 
 // ——— Botón Hablar: voz a texto con el reconocimiento del navegador (Chrome y Edge; gratis) ———
 
@@ -14,6 +14,7 @@ interface Reconocedor {
   interimResults: boolean;
   start(): void;
   stop(): void;
+  abort(): void;
   onresult: ((e: { results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
   onerror: ((e: { error: string }) => void) | null;
   onend: (() => void) | null;
@@ -34,6 +35,8 @@ const reconocedor = (): ConstructorReconocedor | undefined =>
 
 const nada = () => () => {};
 const MANTENER_MS = 400; // apretar más que esto es "mantener"; menos, "tocar para empezar y terminar"
+const CIERRE_MS = 2500; // si al soltar el navegador no avisa que terminó (pasa en el celu), se cierra igual
+const MAXIMO_MS = 60_000; // nadie dicta más de un minuto: si quedó escuchando, se corta solo
 
 const ERRORES: Record<string, string> = {
   "not-allowed":
@@ -84,11 +87,12 @@ export function BotonHablar({
   const [error, setError] = useState<string | null>(null);
   const activo = useRef<Reconocedor | null>(null);
   const desde = useRef(0);
+  const cerrar = useRef<(() => void) | null>(null); // termina a mano si el navegador no avisa
   // Si el servicio de Google falla, se ofrece bajar el español para dictar en el aparato.
   const [paraBajar, setParaBajar] = useState<string | null>(null);
   const [bajando, setBajando] = useState(false);
 
-  useEffect(() => () => activo.current?.stop(), []);
+  useEffect(() => () => activo.current?.abort(), []);
 
   if (!soportado)
     return (
@@ -106,11 +110,20 @@ export function BotonHablar({
     r.continuous = true;
     r.interimResults = true;
     let dicho = "";
+    let cerrado = false;
+    let espera: ReturnType<typeof setTimeout> | undefined;
+    const fin = () => {
+      if (cerrado) return;
+      cerrado = true;
+      clearTimeout(tope);
+      clearTimeout(espera);
+      activo.current = null;
+      cerrar.current = null;
+      setEscuchando(false);
+      if (dicho) alTerminar(dicho);
+    };
     r.onresult = (e) => {
-      dicho = Array.from(e.results, (x) => x[0].transcript)
-        .join(" ")
-        .replace(/\s+/g, " ")
-        .trim();
+      dicho = unirDictado(Array.from(e.results, (x) => x[0].transcript));
       alOir(dicho);
     };
     r.onerror = (e) => {
@@ -129,20 +142,30 @@ export function BotonHablar({
         } else setParaBajar(d.lang);
       });
     };
-    r.onend = () => {
-      activo.current = null;
-      setEscuchando(false);
-      if (dicho) alTerminar(dicho);
+    r.onend = fin;
+    // Al soltar: se pide terminar y, si en un rato el navegador no avisa, se corta y se manda lo que haya.
+    cerrar.current = () => {
+      clearTimeout(espera);
+      espera = setTimeout(() => {
+        r.abort();
+        fin();
+      }, CIERRE_MS);
+      r.stop();
     };
     callar(); // que el micrófono no escuche al DM
     setError(null);
-    r.start();
+    try {
+      r.start();
+    } catch {
+      return setError("No se pudo prender el micrófono. Tocá Hablar de nuevo.");
+    }
+    const tope = setTimeout(() => cerrar.current?.(), MAXIMO_MS);
     activo.current = r;
     desde.current = Date.now();
     setEscuchando(true);
   }
 
-  const terminar = () => activo.current?.stop();
+  const terminar = () => cerrar.current?.();
 
   async function bajar(lang: string) {
     setBajando(true);
@@ -167,6 +190,8 @@ export function BotonHablar({
           else empezar();
         }}
         onPointerUp={() => escuchando && Date.now() - desde.current > MANTENER_MS && terminar()}
+        // En el celu el sistema a veces se queda con el dedo (un aviso, el permiso del micrófono): cuenta como soltar.
+        onPointerCancel={() => escuchando && Date.now() - desde.current > MANTENER_MS && terminar()}
         onKeyDown={(e) => {
           if (e.key !== "Enter" && e.key !== " ") return;
           e.preventDefault();

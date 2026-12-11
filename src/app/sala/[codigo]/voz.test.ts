@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { enFrases, guion, partirEnVoces, vocesEnCastellano, vozDe } from "./voz";
+import { enFrases, guion, partirEnVoces, unirDictado, vocesEnCastellano, vozDe } from "./voz";
 
 const VOCES = [
   { name: "English", lang: "en-US" },
@@ -57,5 +57,19 @@ El viento sopla. Afuera llueve.`;
       ["Brenna", "Pasen."],
     ]);
     expect(g[0]!.voz?.lang).toBe("es-AR");
+  });
+});
+
+describe("unirDictado", () => {
+  it("en la compu junta los pedazos", () => {
+    expect(unirDictado(["Me acerco", " a la tabernera", "y le pregunto"])).toBe(
+      "Me acerco a la tabernera y le pregunto",
+    );
+  });
+  it("en el celu no repite lo que cada resultado vuelve a traer", () => {
+    expect(unirDictado(["me acerco", "me acerco a la", "Me acerco a la tabernera"])).toBe(
+      "Me acerco a la tabernera",
+    );
+    expect(unirDictado(["miro el muelle", "miro el muelle"])).toBe("miro el muelle");
   });
 });

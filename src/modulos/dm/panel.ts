@@ -48,7 +48,8 @@ export interface Mesa {
   mundo: MapaMundo | null;
   /** De la más nueva a la más vieja. */
   /** `dado`: el d20 que salió, para animarlo (solo en las tiradas de d20). */
-  tiradas: { id: string; texto: string; exito: boolean | null; dado?: number | null }[];
+  /** `caras`: si es un dado suelto que no es un d20 (para dibujarlo como tal). */
+  tiradas: { id: string; texto: string; exito: boolean | null; dado?: number | null; caras?: number }[];
   /** El DM está procesando un turno. */
   pensando: boolean;
   /** Sin los PV exactos de los enemigos: los jugadores ven solo "herido", "muy herido". */
@@ -135,10 +136,17 @@ export function describirEvento(
   tipo: string,
   actor: string | null,
   d: Datos,
-): { texto: string; exito: boolean | null; dado?: number | null } | null {
+): { texto: string; exito: boolean | null; dado?: number | null; caras?: number } | null {
   const r: Datos = d.resultado ?? {};
   switch (tipo) {
     case "tirada":
+      if (d.libre)
+        return {
+          texto: `${actor} tiró un d${d.caras}: ${d.total}`,
+          exito: null,
+          dado: d.total,
+          caras: d.caras,
+        };
       return {
         texto: d.inspiracion
           ? `${actor} tiró ${d.nombre}: ${d.total} (dados ${d.d20.join(" y ")}, ${signo(d.bono)}) · con inspiración`

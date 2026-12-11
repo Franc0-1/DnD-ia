@@ -2,6 +2,7 @@ import { db } from "@/modulos/db";
 import {
   ATRIBUTOS,
   bonoCompetencia,
+  entero,
   calcularFicha,
   esAtributo,
   esHabilidad,
@@ -233,4 +234,26 @@ export async function tirarDesdeHoja(
   await db()`insert into evento (campania_id, tipo, actor, datos) values (${p.campania_id}, 'tirada', ${p.id},
     ${db().json({ que, nombre, bono, d20: tirada.d20, natural: tirada.natural, total: tirada.total, inspiracion: conInspiracion })})`;
   return { nombre, bono, desglose, tirada };
+}
+
+/** Los dados que se pueden tirar sueltos, desde el panel. */
+export const DADOS_LIBRES = [20, 12, 10, 8, 6, 4] as const;
+
+/**
+ * Un dado suelto (un d6 para el daño, un d4…), tirado en el servidor y anotado en la campaña: lo ven todos,
+ * como cualquier tirada. Sin bonos: lo que salió.
+ */
+export async function tirarDadoLibre(
+  perfilId: string,
+  codigoSala: string,
+  caras: number,
+  rng: Rng = rngDelSistema,
+): Promise<number> {
+  if (!(DADOS_LIBRES as readonly number[]).includes(caras)) throw new ErrorImportacion("Ese dado no existe.");
+  const p = await filaPersonaje(perfilId, codigoSala);
+  if (!p) throw new ErrorImportacion("Todavía no tenés personaje en esta sala.");
+  const total = entero(rng, 1, caras);
+  await db()`insert into evento (campania_id, tipo, actor, datos) values (${p.campania_id}, 'tirada', ${p.id},
+    ${db().json({ libre: true, caras, total })})`;
+  return total;
 }

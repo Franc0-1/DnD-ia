@@ -3,7 +3,14 @@ import { afterAll, describe, expect, it } from "vitest";
 import { crearSala, guardarPerfil } from "@/modulos/campania";
 import { db } from "@/modulos/db";
 import { crearRng } from "@/modulos/reglas";
-import { ErrorImportacion, guardarPersonaje, tirarDesdeHoja, verHoja, type Borrador } from "./index";
+import {
+  ErrorImportacion,
+  guardarPersonaje,
+  tirarDadoLibre,
+  tirarDesdeHoja,
+  verHoja,
+  type Borrador,
+} from "./index";
 
 const franco: Borrador = {
   nombre: "Franco",
@@ -117,5 +124,15 @@ describe.skipIf(!process.env.DATABASE_URL)("guardar personaje (base real)", () =
     expect(ventaja.tirada.d20).toHaveLength(2);
     expect(ventaja.tirada.natural).toBe(Math.max(...ventaja.tirada.d20));
     expect((await verHoja(ana, salaDeAna))!.inspiracion).toBe(false);
+
+    // Un dado suelto: del 1 a sus caras, anotado para la mesa; solo los que existen y con personaje.
+    const d6 = await tirarDadoLibre(ana, salaDeAna, 6, crearRng(3));
+    expect(d6).toBeGreaterThanOrEqual(1);
+    expect(d6).toBeLessThanOrEqual(6);
+    const [libre] = await db()`select e.datos from evento e join campania c on c.id = e.campania_id
+      where c.codigo_sala = ${salaDeAna} and e.datos->>'libre' = 'true'`;
+    expect(libre!.datos).toEqual({ libre: true, caras: 6, total: d6 });
+    await expect(tirarDadoLibre(ana, salaDeAna, 7)).rejects.toThrow(/no existe/);
+    await expect(tirarDadoLibre(ajeno, salaDeAna, 6)).rejects.toThrow(ErrorImportacion);
   });
 });

@@ -6,6 +6,8 @@ export { guardarPersonaje } from "./guardar";
 export {
   bonoDeTirada,
   fichaDesdeFila,
+  DADOS_LIBRES,
+  tirarDadoLibre,
   tirarDesdeHoja,
   verHoja,
   type Hoja,

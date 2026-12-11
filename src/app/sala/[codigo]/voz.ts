@@ -133,3 +133,19 @@ export function callar() {
 }
 export const hayVoz = () =>
   typeof window !== "undefined" && ("speechSynthesis" in window || "Audio" in window);
+
+/**
+ * Lo dictado, a partir de los resultados del reconocedor. En la compu cada resultado es un pedazo nuevo; en el
+ * celu (Chrome de Android, Safari) cada uno repite lo anterior y agrega: si empieza igual que lo juntado, lo
+ * reemplaza en vez de sumarlo, para no mandar «hola hola cómo hola cómo estás».
+ */
+export function unirDictado(pedazos: readonly string[]): string {
+  let dicho = "";
+  for (const p of pedazos) {
+    const t = p.replace(/\s+/g, " ").trim();
+    if (!t) continue;
+    if (t.toLowerCase().startsWith(dicho.toLowerCase())) dicho = t;
+    else if (!dicho.toLowerCase().endsWith(t.toLowerCase())) dicho = `${dicho} ${t}`;
+  }
+  return dicho;
+}

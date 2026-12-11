@@ -26,21 +26,22 @@ const PESTANIAS = ["Habilidades", "Ataques", "Inventario"] as const;
 
 /**
  * Tu panel al lado de la mesa (maqueta B): arriba tus PV, CA e iniciativa; en el medio lo que te toca
- * (`children`: tiradas pedidas, secretos, tiendas), ideas y tu hoja en pestañas; abajo, fijo, Hablar.
+ * (`children`: secretos, tiendas), ideas y tu hoja en pestañas. Hablar va aparte (`FormularioHablar`).
  */
 export function PanelPersonal({
   codigo,
   hoja: h,
   sugerencias,
+  usarIdea,
   children,
 }: {
   codigo: string;
   hoja: Hoja | null;
   sugerencias: Mesa["sugerencias"];
+  /** Lleva la idea al cuadro de Hablar (que en el celu está en la Historia). */
+  usarIdea: (texto: string) => void;
   children: ReactNode;
 }) {
-  const [texto, setTexto] = useState("");
-
   if (!h)
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
@@ -125,10 +126,7 @@ export function PanelPersonal({
               <button
                 key={s.texto}
                 type="button"
-                onClick={() => {
-                  setTexto(s.texto);
-                  document.getElementById("hablar")?.focus();
-                }}
+                onClick={() => usarIdea(s.texto)}
                 className="min-h-11 cursor-pointer rounded-lg border border-linea bg-papel-2 px-3 py-2 text-left text-sm transition-colors hover:border-lacre"
               >
                 {s.texto}
@@ -139,8 +137,6 @@ export function PanelPersonal({
         )}
         <TuHoja hoja={h} sala={codigo} />
       </div>
-
-      <FormularioHablar codigo={codigo} texto={texto} setTexto={setTexto} />
     </>
   );
 }
@@ -311,7 +307,8 @@ function TuHoja({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
   );
 }
 
-function FormularioHablar({
+/** Hablar con el DM: escrito o con la voz. Siempre a la vista, abajo de lo que tiene scroll. */
+export function FormularioHablar({
   codigo,
   texto,
   setTexto,
@@ -346,7 +343,7 @@ function FormularioHablar({
   return (
     // Siempre a la vista: lo de arriba tiene su propio scroll.
     <form
-      className="flex flex-none flex-col gap-2 border-t border-linea bg-papel px-4 pt-3 pb-3"
+      className="flex flex-col gap-2"
       onSubmit={(e) => {
         e.preventDefault();
         enviar();

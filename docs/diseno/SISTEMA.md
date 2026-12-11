@@ -45,7 +45,7 @@ En la compu, desde 1280 px, hay tres columnas:
 - **El costado.** Tiene el mapa (marco de pergamino, tonos gastados, rosa de los vientos y un botón para verlo grande), el grupo con sus retratos y el botón «Proponer votación». En combate con grilla, la grilla reemplaza al mapa y la columna se ensancha. Al pie hay botones que abren ventanas: Voz del DM, Personajes, Facciones y Tiradas.
 - **Tu panel.** Es el celular de la maqueta. Arriba van los PV, la CA y la iniciativa. Abajo, siempre a la vista, «¿Qué hace tu personaje?» con Hablar. Lo del medio (tiradas pedidas, secretos, ideas, habilidades, ataques e inventario) tiene su propio scroll.
 
-En el celu y la tablet se ve una cosa por vez, con las pestañas «Tu personaje», «Historia» y «La mesa».
+En el celu y la tablet (menos de 1280 px) se ve una cosa por vez, con una barra de cuero abajo: Historia, Mapa, Ficha, Grupo y Dados (ícono y nombre, la activa en dorado). Hablar va al pie de la Historia, como un chat, con los dados sueltos debajo; en la compu va al pie de tu panel. Arriba, en vez de los enlaces, una flecha para volver y «Mesa: nombre de la campaña».
 
 ## Reglas
 
