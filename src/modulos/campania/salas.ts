@@ -6,6 +6,8 @@ export interface Sala {
   nombre: string;
   codigo: string;
   modoMuerte: "suave" | "reglas";
+  /** Cerrada a gente nueva: los que ya son miembros siguen entrando. */
+  cerrada: boolean;
   miembros: {
     id: string;
     nombre: string;
@@ -47,9 +49,12 @@ export async function crearSala(a: { perfilId: string; nombre: string; modoMuert
 
 /** Suma al jugador a la sala (si ya estaba, no pasa nada). */
 export async function unirseASala(perfilId: string, codigo: string) {
-  const [c] = await db()`select id from campania
+  const [c] = await db()`select id, cerrada and not exists (select 1 from miembro
+      where campania_id = campania.id and perfil_id = ${perfilId}) as cerrada from campania
     where codigo_sala = ${codigo} and deleted_at is null and estado <> 'terminada'`;
   if (!c) throw new ErrorSala("No hay ninguna sala abierta con ese código.");
+  if (c.cerrada)
+    throw new ErrorSala("La sala está cerrada a gente nueva: pedile a quien la creó que la abra.");
   await db()`insert into miembro (campania_id, perfil_id) values (${c.id}, ${perfilId})
     on conflict do nothing`;
 }
@@ -57,7 +62,7 @@ export async function unirseASala(perfilId: string, codigo: string) {
 /** La sala con sus miembros, o null si no existe o el jugador no es miembro. */
 export async function verSala(perfilId: string, codigo: string): Promise<Sala | null> {
   const filas = await db()`
-    select c.id, c.nombre, c.codigo_sala, c.modo_muerte, p.id as perfil_id, p.nombre as perfil_nombre, m.rol,
+    select c.id, c.nombre, c.codigo_sala, c.modo_muerte, c.cerrada, p.id as perfil_id, p.nombre as perfil_nombre, m.rol,
       pj.nombre as pj_nombre, pj.clase as pj_clase, pj.nivel as pj_nivel
     from campania c
     join miembro m on m.campania_id = c.id
@@ -73,6 +78,7 @@ export async function verSala(perfilId: string, codigo: string): Promise<Sala | 
     nombre: primera.nombre,
     codigo: primera.codigo_sala,
     modoMuerte: primera.modo_muerte,
+    cerrada: primera.cerrada,
     miembros: filas.map((f) => ({
       id: f.perfil_id,
       nombre: f.perfil_nombre,
@@ -123,13 +129,15 @@ export async function misCampanias(perfilId: string): Promise<CampaniaGuardada[]
 export async function gestionarCampania(
   perfilId: string,
   codigoSala: string,
-  accion: "archivar" | "reactivar" | "borrar",
+  accion: "archivar" | "reactivar" | "borrar" | "cerrar" | "abrir",
 ) {
-  const r =
+  const cambio =
     accion === "borrar"
-      ? await db()`update campania set deleted_at = now(), updated_at = now()
-          where codigo_sala = ${codigoSala} and duenio_id = ${perfilId} and deleted_at is null`
-      : await db()`update campania set estado = ${accion === "archivar" ? "pausada" : "activa"}, updated_at = now()
-          where codigo_sala = ${codigoSala} and duenio_id = ${perfilId} and deleted_at is null`;
-  if (r.count === 0) throw new ErrorSala("Solo quien creó la campaña puede archivarla o borrarla.");
+      ? { deleted_at: new Date() }
+      : accion === "cerrar" || accion === "abrir"
+        ? { cerrada: accion === "cerrar" }
+        : { estado: accion === "archivar" ? "pausada" : "activa" };
+  const r = await db()`update campania set ${db()({ ...cambio, updated_at: new Date() })}
+    where codigo_sala = ${codigoSala} and duenio_id = ${perfilId} and deleted_at is null`;
+  if (r.count === 0) throw new ErrorSala("Solo quien creó la campaña puede cambiarla.");
 }

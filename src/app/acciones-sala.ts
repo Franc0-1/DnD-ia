@@ -15,7 +15,7 @@ import {
 } from "@/modulos/campania";
 import { entrarComoJugador, idJugador } from "@/modulos/db";
 import { revalidatePath } from "next/cache";
-import { llmDelDm, prepararMundo } from "@/modulos/dm";
+import { expulsarJugador, llmDelDm, prepararMundo, procesarMesa } from "@/modulos/dm";
 
 export type EstadoFormulario = { error: string } | null;
 
@@ -66,10 +66,10 @@ export async function unirseAccion(_anterior: EstadoFormulario, form: FormData):
   redirect(`/sala/${datos.data.codigo}`);
 }
 
-/** Archivar, reactivar o borrar una campaña desde el inicio (solo quien la creó). */
+/** Archivar, reactivar, borrar, cerrar o abrir una campaña (solo quien la creó). */
 export async function gestionarCampaniaAccion(codigo: unknown, accion: unknown): Promise<EstadoFormulario> {
   const sala = codigoSala.safeParse(codigo);
-  const que = z.enum(["archivar", "reactivar", "borrar"]).safeParse(accion);
+  const que = z.enum(["archivar", "reactivar", "borrar", "cerrar", "abrir"]).safeParse(accion);
   if (!sala.success || !que.success) return { error: "No se pudo cambiar la campaña." };
   const id = await idJugador();
   if (!id) return { error: "Tu sesión se cerró: volvé a entrar." };
@@ -80,5 +80,27 @@ export async function gestionarCampaniaAccion(codigo: unknown, accion: unknown):
     throw e;
   }
   revalidatePath("/");
+  revalidatePath(`/sala/${sala.data}`);
+  return null;
+}
+
+/** Quien creó la sala saca a un jugador (y su personaje). */
+export async function expulsarAccion(codigo: unknown, perfilId: unknown): Promise<EstadoFormulario> {
+  const sala = codigoSala.safeParse(codigo);
+  const quien = z.uuid().safeParse(perfilId);
+  if (!sala.success || !quien.success) return { error: "No se pudo sacar a ese jugador." };
+  const id = await idJugador();
+  if (!id) return { error: "Tu sesión se cerró: volvé a entrar." };
+  try {
+    const r = await expulsarJugador(id, sala.data, quien.data);
+    if (r.despertarDm)
+      after(() =>
+        procesarMesa(llmDelDm(), r.campaniaId).catch((e) => console.error("Falló la mesa del DM", e)),
+      );
+  } catch (e) {
+    if (e instanceof ErrorSala) return { error: e.message };
+    throw e;
+  }
+  revalidatePath(`/sala/${sala.data}`);
   return null;
 }

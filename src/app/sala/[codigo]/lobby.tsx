@@ -1,8 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState, useTransition } from "react";
 import type { Sala } from "@/modulos/campania";
+import { expulsarAccion, gestionarCampaniaAccion } from "../../acciones-sala";
 import { abrirCanalSala } from "./canal";
 
 type Miembro = Sala["miembros"][number];
@@ -12,6 +14,23 @@ export function Lobby({ sala, yo }: { sala: Sala; yo: Miembro }) {
   const [conectados, setConectados] = useState<Record<string, string>>({});
   const [estado, setEstado] = useState<"conectando" | "conectado" | "error">("conectando");
   const [copiado, setCopiado] = useState(false);
+  const router = useRouter();
+  const [enCurso, startTransition] = useTransition();
+  const [aSacar, setASacar] = useState<string | null>(null);
+  // Los que saqué pueden seguir con la página abierta: que no vuelvan a aparecer por la presencia.
+  const [sacados, setSacados] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const admin = yo.rol === "duenio";
+
+  function hacer(accion: () => Promise<{ error: string } | null>, alTerminar?: () => void) {
+    startTransition(async () => {
+      const r = await accion().catch(() => ({ error: "No hay conexión: probá de nuevo en un rato." }));
+      setError(r?.error ?? null);
+      if (!r) alTerminar?.();
+      setASacar(null);
+      router.refresh();
+    });
+  }
 
   useEffect(
     () =>
@@ -40,7 +59,7 @@ export function Lobby({ sala, yo }: { sala: Sala; yo: Miembro }) {
 
   // Los que se unieron después de abrir la página aparecen por la presencia.
   const nuevos: Miembro[] = Object.entries(conectados)
-    .filter(([id]) => !sala.miembros.some((m) => m.id === id))
+    .filter(([id]) => !sala.miembros.some((m) => m.id === id) && !sacados.includes(id))
     .map(([id, nombre]) => ({ id, nombre, rol: "jugador", personaje: null }));
   const jugadores = [...sala.miembros, ...nuevos];
   const enLinea = jugadores.filter((j) => j.id in conectados).length;
@@ -75,7 +94,31 @@ export function Lobby({ sala, yo }: { sala: Sala; yo: Miembro }) {
         >
           {copiado ? "¡Enlace copiado!" : "Copiar enlace"}
         </button>
+        {admin && (
+          <div className="flex w-full flex-wrap items-center gap-3 border-t border-linea pt-3">
+            <p className="text-sm text-tinta-suave">
+              {sala.cerrada
+                ? "Sala cerrada: nadie nuevo puede entrar con el código."
+                : "Cualquiera con el código puede entrar."}
+            </p>
+            <button
+              type="button"
+              disabled={enCurso}
+              onClick={() =>
+                hacer(() => gestionarCampaniaAccion(sala.codigo, sala.cerrada ? "abrir" : "cerrar"))
+              }
+              className="min-h-11 cursor-pointer rounded-xl border border-linea bg-papel-2 px-4 text-sm font-bold disabled:cursor-wait disabled:opacity-60"
+            >
+              {sala.cerrada ? "Abrir la sala" : "Cerrar la sala a gente nueva"}
+            </button>
+          </div>
+        )}
       </div>
+      {error && (
+        <p role="alert" className="text-lacre">
+          {error}
+        </p>
+      )}
 
       <div className="flex flex-col gap-3">
         <h2 className="font-titulo text-2xl font-bold" aria-live="polite">
@@ -89,7 +132,7 @@ export function Lobby({ sala, yo }: { sala: Sala; yo: Miembro }) {
             return (
               <li
                 key={j.id}
-                className="flex items-center gap-3 rounded-xl border border-linea bg-papel px-4 py-3"
+                className="flex flex-wrap items-center gap-3 rounded-xl border border-linea bg-papel px-4 py-3"
               >
                 <span
                   aria-hidden
@@ -112,6 +155,47 @@ export function Lobby({ sala, yo }: { sala: Sala; yo: Miembro }) {
                 <span className="ml-auto text-sm text-tinta-suave">
                   {presente ? "en la sala" : "no está"}
                 </span>
+                {admin && j.id !== yo.id && sala.miembros.some((m) => m.id === j.id) && (
+                  <span className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
+                    {aSacar === j.id ? (
+                      <>
+                        <span className="text-sm">
+                          {j.personaje ? `Se borra ${j.personaje.nombre}.` : "¿Seguro?"}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={enCurso}
+                          onClick={() =>
+                            hacer(
+                              () => expulsarAccion(sala.codigo, j.id),
+                              () => setSacados((s) => [...s, j.id]),
+                            )
+                          }
+                          className="min-h-11 cursor-pointer rounded-lg bg-lacre px-3 text-sm font-bold text-sobre-lacre disabled:cursor-wait disabled:opacity-60"
+                        >
+                          Sí, sacar a {j.nombre}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setASacar(null)}
+                          className="min-h-11 cursor-pointer rounded-lg border border-linea bg-papel-2 px-3 text-sm"
+                        >
+                          No
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={enCurso}
+                        onClick={() => setASacar(j.id)}
+                        aria-label={`Sacar a ${j.nombre} de la sala`}
+                        className="min-h-11 cursor-pointer rounded-lg border border-linea bg-papel-2 px-3 text-sm disabled:opacity-60"
+                      >
+                        Sacar
+                      </button>
+                    )}
+                  </span>
+                )}
               </li>
             );
           })}

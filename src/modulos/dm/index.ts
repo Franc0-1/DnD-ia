@@ -9,6 +9,7 @@ export { describirEvento, verMesa, type Mesa, type MensajeMesa } from "./panel";
 export { tirarPedida } from "./tiradas";
 export { deshacerMovimiento, moverMiFicha } from "./combate";
 export { proponerVotacion, votar } from "./votaciones";
+export { expulsarJugador } from "./expulsar";
 export { comprar, tomarPocion, vender } from "./tienda";
 export { verCronica, type Cronica } from "./cronica";
 export { llmDelDm } from "./ensayo";

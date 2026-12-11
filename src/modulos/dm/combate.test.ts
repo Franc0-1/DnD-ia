@@ -1,12 +1,21 @@
 // Contra la base local de Supabase (npx supabase start). Sin DATABASE_URL se saltea, como en CI.
 import type Anthropic from "@anthropic-ai/sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { crearSala, guardarPerfil, unirseASala } from "@/modulos/campania";
+import { crearSala, gestionarCampania, guardarPerfil, unirseASala } from "@/modulos/campania";
 import { db } from "@/modulos/db";
 import { guardarPersonaje, type Borrador } from "@/modulos/personajes";
 import { crearRng } from "@/modulos/reglas";
 import { pvAproximado, verCombate } from "./combate";
-import { deshacerMovimiento, ejecutarHerramienta, moverMiFicha, tirarPedida, verMesa } from "./index";
+import {
+  deshacerMovimiento,
+  ejecutarHerramienta,
+  expulsarJugador,
+  moverMiFicha,
+  proponerVotacion,
+  tirarPedida,
+  verMesa,
+  votar,
+} from "./index";
 
 describe("vida aproximada de los enemigos", () => {
   it("ileso, herido, muy herido y caído", () => {
@@ -447,5 +456,53 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
     expect(fin).toEqual({ resultado: "derrota" });
     const [p] = await db()`select estado from personaje where campania_id = ${campania}`;
     expect(p!.estado).toBe("inconsciente");
+  });
+
+  it("quien creó la sala saca a un jugador en su turno y con una votación esperándolo: la mesa sigue", async () => {
+    const [ana, beto, caro] = jugadores as [string, string, string];
+    const codigo = await crearSala({ perfilId: ana, nombre: "Se fue Beto", modoMuerte: "suave" });
+    salas.push(codigo);
+    for (const id of [beto, caro]) await unirseASala(id, codigo);
+    for (const [i, id] of [ana, beto, caro].entries()) await guardarPersonaje(id, codigo, ficha(NOMBRES[i]!));
+    const campania = await campaniaDe(codigo);
+    await herramienta(campania, "iniciar_combate", { enemigos: [{ monstruo: "Goblin" }] });
+    // Le toca a Beto.
+    const [pb] = await db()`select pa.id from participante pa join personaje p on p.id = pa.personaje_id
+      where p.nombre = 'Beto' and p.campania_id = ${campania}`;
+    const [co] = await db()`update combate set turno_idx = array_position(orden, ${pb!.id}::uuid) - 1
+      where campania_id = ${campania} returning orden, turno_idx`;
+    const siguiente = co!.orden[(co!.turno_idx + 1) % co!.orden.length];
+    await proponerVotacion(ana, codigo, "¿Seguimos?", ["Sí", "No"]);
+    await votar(ana, codigo, 0);
+    await votar(caro, codigo, 0);
+
+    await expect(expulsarJugador(caro, codigo, beto)).rejects.toThrow(/Solo quien creó/);
+    await expect(expulsarJugador(ana, codigo, ana)).rejects.toThrow(/vos/);
+    expect(await expulsarJugador(ana, codigo, beto)).toEqual({ campaniaId: campania, despertarDm: true });
+    await expect(expulsarJugador(ana, codigo, beto)).rejects.toThrow(/ya no está/);
+
+    expect(
+      await db()`select 1 from personaje where perfil_id = ${beto} and campania_id = ${campania}`,
+    ).toHaveLength(0);
+    const [despues] =
+      await db()`select orden, turno_idx from combate where campania_id = ${campania} and estado = 'activo'`;
+    expect(despues!.orden).toHaveLength(co!.orden.length - 1);
+    expect(despues!.orden[despues!.turno_idx]).toBe(siguiente);
+    expect((await verMesa(ana, codigo))!.combate!.participantes.map((p) => p.nombre)).not.toContain("Beto");
+    expect(await verMesa(beto, codigo)).toBeNull();
+    const avisos =
+      await db()`select contenido from mensaje where campania_id = ${campania} and autor_tipo = 'sistema'
+      and turno_id is null order by created_at`;
+    expect(avisos.map((a) => a.contenido)).toEqual([
+      expect.stringMatching(/^Beto \(Beto\) dejó la partida/),
+      expect.stringMatching(/Votación «¿Seguimos\?»: ganó «Sí» con 2 de 2/),
+    ]);
+
+    // Cerrada: el que se fue no vuelve a entrar, los que ya estaban sí.
+    await gestionarCampania(ana, codigo, "cerrar");
+    await expect(unirseASala(beto, codigo)).rejects.toThrow(/cerrada/);
+    await unirseASala(caro, codigo);
+    await gestionarCampania(ana, codigo, "abrir");
+    await unirseASala(beto, codigo);
   });
 });
