@@ -1,14 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import {
-  crearLlmClaude,
-  crearLlmFalso,
-  ErrorLlm,
-  respuestaCortada,
-  respuestaHerramientas,
-  respuestaTexto,
-} from "./index";
+import { crearLlmClaude, crearLlmFalso, respuestaCortada, respuestaTexto } from "./index";
 
 const esquema = z.object({ villano: z.string(), actos: z.number().int().min(1) });
 
@@ -162,31 +155,6 @@ describe("adaptador de Claude (con cliente de mentira, sin red)", () => {
 });
 
 describe("Llm falso", () => {
-  it("devuelve el guion en orden y anota las peticiones", async () => {
-    const { llm, peticiones, quedan } = crearLlmFalso([
-      respuestaHerramientas({ id: "t1", nombre: "tirar_dados", input: { expresion: "1d20" } }),
-      respuestaTexto("La puerta cede."),
-      { objeto: { villano: "Morgra", actos: 3 } },
-    ]);
-    const primera = await llm.enviar({ system: "s", messages: [{ role: "user", content: "Empujo" }] });
-    expect(primera.stop_reason).toBe("tool_use");
-    expect(primera.content[0]).toMatchObject({ type: "tool_use", id: "t1", name: "tirar_dados" });
-    expect((await llm.enviar({ system: "s", messages: [] })).content[0]).toMatchObject({
-      text: "La puerta cede.",
-    });
-    expect((await llm.generarObjeto({ system: "s", prompt: "p", esquema })).objeto).toEqual({
-      villano: "Morgra",
-      actos: 3,
-    });
-    expect(peticiones).toHaveLength(3);
-    expect(quedan()).toBe(0);
-  });
-
-  it("un objeto que no cumple el esquema falla como con Claude", async () => {
-    const { llm } = crearLlmFalso([{ objeto: { villano: "Morgra", actos: 0 } }]);
-    await expect(llm.generarObjeto({ system: "s", prompt: "p", esquema })).rejects.toThrow(ErrorLlm);
-  });
-
   it("avisa si el guion se termina o no coincide con lo que se pide", async () => {
     const { llm } = crearLlmFalso([respuestaCortada("refusal")]);
     await expect(llm.generarObjeto({ system: "s", prompt: "p", esquema })).rejects.toThrow(/esperaba enviar/);

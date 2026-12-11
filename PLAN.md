@@ -56,7 +56,7 @@ Botón **Hablar** en el panel: mantener apretado (walkie-talkie) o tocar para em
 
 1. **Primera versión jugable**: sala con código, crear personaje con IA, importar PDF, hojas de personaje, DM con herramientas, memoria, combate por iniciativa, sugerencias de acción.
 2. **Mundo vivo**: misiones personales (desde la historia del personaje), reputación con facciones, tienda y mercaderes, botín mágico aleatorio, inspiración por buen rol, mensajes secretos, votaciones, "Anteriormente en...", crónica de la campaña, varias campañas guardadas.
-3. **Mapa**: grilla generada con rot.js, fichas, movimiento validado, niebla de guerra, jefes con fases, puzzles y trampas, dados 3D (el servidor tira, la animación muestra), subida de nivel guiada.
+3. **Mapa**: grilla generada con nuestros dados con semilla (mazmorra, cueva, bosque, llano), vestida según el lugar, fichas, movimiento validado, niebla de guerra, jefes con fases, puzzles y trampas, dados animados en SVG (el servidor tira, la animación muestra), subida de nivel guiada.
 4. **Voz**: botón Hablar, voz del DM, voces distintas por PNJ, "Anteriormente en..." narrado.
 5. **Ambiente**: música y sonidos libres de derechos por estado (exploración/combate/jefe), imágenes de escenas.
 
@@ -69,7 +69,6 @@ Bot de Discord, IA que maneja al jugador ausente, premios de fin de sesión, lí
 - Costo real por sesión con Haiku.
 - Calidad narrativa de Haiku en español.
 - Voces en español disponibles en Edge.
-- Que la librería de dados 3D acepte un resultado forzado.
 - Decodificación de tildes al leer el PDF.
 - Formato de PDF de los demás jugadores.
 
