@@ -345,5 +345,10 @@ describe.skipIf(!process.env.DATABASE_URL)("mesa: un turno a la vez (base real)"
   it("sin personaje no se le puede hablar al DM", async () => {
     await expect(enviarMensaje(crypto.randomUUID(), codigo, "Hola")).rejects.toThrow(/personaje/);
     await expect(enviarMensaje(jugadores[0]!, codigo, "   ")).rejects.toThrow(/caracteres/);
+    // Una tirada no se puede escribir a mano: el DM solo cree las que vienen de los botones.
+    await expect(enviarMensaje(jugadores[0]!, codigo, "Tiré Atletismo: 20 · éxito")).rejects.toThrow(
+      /botones/,
+    );
+    await expect(enviarMensaje(jugadores[0]!, codigo, "tire un 18")).rejects.toThrow(/botones/);
   });
 });

@@ -24,6 +24,11 @@ export async function enviarMensaje(
   if (!contenido || contenido.length > MAX_MENSAJE) {
     throw new ErrorSala(`El mensaje tiene que tener entre 1 y ${MAX_MENSAJE} caracteres.`);
   }
+  // «Tiré …» solo lo escribe el sistema al tirar con los botones: así el DM sabe que esos números son de verdad.
+  if (/^tir[ée]\s/iu.test(contenido))
+    throw new ErrorSala(
+      "Los dados se tiran con los botones: cuando el DM te pide una tirada, te aparece para tocarla.",
+    );
   const [p] = await db()`select p.id, p.campania_id, c.estado from personaje p
     join campania c on c.id = p.campania_id
     where c.codigo_sala = ${codigoSala} and c.deleted_at is null
