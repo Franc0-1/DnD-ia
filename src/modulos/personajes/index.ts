@@ -15,7 +15,8 @@ export {
   type ResultadoTirada,
   type Tirable,
 } from "./hoja";
-export { prepararConjuros, subirDeNivel } from "./nivel";
+export { buscarConjuro } from "./conjuros";
+export { nombreDeConjuro, prepararConjuros, subirDeNivel } from "./nivel";
 export { ErrorImportacion, MAX_BYTES_PDF } from "./pdf";
 export {
   borradorDesdeEleccion,

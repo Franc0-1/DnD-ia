@@ -1,11 +1,15 @@
 import "server-only";
 import { z } from "zod";
-import { crearTrampa, PELIGROS, TRAMPAS, type Trampa } from "@/modulos/reglas";
+import { crearTrampa, PELIGROS, tirar, TRAMPAS, type Trampa } from "@/modulos/reglas";
+import { revisarFinDelCombate } from "./combate";
 import {
   bonoDe,
+  daniarPersonaje,
   ErrorHerramienta,
+  fallaSola,
   herramienta,
   nombrePersonaje,
+  modoPorRasgos,
   normalizar,
   pedirTirada,
   personaje,
@@ -78,8 +82,19 @@ export const HERRAMIENTAS_TRAMPAS = [
     async (c, e) => {
       const t = await trampaActiva(c, e.trampa);
       const tiran: string[] = [];
+      const fallanSolos: string[] = [];
       for (const nombre of new Set(e.personajes)) {
         const p = await personaje(c, nombre);
+        // El paralizado o aturdido no tira: falla y recibe todo el daño.
+        const porque = fallaSola(p, t.datos.salvacion);
+        if (porque) {
+          const r = await daniarPersonaje(c, p, Math.max(0, tirar(t.datos.danio, c.rng).total), t.datos.tipo);
+          const texto = `${p.nombre} no puede esquivar ${t.nombre} (${porque}): falla la salvación · ${r.danio} de daño ${t.datos.tipo}, ${r.vida.estado === "consciente" ? `le quedan ${r.vida.pv} de ${r.vida.pvMax} PV` : `queda ${r.vida.estado}`}`;
+          await c.tx`insert into evento (campania_id, tipo, actor, datos) values (${c.campaniaId}, 'tiro', ${p.id},
+            ${c.tx.json({ texto, exito: false })})`;
+          fallanSolos.push(texto);
+          continue;
+        }
         const { nombre: tirada, bono } = await bonoDe(c, p, {
           tipo: "salvacion",
           atributo: t.datos.salvacion,
@@ -89,7 +104,7 @@ export const HERRAMIENTAS_TRAMPAS = [
           nombre: tirada,
           bono,
           cd: t.datos.cd,
-          modo: "normal",
+          modo: modoPorRasgos(p, t.datos.salvacion, "normal", true),
           contra: t.nombre,
           danio: t.datos.danio,
           tipoDanio: t.datos.tipo,
@@ -97,7 +112,14 @@ export const HERRAMIENTAS_TRAMPAS = [
         tiran.push(p.nombre);
       }
       await c.tx`update trampa set estado = 'disparada', updated_at = now() where id = ${t.id}`;
-      return { trampa: t.nombre, pendiente: true, tiran };
+      const fin = fallanSolos.length > 0 && (await revisarFinDelCombate(c));
+      return {
+        trampa: t.nombre,
+        pendiente: tiran.length > 0,
+        tiran,
+        ...(fallanSolos.length && { fallan_solos: fallanSolos }),
+        ...(fin && { fin_del_combate: fin }),
+      };
     },
   ),
   herramienta(

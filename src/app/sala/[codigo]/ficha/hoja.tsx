@@ -9,6 +9,7 @@ import {
   NOMBRE_ATRIBUTO,
   NOMBRE_HABILIDAD,
   PARA_QUE_SIRVE,
+  textoCarga,
   textoMonedas,
   type Atributo,
   type Habilidad,
@@ -259,7 +260,16 @@ export function HojaPersonaje({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
           ["Ataques", h.ataques],
           ["Rasgos", h.subclase ? [`Subclase: ${h.subclase}`, ...h.rasgos] : h.rasgos],
           ["Conjuros", h.conjuros],
-          ["Lo que llevás", [`Monedas: ${textoMonedas(h.monedas)}`, ...h.lleva]],
+          [
+            "Lo que llevás",
+            [
+              `Monedas: ${textoMonedas(h.monedas)}`,
+              `Peso: ${textoCarga(h.carga).replace(/^carga /, "")}${
+                h.carga.sinPeso.length ? ` · sin contar ${h.carga.sinPeso.join(", ")}` : ""
+              }`,
+              ...h.lleva,
+            ],
+          ],
         ] as const
       ).map(
         ([titulo, lista]) =>

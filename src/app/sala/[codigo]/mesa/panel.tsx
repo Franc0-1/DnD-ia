@@ -4,7 +4,16 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import type { Mesa } from "@/modulos/dm";
-import { alcanzables, nombreCasilla, OBSTACULO, type Casilla, type TipoMapa } from "@/modulos/reglas";
+import {
+  alcanzables,
+  camino,
+  distanciaPies,
+  nombreCasilla,
+  OBSTACULO,
+  TERRENO_DIFICIL,
+  type Casilla,
+  type TipoMapa,
+} from "@/modulos/reglas";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import {
   BookOpen,
@@ -302,6 +311,9 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
                           </span>
                         </p>
                         {p.condiciones.length > 0 && <Condiciones lista={p.condiciones} className="mt-0.5" />}
+                        {p.efectos.length > 0 && (
+                          <p className="mt-0.5 text-xs text-tinta-suave">{p.efectos.join(" · ")}</p>
+                        )}
                         <div
                           role="meter"
                           aria-label={`Puntos de golpe de ${p.nombre}`}
@@ -601,6 +613,7 @@ function Combate({
           <Luchador key={i} p={p} turno={i + 1} clase={clases[p.nombre]} />
         ))}
       </ol>
+      {combate.estados.length > 0 && <p className="text-xs text-tinta">{combate.estados.join(" · ")}</p>}
       <p aria-hidden className="flex gap-3 text-xs text-tinta-suave">
         <span>
           <span className="mr-1 inline-block size-2.5 rounded-sm border-2 border-vida align-middle" />
@@ -667,6 +680,11 @@ function Luchador({
             {p.condiciones.join(" · ")}
           </span>
         )}
+        {(p.efectos.length > 0 || (!p.reacciona && p.estado !== "inconsciente" && !fuera)) && (
+          <span className={`text-xs ${p.actual ? "" : "text-tinta-suave"}`}>
+            {[...p.efectos, ...(p.reacciona ? [] : ["sin reacción"])].join(" · ")}
+          </span>
+        )}
         {p.pv && max ? (
           <span aria-hidden className="mt-0.5 h-1 overflow-hidden rounded-full bg-black/15">
             <span
@@ -680,6 +698,12 @@ function Luchador({
     </li>
   );
 }
+
+/** El nombre de la casilla con lo que tiene de especial; undefined si no tiene nada (se lee lo que hay en ella). */
+const conDetalle = (nombre: string, detalle: (string | null)[]) => {
+  const d = detalle.filter(Boolean);
+  return d.length ? `${nombre}, ${d.join(", ")}` : undefined;
+};
 
 /** Un mensaje de un jugador; si es una tirada, el «éxito» o «fallo» va como etiqueta. */
 function ConResultado({ texto }: { texto: string }) {
@@ -765,7 +789,7 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
   const marco = useRef<HTMLDivElement>(null);
   const fichas = combate.participantes.filter((p) => p.pos && p.estado !== "muerto" && p.estado !== "caído");
   const mia = combate.miTurno ? fichas.find((p) => p.mio && p.actual) : undefined;
-  const { tipo, filas, vista } = combate.mapa;
+  const { tipo, filas, vista, luces } = combate.mapa;
   // Solo se marca adonde se llega por terreno conocido: lo sin explorar cuenta como pared.
   const conocido = { tipo, filas: filas.map((f) => f.replaceAll("?", "#")) };
   const destinos =
@@ -779,6 +803,24 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
       : [];
   const clave = (c: Casilla) => `${c.x},${c.y}`;
   const libres = new Set(destinos.map(clave));
+  // Adonde, por el camino, te alejás de un enemigo que tiene su reacción: te pega al irte (ataque de oportunidad).
+  const atentos = fichas.filter((p) => p.enemigo && p.reacciona);
+  const teAtacan = (d: Casilla) => {
+    if (!mia || combate.libreDeOportunidad) return [];
+    const pasos = [...camino(conocido, mia.pos!, d), d];
+    return atentos.filter((e) =>
+      pasos.some(
+        (aca, i) =>
+          i < pasos.length - 1 && distanciaPies(e.pos!, aca) <= 5 && distanciaPies(e.pos!, pasos[i + 1]!) > 5,
+      ),
+    );
+  };
+  const peligro = new Map(
+    destinos.flatMap((d) => {
+      const quienes = teAtacan(d);
+      return quienes.length ? [[clave(d), quienes.map((q) => q.nombre)] as const] : [];
+    }),
+  );
   const enCasilla = new Map(fichas.map((p) => [clave(p.pos!), p]));
   // Por dónde caminó cada uno en su último turno (se borra cuando le vuelve a tocar).
   const pisadas = new Map(combate.participantes.flatMap((p) => p.huella.map((c) => [clave(c), p] as const)));
@@ -896,21 +938,44 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
                     aria-label={
                       terreno === "?"
                         ? `${nombre}, sin explorar`
-                        : terreno === "#"
-                          ? `${nombre}, ${OBSTACULO[tipo]}`
-                          : undefined
+                        : conDetalle(nombre, [
+                            terreno === "#"
+                              ? OBSTACULO[tipo]
+                              : terreno === "~"
+                                ? `${TERRENO_DIFICIL[tipo]}: cuesta el doble`
+                                : null,
+                            vista[y]![x] !== "1"
+                              ? "fuera de la vista"
+                              : luces[y]![x] === "1"
+                                ? "en penumbra"
+                                : luces[y]![x] === "0"
+                                  ? "a oscuras (la ven en la oscuridad)"
+                                  : null,
+                          ])
                     }
                     className={`relative flex aspect-square items-center justify-center ${fondo} ${
                       terreno !== "?" && vista[y]![x] !== "1" ? "brightness-75" : ""
                     }`}
                     style={
-                      tema.repite && terreno === "."
+                      tema.repite && terreno !== "#" && terreno !== "?"
                         ? { backgroundPosition: `${(x * 37) % 96}px ${(y * 53) % 96}px` }
                         : undefined
                     }
                     onDragOver={libre ? (e) => e.preventDefault() : undefined}
                     onDrop={libre ? () => mover(c) : undefined}
                   >
+                    {terreno === "~" && (
+                      <span aria-hidden className="dificil pointer-events-none absolute inset-0" />
+                    )}
+                    {/* Penumbra sombreada; lo que ven a oscuras con visión en la oscuridad, en gris. */}
+                    {terreno !== "?" && vista[y]![x] === "1" && luces[y]![x] !== "2" && (
+                      <span
+                        aria-hidden
+                        className={`pointer-events-none absolute inset-0 ${
+                          luces[y]![x] === "1" ? "bg-black/25" : "bg-black/40 backdrop-grayscale"
+                        }`}
+                      />
+                    )}
                     {pisada && (
                       <Footprints
                         aria-hidden
@@ -958,9 +1023,21 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
                       <button
                         type="button"
                         onClick={() => mover(c)}
-                        aria-label={`Moverte a ${nombre}`}
-                        className={`size-full cursor-pointer outline-2 -outline-offset-3 outline-dashed focus-visible:outline-solid focus-visible:outline-dorado ${tema.rango}`}
-                      />
+                        aria-label={`Moverte a ${nombre}${peligro.has(clave(c)) ? `: al irte te puede atacar ${peligro.get(clave(c))!.join(" y ")}` : ""}`}
+                        title={
+                          peligro.has(clave(c))
+                            ? `Al irte te puede atacar ${peligro.get(clave(c))!.join(" y ")}`
+                            : undefined
+                        }
+                        className={`relative size-full cursor-pointer outline-2 -outline-offset-3 outline-dashed focus-visible:outline-solid focus-visible:outline-dorado ${tema.rango}`}
+                      >
+                        {peligro.has(clave(c)) && (
+                          <TriangleAlert
+                            aria-hidden
+                            className="absolute top-0.5 right-0.5 size-[38%] fill-dorado text-lacre"
+                          />
+                        )}
+                      </button>
                     ) : null}
                   </div>
                 );
@@ -994,7 +1071,34 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
             {OBSTACULO[tipo].replace(/^una? /, "")}
           </span>
         )}
-        {tipo !== "llano" && (
+        {filas.some((f) => f.includes("~")) && (
+          <span>
+            <span className={`${tema.suelo} relative mr-1 inline-block size-3 align-middle`}>
+              <span className="dificil absolute inset-0" />
+            </span>{" "}
+            {TERRENO_DIFICIL[tipo]} (cuesta el doble)
+          </span>
+        )}
+        {combate.luz !== "brillante" && (
+          <span className="font-bold">{combate.luz === "tenue" ? "Hay poca luz" : "Está a oscuras"}</span>
+        )}
+        {luces.some((f) => f.includes("1")) && (
+          <span>
+            <span className={`${tema.suelo} relative mr-1 inline-block size-3 align-middle`}>
+              <span className="absolute inset-0 bg-black/25" />
+            </span>{" "}
+            penumbra
+          </span>
+        )}
+        {luces.some((f, y) => [...f].some((l, x) => l === "0" && vista[y]![x] === "1")) && (
+          <span>
+            <span className={`${tema.suelo} relative mr-1 inline-block size-3 align-middle`}>
+              <span className="absolute inset-0 bg-black/40 backdrop-grayscale" />
+            </span>{" "}
+            a oscuras (visión en la oscuridad)
+          </span>
+        )}
+        {(tipo !== "llano" || combate.luz !== "brillante") && (
           <>
             <span>
               <span className={`${tema.oscuro} mr-1 inline-block size-3 align-middle`} /> sin explorar
@@ -1025,10 +1129,19 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
             adonde llegás (rango)
           </span>
         )}
+        {peligro.size > 0 && (
+          <span>
+            <TriangleAlert
+              aria-hidden
+              className="mr-1 inline-block size-3.5 fill-dorado align-middle text-lacre"
+            />
+            al irte, un enemigo te puede atacar
+          </span>
+        )}
       </p>
       {mia && (
         <div className="flex flex-wrap justify-end gap-2 border-t border-linea pt-2">
-          {combate.movido > 0 && (
+          {combate.deshacible && (
             <button
               type="button"
               disabled={moviendo}
@@ -1101,15 +1214,26 @@ function Pendientes({ codigo, pendientes }: { codigo: string; pendientes: Mesa["
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [tirando, startTransition] = useTransition();
+  const [elegidos, setElegidos] = useState<string[]>([]);
   if (pendientes.length === 0) return null;
+
+  // El castigo divino es uno por golpe: elegir un nivel saca el otro.
+  function alternar(id: string) {
+    setElegidos((ya) =>
+      ya.includes(id)
+        ? ya.filter((x) => x !== id)
+        : [...ya.filter((x) => !(id.startsWith("castigo_") && x.startsWith("castigo_"))), id],
+    );
+  }
 
   function tirar(conInspiracion: boolean) {
     startTransition(async () => {
-      const r = await tirarPedidaAccion(codigo, conInspiracion).catch(() => ({
+      const r = await tirarPedidaAccion(codigo, conInspiracion, elegidos).catch(() => ({
         ok: false as const,
         error: "No hay conexión: no se tiró. Probá de nuevo en un rato.",
       }));
       setError(r.ok ? null : r.error);
+      if (r.ok) setElegidos([]);
       router.refresh();
     });
   }
@@ -1119,6 +1243,23 @@ function Pendientes({ codigo, pendientes }: { codigo: string; pendientes: Mesa["
       {pendientes.map((t) =>
         t.mia ? (
           <div key={t.personaje} className="flex flex-col gap-2">
+            {t.extras.length > 0 && (
+              <fieldset className="flex flex-col gap-1 rounded-xl border border-oro/50 bg-oro/10 px-3 py-2">
+                <legend className="px-1 text-sm font-bold">Podés sumar</legend>
+                {t.extras.map((x) => (
+                  <label key={x.id} className="flex min-h-11 cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={elegidos.includes(x.id)}
+                      onChange={() => alternar(x.id)}
+                      disabled={tirando}
+                      className="size-5 accent-lacre"
+                    />
+                    {x.texto}
+                  </label>
+                ))}
+              </fieldset>
+            )}
             <button
               type="button"
               onClick={() => tirar(false)}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { armarEncuentro, crearRng, ErrorReglas, presupuestoXp, xpPorVd } from "./index";
+import { armarEncuentro, crearRng, dificultadDe, ErrorReglas, presupuestoXp, xpPorVd } from "./index";
 
 const disponibles = [
   { slug: "goblin", vd: 0.25 },
@@ -74,5 +74,17 @@ describe("armarEncuentro", () => {
       maxMonstruos: 8,
     });
     expect(e.monstruos.length).toBeLessThanOrEqual(8);
+  });
+});
+
+describe("dificultadDe", () => {
+  it("compara la XP ajustada con los presupuestos del grupo", () => {
+    // Cuatro de nivel 1: fácil 100, media 200, difícil 300, mortal 400.
+    const grupo = [1, 1, 1, 1];
+    expect(dificultadDe(grupo, [0.125])).toEqual({ dificultad: "trivial", xpAjustada: 25 });
+    expect(dificultadDe(grupo, [0.5])).toEqual({ dificultad: "facil", xpAjustada: 100 });
+    // Cuatro goblins: 200 XP con el recargo de 1,25 por ser tantos como ellos.
+    expect(dificultadDe(grupo, [0.25, 0.25, 0.25, 0.25])).toEqual({ dificultad: "dificil", xpAjustada: 250 });
+    expect(dificultadDe(grupo, [2]).dificultad).toBe("mortal");
   });
 });

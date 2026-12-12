@@ -49,10 +49,19 @@ export const puedeActuar = (c: Lista) =>
  * `cuerpoACuerpo`: el atacante está a 1,5 m del objetivo.
  * shortcut: asustado da desventaja siempre; el SRD la limita a cuando ve la fuente del miedo. Se refina en combate (1d).
  */
-export function modoDeAtaque(a: { atacante: Lista; objetivo: Lista; cuerpoACuerpo: boolean }): Modo {
+export function modoDeAtaque(a: {
+  atacante: Lista;
+  objetivo: Lista;
+  cuerpoACuerpo: boolean;
+  /** Nivel de agotamiento del atacante: desde el 3, desventaja. */
+  agotamiento?: number;
+}): Modo {
   const objetivo = condicionesEfectivas(a.objetivo);
   const modos: Modo[] = [];
-  if (alguna(a.atacante, "cegado", "envenenado", "derribado", "restringido", "asustado")) {
+  if (
+    alguna(a.atacante, "cegado", "envenenado", "derribado", "restringido", "asustado") ||
+    (a.agotamiento ?? 0) >= 3
+  ) {
     modos.push("desventaja");
   }
   if (alguna(a.atacante, "invisible")) modos.push("ventaja");
@@ -64,18 +73,48 @@ export function modoDeAtaque(a: { atacante: Lista; objetivo: Lista; cuerpoACuerp
   return combinarModos(...modos);
 }
 
-/** Ventaja o desventaja de una prueba de característica o una salvación según las condiciones. */
+/**
+ * Ventaja o desventaja de una prueba de característica o una salvación según las condiciones y el agotamiento
+ * (nivel 1: desventaja en las pruebas; nivel 3: también en las salvaciones).
+ */
 export function modoDePrueba(p: {
   condiciones: Lista;
   tipo: "prueba" | "salvacion";
   atributo: Atributo;
+  agotamiento?: number;
 }): Modo {
-  if (p.tipo === "prueba" && alguna(p.condiciones, "envenenado", "asustado")) return "desventaja";
-  if (p.tipo === "salvacion" && p.atributo === "des" && alguna(p.condiciones, "restringido")) {
+  const n = p.agotamiento ?? 0;
+  if (p.tipo === "prueba" && (n >= 1 || alguna(p.condiciones, "envenenado", "asustado"))) return "desventaja";
+  if (p.tipo === "salvacion" && (n >= 3 || (p.atributo === "des" && alguna(p.condiciones, "restringido")))) {
     return "desventaja";
   }
   return "normal";
 }
+
+/** Lo que suma cada nivel de agotamiento (SRD 5.1); los efectos se acumulan y el 6 es la muerte. */
+export const NIVELES_AGOTAMIENTO = [
+  "",
+  "desventaja en las pruebas",
+  "velocidad a la mitad",
+  "desventaja en ataques y salvaciones",
+  "PV máximos a la mitad",
+  "velocidad 0",
+  "muere",
+] as const;
+
+/** Los efectos de ese nivel de agotamiento y los anteriores, en palabras. */
+export const textoAgotamiento = (n: number) => NIVELES_AGOTAMIENTO.slice(1, n + 1).join(", ");
+
+/** El agotamiento para mostrar junto a los efectos: ninguna línea si no tiene. */
+export const lineaAgotamiento = (n: number) => (n > 0 ? [`agotamiento ${n} (${textoAgotamiento(n)})`] : []);
+
+/** La velocidad con agotamiento: a la mitad desde el nivel 2, 0 desde el 5. */
+export const velocidadConAgotamiento = (velocidad: number, n: number) =>
+  n >= 5 ? 0 : n >= 2 ? Math.floor(velocidad / 2) : velocidad;
+
+/** Las que dejan la velocidad en 0: no se puede mover (agarrado, restringido, y las que incapacitan). */
+export const sinVelocidad = (c: Lista) =>
+  alguna(c, "agarrado", "restringido", "paralizado", "petrificado", "aturdido", "inconsciente");
 
 /** Un golpe a 1,5 m contra alguien paralizado o inconsciente es crítico. */
 export const criticoAutomatico = (objetivo: Lista, cuerpoACuerpo: boolean) =>

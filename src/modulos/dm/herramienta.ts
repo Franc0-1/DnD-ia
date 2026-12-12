@@ -7,8 +7,18 @@ import {
   ATRIBUTOS,
   buscarObjetoMagico,
   PRECIO_RAREZA,
+  ajustarDanio,
+  aplicarDanio,
+  combinarModos,
+  condicionesEfectivas,
+  esTipoDanio,
+  fallaSalvacionAutomatica,
+  modoDePrueba,
   validarVida,
   type Atributo,
+  type ModoMuerte,
+  type Efectos,
+  type Quien,
   type Modo,
   type Monedas,
   type Rng,
@@ -80,7 +90,8 @@ export async function personaje(c: Contexto, nombre: string) {
 export const vidaDe = (p: Record<string, number | string>): Vida =>
   validarVida({
     pv: Number(p.pv_actual),
-    pvMax: Number(p.pv_max),
+    // Con agotamiento 4 o más, el máximo que vale es la mitad (pv_tope).
+    pvMax: Number(p.pv_tope ?? p.pv_max),
     pvTemp: Number(p.pv_temp),
     estado: p.estado as Vida["estado"],
     exitos: Number(p.exitos_muerte),
@@ -89,7 +100,17 @@ export const vidaDe = (p: Record<string, number | string>): Vida =>
 
 /** Lo que el DM le pide tirar a un jugador. Queda pendiente hasta que el jugador toca "Tirar" (tiradas.ts). */
 export type Pedido =
-  | { tipo: "prueba"; nombre: string; bono: number; cd: number; modo: Modo }
+  // `estabiliza`: el personaje caído al que estabiliza si le sale (Medicina CD 10). `agota`: los niveles de
+  // agotamiento que suma si la falla (marcha forzada, poca agua).
+  | {
+      tipo: "prueba";
+      nombre: string;
+      bono: number;
+      cd: number;
+      modo: Modo;
+      estabiliza?: string;
+      agota?: number;
+    }
   | {
       tipo: "ataque";
       objetivoId: string;
@@ -98,6 +119,12 @@ export type Pedido =
       danio: string;
       tipoDanio: string;
       modo: Modo;
+      /** Cuerpo a cuerpo (hasta 10 pies): cuenta para la furia, el castigo divino y el crítico brutal. */
+      cuerpoACuerpo?: boolean;
+      /** El campeón hace crítico con 19 o 18. */
+      criticoDesde?: number;
+      /** Lo que suma la cobertura del objetivo a su CA (+2 media, +5 tres cuartos). */
+      cobertura?: number;
     }
   | {
       tipo: "danio";
@@ -106,6 +133,10 @@ export type Pedido =
       danio: string;
       tipoDanio: string;
       critico: boolean;
+      /** Lo que puede sumar el jugador al tirar (ataque furtivo, castigo divino…): elige él. */
+      extras?: Extra[];
+      /** Dados que se suman sin duplicar por el crítico (el crítico brutal). */
+      sinDoblar?: string;
     }
   // Una salvación contra algo que hace daño (una trampa): la mitad si la pasa.
   | {
@@ -119,7 +150,30 @@ export type Pedido =
       tipoDanio: string;
     }
   // Descanso corto: gasta un dado de golpe y cura lo que sale más la Constitución.
-  | { tipo: "dado_golpe"; caras: number; bono: number };
+  | {
+      tipo: "dado_golpe";
+      caras: number;
+      bono: number;
+      /** Canción de descanso del bardo: un dado más. */ cancion?: number;
+    }
+  // Los dados de un rasgo: si `cura`, curan a ese personaje; si no, el resultado le llega al DM.
+  | { tipo: "dado"; motivo: string; dados: string; cura?: string }
+  // Recibió daño mientras sostiene un conjuro: salvación de Constitución para no perderlo.
+  | { tipo: "concentracion"; conjuro: string; bono: number; cd: number; modo: Modo }
+  // Una prueba contra otro: agarrar, empujar (derribar o alejar) o escapar de un agarre, contra la tirada del
+  // monstruo (ya tirada: `contra`); o esconderse, contra la Percepción pasiva de los enemigos.
+  | {
+      tipo: "concurso";
+      accion: "agarrar" | "derribar" | "alejar" | "escapar" | "esconderse";
+      nombre: string;
+      bono: number;
+      modo: Modo;
+      contra: number;
+      /** La tirada del otro, en palabras: "Goblin sacó 14 (dado 12, +2)". */
+      contraTexto: string;
+      /** A quién agarra, empuja o de quién escapa (el participante del combate). */
+      objetivoId?: string;
+    };
 
 /** El bono de un personaje (una fila de `personaje`) para una tirada, con su magia. */
 export async function bonoDe(c: Contexto, p: Record<string, unknown>, t: Tirable) {
@@ -158,8 +212,147 @@ export function textoPedido(p: Pedido): string {
     return `ataque a ${p.objetivo} (d20${signo(p.bono)}${p.modo === "normal" ? "" : `, con ${p.modo}`})`;
   if (p.tipo === "salvacion")
     return `${p.nombre} contra ${p.contra} (d20${signo(p.bono)}${p.modo === "normal" ? "" : `, con ${p.modo}`})`;
-  if (p.tipo === "dado_golpe") return `dado de golpe (d${p.caras}${signo(p.bono)})`;
+  if (p.tipo === "dado_golpe")
+    return `dado de golpe (d${p.caras}${signo(p.bono)}${p.cancion ? `, +d${p.cancion} por la canción de descanso` : ""})`;
+  if (p.tipo === "dado") return `${p.motivo} (${p.dados})`;
+  if (p.tipo === "concurso")
+    return `${p.nombre} (d20${signo(p.bono)}${p.modo === "normal" ? "" : `, con ${p.modo}`})`;
+  if (p.tipo === "concentracion")
+    return `concentración en ${p.conjuro} (d20${signo(p.bono)}${p.modo === "normal" ? "" : `, con ${p.modo}`})`;
   return `daño a ${p.objetivo} (${p.danio}${p.critico ? ", crítico: dados dobles" : ""})`;
+}
+
+/** Descansar (o un ritual) no se puede en pleno combate. */
+export async function sinCombate(c: Contexto, que = "descansar") {
+  const [co] = await c.tx`select 1 from combate where campania_id = ${c.campaniaId} and estado = 'activo'`;
+  if (co) throw new ErrorHerramienta(`No se puede ${que} en pleno combate: terminalo primero.`);
+}
+
+/** Un agregado que el jugador puede sumar a su tirada. */
+export interface Extra {
+  id: string;
+  texto: string;
+  dados: string;
+}
+
+export type { Efectos } from "@/modulos/reglas";
+
+/** Clase, subclase, nivel y atributos de una fila de `personaje`, para las reglas de los rasgos. */
+export const quienDe = (p: Record<string, unknown>): Quien => ({
+  clase: p.clase as string,
+  subclase: (p.subclase as string | null) ?? null,
+  nivel: p.nivel as number,
+  atributos: Object.fromEntries(ATRIBUTOS.map((a) => [a, p[a]])) as Record<Atributo, number>,
+});
+
+export const efectosDe = (p: Record<string, unknown>) => (p.efectos ?? {}) as Efectos;
+
+export async function guardarEfectos(c: Contexto, id: string, e: Efectos) {
+  await c.tx`update personaje set efectos = ${c.tx.json(e as never)} where id = ${id}`;
+}
+
+/** En furia tiene ventaja en las pruebas y salvaciones de Fuerza. */
+/** Las condiciones que valen para un personaje (una fila de `personaje`): las suyas y la de estar a 0 PV. */
+export const condicionesDePj = (p: Record<string, unknown>) =>
+  condicionesEfectivas(p.condiciones as string[], vidaDe(p as never));
+
+/**
+ * El modo de una prueba o salvación del personaje, sobre el que pidió el DM: la ventaja de sus efectos (la furia
+ * en Fuerza, esquivar en las salvaciones de Destreza) y la desventaja de sus condiciones y su agotamiento.
+ */
+export const modoPorRasgos = (
+  p: Record<string, unknown>,
+  atributo: Atributo,
+  pedido: Modo,
+  salvacion = false,
+): Modo => {
+  const ef = efectosDe(p);
+  const ventaja = (ef.furia && atributo === "fue") || (ef.esquiva && salvacion && atributo === "des");
+  const porCondiciones = modoDePrueba({
+    condiciones: condicionesDePj(p),
+    tipo: salvacion ? "salvacion" : "prueba",
+    atributo,
+    agotamiento: Number(p.agotamiento ?? 0),
+  });
+  return combinarModos(pedido, ventaja ? "ventaja" : "normal", porCondiciones);
+};
+
+/** Paralizado, petrificado, aturdido o inconsciente: falla sola esa salvación. Devuelve por qué, o null. */
+export function fallaSola(p: Record<string, unknown>, atributo: Atributo): string | null {
+  const c = condicionesDePj(p);
+  if (!fallaSalvacionAutomatica(c, atributo)) return null;
+  return c.filter((x) => ["paralizado", "petrificado", "aturdido", "inconsciente"].includes(x)).join(", ");
+}
+
+/** Lo que el jugador puede sumar a una tirada pendiente: los del daño y el dado de inspiración bárdica. */
+export function extrasDeTirada(p: Record<string, unknown>, pedido: Pedido): Extra[] {
+  const d = efectosDe(p).inspiracion_bardica;
+  const bardica =
+    d && ["prueba", "ataque", "salvacion", "concentracion", "concurso"].includes(pedido.tipo)
+      ? [{ id: "inspiracion_bardica", texto: `Inspiración bárdica (+1d${d})`, dados: `1d${d}` }]
+      : [];
+  return [...(pedido.tipo === "danio" ? (pedido.extras ?? []) : []), ...bardica];
+}
+
+const RESISTE_EN_FURIA = ["contundente", "perforante", "cortante"];
+
+/**
+ * Le hace daño a un personaje (una fila de `personaje`, bloqueada): en furia resiste el daño físico, en forma
+ * salvaje lo recibe primero la bestia (si cae, vuelve a su forma con lo que sobra), y después revisa la
+ * concentración. Si queda inconsciente, se le corta la furia.
+ */
+export async function daniarPersonaje(
+  c: Contexto,
+  p: Record<string, unknown>,
+  danio: number,
+  tipo: string,
+  critico = false,
+) {
+  const ef = { ...efectosDe(p) };
+  // Petrificado resiste todo; la furia, el daño físico.
+  const ajustado = esTipoDanio(tipo) ? ajustarDanio(danio, tipo, { condiciones: condicionesDePj(p) }) : danio;
+  const recibe = ef.furia && RESISTE_EN_FURIA.includes(tipo) ? Math.floor(ajustado / 2) : ajustado;
+  let resto = recibe;
+  let volvio: string | null = null;
+  if (ef.forma && resto > 0) {
+    const absorbe = Math.min(ef.forma.pv, resto);
+    resto -= absorbe;
+    if (ef.forma.pv - absorbe > 0) ef.forma = { ...ef.forma, pv: ef.forma.pv - absorbe };
+    else {
+      volvio = ef.forma.nombre;
+      delete ef.forma;
+    }
+  }
+  const antes = vidaDe(p as never);
+  const v = resto > 0 ? aplicarDanio(antes, resto, { modo: p.modo_muerte as ModoMuerte, critico }) : antes;
+  if (resto > 0) await guardarVida(c, p.id as string, v);
+  if (v.estado !== "consciente") delete ef.furia;
+  if (JSON.stringify(ef) !== JSON.stringify(efectosDe(p))) await guardarEfectos(c, p.id as string, ef);
+  await revisarConcentracion(c, p, recibe, v);
+  return { vida: v, danio: recibe, forma: ef.forma ?? null, volvio };
+}
+
+/**
+ * Recibió daño: si sostenía un conjuro, a 0 PV lo pierde y si no, le pide la salvación de Constitución
+ * (CD 10 o la mitad del daño, lo que sea más). `p` es la fila del personaje antes del daño.
+ */
+export async function revisarConcentracion(c: Contexto, p: Record<string, unknown>, danio: number, v: Vida) {
+  const conjuro = p.concentracion as string | null;
+  if (!conjuro || danio <= 0) return;
+  if (v.estado !== "consciente") {
+    await c.tx`update personaje set concentracion = null where id = ${p.id as string}`;
+    await c.tx`insert into evento (campania_id, tipo, actor, datos) values (${c.campaniaId}, 'concentracion',
+      ${p.id as string}, ${c.tx.json({ texto: `${p.nombre} cae y pierde la concentración en ${conjuro}` })})`;
+    return;
+  }
+  const { bono } = await bonoDe(c, p, { tipo: "salvacion", atributo: "con" });
+  await pedirTirada(c, p.id as string, {
+    tipo: "concentracion",
+    conjuro,
+    bono,
+    cd: Math.max(10, Math.floor(danio / 2)),
+    modo: modoPorRasgos(p, "con", "normal", true),
+  });
 }
 
 export async function guardarVida(c: Contexto, id: string, v: Vida) {
@@ -201,6 +394,15 @@ export async function objetoDeCampania(
   const [o] = await tx<{ id: string; nombre: string }[]>`select id, nombre from objeto where slug = ${slug}
     and (campania_id = ${campaniaId} or campania_id is null) order by campania_id nulls first limit 1`;
   return o!;
+}
+
+/** Si lleva algo cuyo nombre (en su equipo o en lo que recibió jugando) coincide con `patron`. */
+export async function lleva(c: Contexto, p: Record<string, unknown>, patron: RegExp) {
+  const inv = await c.tx`select o.nombre from inventario i join objeto o on o.id = i.objeto_id
+    where i.personaje_id = ${p.id as string}`;
+  return [...(p.equipo as string[]), ...inv.map((f) => f.nombre as string)].some((x) =>
+    patron.test(normalizar(x)),
+  );
 }
 
 /** Saca una unidad del inventario (y la fila, si era la última). */

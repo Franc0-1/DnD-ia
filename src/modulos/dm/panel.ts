@@ -3,16 +3,18 @@ import { db } from "@/modulos/db";
 import { verHoja, type Hoja } from "@/modulos/personajes";
 import { verCombate, type VistaCombate } from "./combate";
 import { verMundo, type MapaMundo } from "./mundo";
-import { nivelReputacion, signo, textoPedido, type Pedido } from "./herramienta";
+import { extrasDeTirada, nivelReputacion, signo, textoPedido, type Pedido } from "./herramienta";
 import { sugerirAcciones, type Sugerencia } from "./sugerencias";
 import { votacionAbierta } from "./votaciones";
 import { tiendasAbiertas } from "./tienda";
 import {
-  aLaVista,
+  type Luz,
   enCobre,
   explorar,
   tamanio,
   textoMonedas,
+  lineaAgotamiento,
+  textoEfectos,
   textoPrecio,
   type TipoMapa,
 } from "@/modulos/reglas";
@@ -50,6 +52,8 @@ export interface Mesa {
     pvMax: number;
     estado: string;
     condiciones: string[];
+    /** Lo activo por sus rasgos: "en furia", "en forma de Lobo (…)". */
+    efectos: string[];
   }[];
   /** El mapa del mundo como lo conoce el grupo; null mientras la campaña no tiene lugares. */
   mundo: MapaMundo | null;
@@ -69,13 +73,22 @@ export interface Mesa {
     restantes: number;
     /** Pies que ya se movió quien tiene el turno. */
     movido: number;
+    /** Puede deshacer su movimiento (no le pegaron al moverse). */
+    deshacible: boolean;
+    /** Quien tiene el turno se mueve sin provocar ataques de oportunidad (se destrabó o está escondido). */
+    libreDeOportunidad: boolean;
+    /** Ayudas y agarres en curso, en palabras. */
+    estados: string[];
     ancho: number;
     alto: number;
     /**
-     * El mapa con niebla: en `filas`, "#" es pared (o roca, o árbol), "." piso y "?" lo que nadie exploró;
-     * en `vista`, "1" lo que el grupo ve ahora.
+     * El mapa con niebla: en `filas`, "#" es pared (o roca, o árbol), "." piso, "~" terreno difícil y "?" lo que nadie exploró;
+     * en `vista`, "1" lo que el grupo ve ahora (con la luz y su visión en la oscuridad); en `luces`, la luz de lo que
+     * ve: "2" brillante, "1" tenue, "0" a oscuras (lo ve en la oscuridad).
      */
-    mapa: { tipo: TipoMapa; filas: string[]; vista: string[] };
+    mapa: { tipo: TipoMapa; filas: string[]; vista: string[]; luces: string[] };
+    /** La luz del lugar. */
+    luz: Luz;
     /**
      * En orden de iniciativa. `pv` ("7/12") solo de los personajes; `pos` null si el combate no tiene grilla
      * o si es un enemigo que el grupo no ve.
@@ -95,12 +108,22 @@ export interface Mesa {
       condiciones: string[];
       /** Por dónde caminó en su último turno (de un enemigo, solo lo que el grupo ve). */
       huella: { x: number; y: number }[];
+      /** Puede hacer un ataque de oportunidad ahora: al irte de su lado, te pega. */
+      reacciona: boolean;
+      /** Escondido, esquivando, preparó…, en palabras. */
+      efectos: string[];
     }[];
   } | null;
   /** Ideas de qué hacer, desde la ficha del jugador. En combate, solo en su turno. */
   sugerencias: Sugerencia[];
   /** Tiradas que pidió el DM y nadie tiró todavía. `mia`: la tira este jugador. */
-  pendientes: { personaje: string; texto: string; mia: boolean; conInspiracion: boolean }[];
+  pendientes: {
+    personaje: string;
+    texto: string;
+    mia: boolean;
+    conInspiracion: boolean;
+    extras: { id: string; texto: string }[];
+  }[];
   /** El personaje de este jugador tiene inspiración para gastar. */
   inspiracion: boolean;
   /** PNJ que conoció el grupo, del último trato al primero. */
@@ -172,6 +195,8 @@ export function describirEvento(
     case "pedir_tirada":
       // Ahora la tira el jugador (evento "tiro"); las de antes del cambio las tiraba el servidor en el acto.
       if (r.pendiente) return null;
+      if (r.falla_sola)
+        return { texto: `${r.personaje} falla sola la ${r.tirada} (${r.falla_sola})`, exito: false };
       return {
         texto: `${r.personaje} tiró ${r.tirada}: ${r.total} contra ${r.cd} (dado ${r.d20}, ${signo(r.bono)}) · ${r.exito ? "le salió" : "no le salió"}`,
         exito: r.exito,
@@ -182,6 +207,11 @@ export function describirEvento(
         exito: null,
       };
     case "curar":
+      if (r.temporales !== undefined)
+        return {
+          texto: `${r.personaje} gana ${r.temporales} PV temporales · tiene ${r.tiene_temporales}`,
+          exito: null,
+        };
       return { texto: `${r.personaje} recuperó ${r.curado} PV · tiene ${r.pv} de ${r.pvMax}`, exito: null };
     case "anotar_pnj":
       if (r.nuevo) return { texto: `Conocieron a ${r.pnj}: ${ACTITUD[r.actitud]}`, exito: null };
@@ -294,9 +324,10 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
     left join personaje pj on pj.id::text = e.actor
     where e.campania_id = ${c.id}
       and (e.datos->>'para' is null or e.datos->>'para' = ${c.personaje_id ?? ""})
-      and e.tipo in ('tirada', 'tiro', 'pedir_tirada', 'aplicar_danio', 'curar', 'tirar_dados', 'anotar_pnj', 'anotar_faccion', 'mision_personal', 'dar_inspiracion', 'abrir_votacion', 'compra', 'pocion', 'nivel', 'aviso', 'mover', 'dar_monedas', 'abrir_tienda', 'tirar_botin', 'dar_objeto', 'quitar_objeto', 'disparar_trampa', 'marcar_trampa', 'plantear_acertijo', 'dar_pista', 'cerrar_acertijo')
+      and e.tipo in ('tirada', 'tiro', 'pedir_tirada', 'aplicar_danio', 'curar', 'tirar_dados', 'anotar_pnj', 'anotar_faccion', 'mision_personal', 'dar_inspiracion', 'abrir_votacion', 'compra', 'pocion', 'nivel', 'aviso', 'mover', 'dar_monedas', 'abrir_tienda', 'tirar_botin', 'dar_objeto', 'quitar_objeto', 'disparar_trampa', 'marcar_trampa', 'plantear_acertijo', 'dar_pista', 'cerrar_acertijo', 'conjuro', 'rasgo', 'condicion', 'descanso', 'luz', 'viaje')
     order by e.created_at desc limit ${TIRADAS}`;
-  const pendientes = await sql`select t.datos, p.nombre, p.perfil_id = ${perfilId} as mia from tirada t
+  const pendientes =
+    await sql`select t.datos, p.nombre, p.efectos, p.perfil_id = ${perfilId} as mia from tirada t
     join personaje p on p.id = t.personaje_id
     where t.campania_id = ${c.id} and t.estado = 'pendiente'
       and (t.datos->>'para' is null or p.perfil_id = ${perfilId}) order by t.created_at`;
@@ -343,7 +374,7 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
     escena: escena?.titulo ?? null,
     hoja,
     grupo: (
-      await sql`select nombre, clase, pv_actual, pv_max, estado, condiciones from personaje
+      await sql`select nombre, clase, pv_actual, pv_tope as pv_max, estado, condiciones, efectos, agotamiento from personaje
         where campania_id = ${c.id} and estado <> 'muerto' order by created_at`
     ).map((p) => ({
       nombre: p.nombre,
@@ -352,6 +383,7 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
       pvMax: p.pv_max,
       estado: p.estado,
       condiciones: p.condiciones,
+      efectos: [...textoEfectos(p.efectos), ...lineaAgotamiento(p.agotamiento)],
     })),
     mundo: await verMundo(c.id),
     mensajes: mensajes.reverse().map((m) => ({
@@ -373,6 +405,9 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
       miTurno: combate.participantes.some((p) => p.actual && p.personajeId === c.personaje_id),
       restantes: combate.restantes,
       movido: combate.movido,
+      deshacible: combate.deshacible,
+      libreDeOportunidad: combate.libreDeOportunidad,
+      estados: combate.estados,
       ancho: combate.ancho,
       alto: combate.alto,
       ...conNiebla(combate, c.personaje_id),
@@ -396,11 +431,9 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
       texto: textoPedido(t.datos as Pedido),
       mia: t.mia,
       // Inspiración: solo para pruebas y ataques propios que no tengan ya ventaja.
-      conInspiracion:
-        t.mia &&
-        c.inspiracion &&
-        !["danio", "dado_golpe"].includes(t.datos.tipo) &&
-        t.datos.modo !== "ventaja",
+      conInspiracion: t.mia && c.inspiracion && "modo" in t.datos && t.datos.modo !== "ventaja",
+      // Lo que puede sumar al tirar (ataque furtivo, castigo divino, inspiración bárdica…).
+      extras: t.mia ? extrasDeTirada(t, t.datos as Pedido).map(({ id, texto }) => ({ id, texto })) : [],
     })),
     inspiracion: c.inspiracion,
     monedas: hoja ? textoMonedas(hoja.monedas) : null,
@@ -449,11 +482,8 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
  * no aparecen en la grilla. shortcut: el grupo comparte lo que ve; separarlo por jugador si hace falta.
  */
 function conNiebla(co: VistaCombate, miPersonaje: string | null) {
-  const ojos = co.participantes.filter((p) => !p.enemigo && p.estado === "consciente" && p.pos);
-  const vista = aLaVista(
-    co.mapa,
-    ojos.map((p) => p.pos!),
-  );
+  // Lo que ve el grupo ya cuenta las paredes, la luz y la visión en la oscuridad de cada uno.
+  const vista = co.vista.join("");
   const visto = explorar(co.explorado, vista);
   const { ancho } = tamanio(co.mapa);
   const seVe = (c: { x: number; y: number }) => vista[c.y * ancho + c.x] === "1";
@@ -463,8 +493,11 @@ function conNiebla(co: VistaCombate, miPersonaje: string | null) {
       filas: co.mapa.filas.map((f, y) =>
         [...f].map((ch, x) => (visto[y * ancho + x] === "1" ? ch : "?")).join(""),
       ),
-      vista: co.mapa.filas.map((_, y) => vista.slice(y * ancho, (y + 1) * ancho)),
+      vista: co.vista,
+      // La luz solo de lo que ven: lo demás no se sabe.
+      luces: co.luces.map((f, y) => [...f].map((l, x) => (vista[y * ancho + x] === "1" ? l : "0")).join("")),
     },
+    luz: co.luz,
     participantes: co.participantes.map(({ pv, pvMax, personajeId, pos, huella, ...p }) => ({
       ...p,
       pos: pos && (!p.enemigo || seVe(pos)) ? pos : null,

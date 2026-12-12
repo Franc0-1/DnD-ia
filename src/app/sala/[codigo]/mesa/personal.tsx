@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
-import { Crosshair, Heart, Shield, Sparkles, Sword } from "lucide-react";
+import { Crosshair, Flame, Heart, Shield, Sparkles, Sword } from "lucide-react";
 import type { Mesa } from "@/modulos/dm";
 import type { Hoja, ResultadoTirada } from "@/modulos/personajes";
 import {
   HABILIDADES,
   NOMBRE_HABILIDAD,
   PARA_QUE_SIRVE,
+  textoCarga,
   textoMonedas,
   type Habilidad,
 } from "@/modulos/reglas";
@@ -98,6 +99,21 @@ export function PanelPersonal({
           <span className={pildora} title="Iniciativa: se suma al tirar quién actúa primero en combate">
             Ini <b>{signo(h.calculo.iniciativa)}</b>
           </span>
+          {h.concentracion && (
+            <p
+              className="col-span-3 flex items-center gap-1.5 text-sm"
+              title="Si te pegan, tirás Constitución para no perderlo"
+            >
+              <Sparkles aria-hidden className="size-4 shrink-0 text-oro" />
+              Concentrado en <b>{h.concentracion}</b>
+            </p>
+          )}
+          {h.efectos.map((x) => (
+            <p key={x} className="col-span-3 flex items-center gap-1.5 text-sm">
+              <Flame aria-hidden className="size-4 shrink-0 text-lacre" />
+              <span>{x.charAt(0).toUpperCase() + x.slice(1)}</span>
+            </p>
+          ))}
           {h.condiciones.length > 0 && <Condiciones lista={h.condiciones} className="col-span-3" />}
         </div>
       </header>
@@ -311,9 +327,51 @@ function TuHoja({ hoja: h, sala, enCombate }: { hoja: Hoja; sala: string; enComb
           ) : (
             <p className="text-sm text-tinta-suave">No tenés ataques anotados.</p>
           )}
+          {h.rasgosConUsos.length > 0 && (
+            <>
+              <h3 className="font-titulo text-lg font-bold">Rasgos de clase</h3>
+              <ul aria-label="Rasgos con usos" className="flex flex-col gap-1 text-sm">
+                {h.rasgosConUsos.map((r) => (
+                  <li key={r.nombre} className="flex items-center justify-between gap-2">
+                    <span>{r.nombre}</span>
+                    <span className="text-tinta-suave tabular-nums">
+                      {r.max === null ? (
+                        "sin límite"
+                      ) : (
+                        <>
+                          <b className="text-tinta">{r.max - r.usados}</b> de {r.max} · vuelven con el
+                          descanso {r.recupera}
+                        </>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           {h.conjuros.length > 0 && (
             <>
               <h3 className="font-titulo text-lg font-bold">Conjuros</h3>
+              {Object.keys(h.espacios).length > 0 && (
+                <ul aria-label="Espacios de conjuro" className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                  {Object.entries(h.espacios).map(([nivel, e]) => (
+                    <li key={nivel} className="flex items-center gap-1.5">
+                      <span className="text-tinta-suave">Nivel {nivel}</span>
+                      <span aria-hidden className="flex gap-0.5">
+                        {Array.from({ length: e.max }, (_, i) => (
+                          <span
+                            key={i}
+                            className={`size-3 rounded-full border border-cuero ${i < e.max - e.usados ? "bg-oro" : ""}`}
+                          />
+                        ))}
+                      </span>
+                      <span className="sr-only">
+                        {e.max - e.usados} de {e.max} libres
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
               {lista(h.conjuros, "")}
             </>
           )}
@@ -323,6 +381,9 @@ function TuHoja({ hoja: h, sala, enCombate }: { hoja: Hoja; sala: string; enComb
         <>
           <p className="text-sm">
             <b>Monedas:</b> {textoMonedas(h.monedas) || "ninguna"}
+          </p>
+          <p className={`text-sm ${h.carga.velocidadMaxima !== null ? "font-bold text-lacre" : ""}`}>
+            <b>Peso:</b> {textoCarga(h.carga).replace(/^carga /, "")}
           </p>
           {h.pociones.map((p) => (
             <div

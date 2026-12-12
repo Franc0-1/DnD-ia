@@ -8,7 +8,8 @@ export interface DadosDeGolpe {
   usados: number;
 }
 
-export type EspaciosConjuro = Record<string, { max: number; usados: number }>;
+/** Por nivel de conjuro. `extra`: los que creó un hechicero con puntos de hechicería (se van con el descanso largo). */
+export type EspaciosConjuro = Record<string, { max: number; usados: number; extra?: number }>;
 
 function validarDados(d: DadosDeGolpe) {
   const ok =
@@ -47,10 +48,9 @@ export function descansoLargo(v: Vida, d: DadosDeGolpe): { vida: Vida; dados: Da
   };
 }
 
-/**
- * Los espacios de conjuro vuelven con el descanso largo.
- * shortcut: el brujo los recupera también con el corto; se agrega cuando haya brujos en juego.
- */
+/** Los espacios de conjuro vuelven con el descanso largo (los del brujo, también con el corto). */
 export function recuperarEspacios(espacios: EspaciosConjuro): EspaciosConjuro {
-  return Object.fromEntries(Object.entries(espacios).map(([nivel, e]) => [nivel, { ...e, usados: 0 }]));
+  return Object.fromEntries(
+    Object.entries(espacios).map(([nivel, e]) => [nivel, { max: e.max - (e.extra ?? 0), usados: 0 }]),
+  );
 }

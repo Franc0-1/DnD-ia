@@ -1,19 +1,32 @@
 import "server-only";
+import { sumarAgotamiento } from "./viaje";
 import { ErrorSala } from "@/modulos/campania";
 import { db } from "@/modulos/db";
 import {
-  aplicarDanio,
+  curar,
+  darPvTemporales,
+  entero,
   ErrorReglas,
+  estabilizar,
+  estaEstable,
+  espaciosDe,
+  esSubclaseSrd,
   gastarDadoDeGolpe,
+  modificador,
+  reconocerClase,
   rngDelSistema,
   tirar,
   tirarD20,
-  type ModoMuerte,
   type Rng,
 } from "@/modulos/reglas";
+import { resolverConcurso } from "./acciones";
 import { revisarFinDelCombate, tirarAtaque, tirarDanioPedido } from "./combate";
 import {
+  daniarPersonaje,
+  efectosDe,
   ErrorHerramienta,
+  extrasDeTirada,
+  guardarEfectos,
   guardarVida,
   personaje,
   signo,
@@ -24,18 +37,23 @@ import {
 
 const dado = (d20: number[]) => (d20.length === 1 ? `dado ${d20[0]}` : `dados ${d20.join(" y ")}`);
 
+/** Los agregados de daño que se usan una vez por turno. */
+const UNA_VEZ_POR_TURNO = ["ataque_furtivo", "asesino_de_colosos", "golpe_divino"];
+
 /**
  * El jugador toca "Tirar": el servidor tira la tirada que le pidió el DM, la deja en el registro (la ve toda la
  * mesa) y, si el DM tiene que narrar el resultado, la manda como mensaje del jugador para el próximo turno.
  * Un ataque que pega no avisa al DM: falta el daño, y el DM narra los dos juntos.
  * `aviso`: la tirada ya no valía (el objetivo cayó, terminó el combate) y se descartó.
  * `conInspiracion`: gasta la inspiración del personaje para tirar con ventaja (con desventaja, se anulan).
+ * `elegidos`: los agregados que suma (ataque furtivo, castigo divino, inspiración bárdica…), de los que ofrece la tirada.
  */
 export async function tirarPedida(
   perfilId: string,
   codigoSala: string,
   rng: Rng = rngDelSistema,
   conInspiracion = false,
+  elegidos: string[] = [],
 ): Promise<{ campaniaId: string; avisarDm: boolean; aviso?: string }> {
   return db().begin(async (tx) => {
     const [t] =
@@ -46,16 +64,41 @@ export async function tirarPedida(
         and t.estado = 'pendiente'
       for update of t`;
     if (!t) throw new ErrorSala("No tenés ninguna tirada pendiente.");
-    await tx`update tirada set estado = 'hecha', updated_at = now() where id = ${t.id}`;
     const c: Contexto = { tx, campaniaId: t.campania_id, rng };
+    const pj = await personaje(c, t.nombre);
     let p = t.datos as Pedido;
+
+    // Lo que suma tiene que estar entre lo que ofrece la tirada; castigo divino, uno solo.
+    const ofrecidos = extrasDeTirada(pj, p);
+    const extras = [...new Set(elegidos)].map((id) => {
+      const x = ofrecidos.find((o) => o.id === id);
+      if (!x) throw new ErrorSala("Eso no se puede sumar a esta tirada.");
+      return x;
+    });
+    const castigos = extras.filter((x) => x.id.startsWith("castigo_"));
+    if (castigos.length > 1)
+      throw new ErrorSala("El castigo divino se usa una vez por golpe: elegí un nivel.");
+    // El espacio del castigo se gasta recién si el daño se tira (si la tirada ya no vale, no se pierde).
+    const espacios = espaciosDe(pj.clase, pj.subclase, pj.nivel, pj.espacios_conjuro);
+    const espacio = castigos[0] && espacios[castigos[0].id.slice("castigo_".length)];
+    if (castigos[0] && (!espacio || espacio.usados >= espacio.max))
+      throw new ErrorSala(`No te quedan espacios de ese nivel para el castigo.`);
+
+    await tx`update tirada set estado = 'hecha', updated_at = now() where id = ${t.id}`;
     if (conInspiracion) {
       if (!t.inspiracion) throw new ErrorSala("No tenés inspiración para gastar.");
-      if (p.tipo === "danio" || p.tipo === "dado_golpe")
+      if (!("modo" in p))
         throw new ErrorSala("La inspiración sirve para pruebas y ataques, no para el daño.");
       if (p.modo === "ventaja") throw new ErrorSala("Esta tirada ya es con ventaja: guardá la inspiración.");
       p = { ...p, modo: p.modo === "desventaja" ? "normal" : "ventaja" };
       await tx`update personaje set inspiracion = false where id = ${t.personaje_id}`;
+    }
+    // El dado de inspiración bárdica se suma al bono de la tirada (se gasta si la tirada vale).
+    let bardica = "";
+    if (extras.some((x) => x.id === "inspiracion_bardica") && "bono" in p) {
+      const n = tirar(`1d${efectosDe(pj).inspiracion_bardica}`, rng).total;
+      p = { ...p, bono: p.bono + n };
+      bardica = ` · inspiración bárdica +${n}`;
     }
 
     let detalle: string;
@@ -69,8 +112,20 @@ export async function tirarPedida(
         exito = d.total >= p.cd;
         dado20 = d.natural;
         detalle = `${p.nombre}: ${d.total} contra ${p.cd} (${dado(d.d20)}, ${signo(p.bono)}) · ${exito ? "éxito" : "fallo"}`;
+        if (exito && p.estabiliza) {
+          const [caido] = await tx`select * from personaje where id = ${p.estabiliza} for update`;
+          const v = caido && vidaDe(caido);
+          if (v && v.estado === "inconsciente" && !estaEstable(v)) {
+            await guardarVida(c, caido.id, estabilizar(v));
+            detalle += ` · ${caido.nombre} queda estable`;
+          }
+        }
+        if (!exito && p.agota) {
+          const a = await sumarAgotamiento(c, pj, p.agota);
+          detalle += ` · queda con agotamiento ${a.agotamiento}`;
+        }
       } else if (p.tipo === "ataque") {
-        const r = await tirarAtaque(c, t.personaje_id, p);
+        const r = await tirarAtaque(c, pj, p);
         exito = r.impacta;
         dado20 = r.tirada.natural;
         avisarDm = !r.impacta;
@@ -83,32 +138,82 @@ export async function tirarPedida(
       } else if (p.tipo === "dado_golpe") {
         // Lo cura a él: el DM lo ve en sus PV del próximo turno, no hace falta despertarlo.
         avisarDm = false;
-        const pj = await personaje(c, t.nombre);
         const dados = { caras: p.caras, total: pj.nivel, usados: pj.dados_golpe_usados };
         const r = gastarDadoDeGolpe(vidaDe(pj), dados, p.bono, rng);
-        await guardarVida(c, pj.id, r.vida);
+        const cancion = p.cancion && r.vida.estado !== "muerto" ? entero(rng, 1, p.cancion) : 0;
+        const vida = cancion ? curar(r.vida, cancion) : r.vida;
+        await guardarVida(c, pj.id, vida);
         await tx`update personaje set dados_golpe_usados = ${r.dados.usados} where id = ${pj.id}`;
-        detalle = `dado de golpe (d${p.caras}${signo(p.bono)}): recupera ${r.curado} PV, queda con ${r.vida.pv} de ${r.vida.pvMax}`;
+        detalle = `dado de golpe (d${p.caras}${signo(p.bono)}): recupera ${r.curado + cancion} PV${cancion ? ` (${cancion} por la canción de descanso)` : ""}, queda con ${vida.pv} de ${vida.pvMax}`;
+      } else if (p.tipo === "dado") {
+        const total = Math.max(0, tirar(p.dados, rng).total);
+        if (p.cura) {
+          // Cura (el segundo aliento): no hace falta despertar al DM, lo ve en los PV.
+          avisarDm = false;
+          const [o] =
+            await tx`select * from personaje where id = ${p.cura} and estado <> 'muerto' for update`;
+          if (!o) throw new ErrorHerramienta("ese personaje ya no está");
+          const v = curar(vidaDe(o), total);
+          await guardarVida(c, o.id, v);
+          detalle = `${p.motivo} (${p.dados}): ${o.nombre} recupera ${v.pv - o.pv_actual} PV, queda con ${v.pv} de ${v.pvMax}`;
+        } else detalle = `${p.motivo} (${p.dados}): ${total}`;
+      } else if (p.tipo === "concentracion") {
+        const d = tirarD20(p.bono, p.modo, rng);
+        exito = d.total >= p.cd;
+        dado20 = d.natural;
+        // Si la mantiene, el DM no tiene nada que narrar; si la pierde, el conjuro se corta.
+        avisarDm = !exito;
+        if (!exito) await tx`update personaje set concentracion = null where id = ${t.personaje_id}`;
+        detalle = `concentración en ${p.conjuro}: ${d.total} contra ${p.cd} (${dado(d.d20)}, ${signo(p.bono)}) · ${exito ? "la mantiene" : `la pierde: se termina ${p.conjuro}`}`;
+      } else if (p.tipo === "concurso") {
+        const d = tirarD20(p.bono, p.modo, rng);
+        const r = await resolverConcurso(c, pj, p, d.total);
+        exito = r.exito;
+        dado20 = d.natural;
+        detalle = `${p.nombre}: ${d.total} (${dado(d.d20)}, ${signo(p.bono)}) contra ${p.contraTexto} · ${r.texto}`;
       } else if (p.tipo === "salvacion") {
         const d = tirarD20(p.bono, p.modo, rng);
         exito = d.total >= p.cd;
         dado20 = d.natural;
         const tirado = Math.max(0, tirar(p.danio, rng).total);
-        const danio = exito ? Math.floor(tirado / 2) : tirado;
-        const pj = await personaje(c, t.nombre);
-        const v = aplicarDanio(vidaDe(pj), danio, { modo: pj.modo_muerte as ModoMuerte });
-        await guardarVida(c, pj.id, v);
+        const r = await daniarPersonaje(c, pj, exito ? Math.floor(tirado / 2) : tirado, p.tipoDanio);
+        const { vida: v, danio } = r;
         const queda = v.estado === "consciente" ? `le quedan ${v.pv} de ${v.pvMax} PV` : `queda ${v.estado}`;
         const fin = await revisarFinDelCombate(c);
-        detalle = `${p.nombre} contra ${p.contra}: ${d.total} contra ${p.cd} (${dado(d.d20)}, ${signo(p.bono)}) · ${exito ? "la pasa: la mitad del daño" : "fallo"} · ${danio} de daño ${p.tipoDanio}, ${queda}${fin ? " · cayeron todos los personajes" : ""}`;
+        detalle = `${p.nombre} contra ${p.contra}: ${d.total} contra ${p.cd} (${dado(d.d20)}, ${signo(p.bono)}) · ${exito ? "la pasa: la mitad del daño" : "fallo"} · ${danio} de daño ${p.tipoDanio}, ${queda}${r.volvio ? ` · pierde la forma de ${r.volvio}` : ""}${fin ? " · cayeron todos los personajes" : ""}`;
       } else {
-        const r = await tirarDanioPedido(c, p);
+        const danio = [p.danio, ...extras.map((x) => x.dados)].join("+");
+        const r = await tirarDanioPedido(c, { ...p, danio });
+        if (espacio) {
+          espacio.usados++;
+          await tx`update personaje set espacios_conjuro = ${tx.json(espacios)} where id = ${pj.id}`;
+        }
+        // Lo que es una vez por turno queda marcado en este turno.
+        const unaVez = extras.filter((x) => UNA_VEZ_POR_TURNO.includes(x.id));
+        if (unaVez.length && r.turno) {
+          const ef = efectosDe(pj);
+          ef.una_vez = { ...ef.una_vez, ...Object.fromEntries(unaVez.map((x) => [x.id, r.turno!])) };
+          await guardarEfectos(c, pj.id, ef);
+        }
+        // Bendición del oscuro (brujo infernal): al tumbar a un enemigo gana PV temporales.
+        let bendicion = 0;
+        if (
+          r.estado === "caído" &&
+          reconocerClase(pj.clase) === "brujo" &&
+          esSubclaseSrd("brujo", pj.subclase)
+        ) {
+          bendicion = Math.max(1, modificador(pj.car) + pj.nivel);
+          await guardarVida(c, pj.id, darPvTemporales(vidaDe(pj), bendicion));
+        }
         const fin = !r.fin
           ? ""
           : r.fin.resultado === "victoria"
             ? ` · ¡Ganaron el combate! ${r.fin.xp_por_personaje} XP cada uno`
             : " · cayeron todos los personajes";
-        detalle = `daño a ${p.objetivo}: ${r.danio} ${p.tipoDanio} (${p.danio}${p.critico ? ", crítico" : ""}) · ${r.estado === "caído" ? "cae" : `queda ${r.estado}`}${r.fase ? ` · ¡${r.fase}!` : ""}${fin}`;
+        const suma = extras.length
+          ? ` con ${extras.map((x) => x.texto.replace(/ \(.*/, "")).join(" y ")}`
+          : "";
+        detalle = `daño a ${p.objetivo}: ${r.danio} ${p.tipoDanio} (${danio}${p.sinDoblar ? `+${p.sinDoblar}` : ""}${p.critico ? ", crítico" : ""})${suma}${r.defensa ? ` · ${r.defensa}` : ""} · ${r.estado === "caído" ? "cae" : `queda ${r.estado}`}${r.fase ? ` · ¡${r.fase}!` : ""}${bendicion ? ` · gana ${bendicion} PV temporales` : ""}${fin}`;
       }
     } catch (e) {
       if (!(e instanceof ErrorHerramienta || e instanceof ErrorReglas)) throw e;
@@ -116,6 +221,12 @@ export async function tirarPedida(
       return { campaniaId: t.campania_id, avisarDm: false, aviso: `Esa tirada ya no vale: ${e.message}` };
     }
 
+    if (bardica) {
+      const ef = efectosDe(pj);
+      delete ef.inspiracion_bardica;
+      await guardarEfectos(c, pj.id, ef);
+    }
+    detalle += bardica;
     if (conInspiracion) detalle += " · con inspiración";
     // Pedida en un turno privado: el resultado solo lo ven el jugador y el DM.
     const para = (t.datos as { para?: string }).para ?? null;

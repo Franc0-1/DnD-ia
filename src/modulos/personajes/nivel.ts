@@ -204,7 +204,9 @@ export async function subirDeNivel(
     await tx`update personaje set nivel = ${r.nivel}, fue = ${r.atributos.fue}, des = ${r.atributos.des},
         con = ${r.atributos.con}, intel = ${r.atributos.intel}, sab = ${r.atributos.sab}, car = ${r.atributos.car},
         pv_max = pv_max + ${r.pvGanados},
-        pv_actual = case when estado = 'consciente' then pv_actual + ${r.pvGanados} else pv_actual end,
+        pv_actual = case when estado = 'consciente' then least(pv_actual + ${r.pvGanados},
+          case when agotamiento >= 4 then greatest(1, (pv_max + ${r.pvGanados}) / 2) else pv_max + ${r.pvGanados} end)
+          else pv_actual end,
         subclase = ${r.subclase}, rasgos = ${tx.json([...((p.rasgos as string[]) ?? []), ...r.rasgos])},
         conjuros = ${[...p.conjuros, ...nuevos]},
         competencias = ${[...new Set([...p.competencias, ...r.competencias])]},

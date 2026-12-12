@@ -65,6 +65,22 @@ export function multiplicadorPorCantidad(monstruos: number, jugadores: number): 
   return 2;
 }
 
+/**
+ * Qué tan difícil es un encuentro ya armado, con el mismo criterio que `armarEncuentro`: una dificultad llega
+ * hasta su presupuesto. Por debajo de la mitad del fácil, "trivial"; por encima del difícil, "mortal".
+ */
+export function dificultadDe(niveles: readonly number[], vds: readonly number[]) {
+  const xpAjustada = Math.round(
+    vds.reduce((s, vd) => s + xpPorVd(vd), 0) * multiplicadorPorCantidad(vds.length, niveles.length),
+  );
+  const dificultad =
+    xpAjustada <= presupuestoXp(niveles, "facil") / 2
+      ? "trivial"
+      : ((["facil", "media", "dificil"] as const).find((d) => xpAjustada <= presupuestoXp(niveles, d)) ??
+        "mortal");
+  return { dificultad, xpAjustada };
+}
+
 export interface MonstruoDisponible {
   slug: string;
   vd: number;

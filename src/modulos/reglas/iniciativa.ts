@@ -3,6 +3,8 @@ import { ErrorReglas, entero, type Rng } from "./azar";
 export interface Combatiente {
   id: string;
   bonoIniciativa: number;
+  /** Instinto salvaje del bárbaro: tira dos y se queda con el mejor. */
+  ventaja?: boolean;
 }
 
 export interface Orden {
@@ -19,7 +21,7 @@ export interface Orden {
 export function tirarIniciativa(combatientes: readonly Combatiente[], rng: Rng) {
   return combatientes
     .map((c) => {
-      const natural = entero(rng, 1, 20);
+      const natural = c.ventaja ? Math.max(entero(rng, 1, 20), entero(rng, 1, 20)) : entero(rng, 1, 20);
       return {
         id: c.id,
         natural,

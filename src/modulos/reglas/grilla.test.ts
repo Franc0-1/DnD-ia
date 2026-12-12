@@ -4,6 +4,7 @@ import {
   alcanzables,
   aLaVista,
   camino,
+  cobertura,
   distanciaPies,
   explorar,
   generarMapa,
@@ -126,5 +127,48 @@ describe("grilla de combate", () => {
     }
     // Misma semilla, mismo mapa.
     expect(generarMapa(tipo, crearRng(7))).toEqual(generarMapa(tipo, crearRng(7)));
+  });
+
+  it("el terreno difícil cuesta el doble y el camino lo evita si rodear sale más barato", () => {
+    // Una franja de maleza en la columna C, con un hueco de piso en C5.
+    const maleza: Mapa = { tipo: "bosque", filas: ["..~..", "..~..", "..~..", "..~..", "....."] };
+    const pies = recorrido(maleza, { x: 0, y: 0 });
+    // Cruzar por C1 cuesta 10 por la maleza: A1 → C1 (15) y hasta E1 (20).
+    expect(pies[2]).toBe(15);
+    expect(pies[4]).toBe(25);
+    expect(
+      validarMovimiento({
+        desde: { x: 0, y: 0 },
+        hasta: { x: 2, y: 0 },
+        restantes: 15,
+        ocupadas: [],
+        mapa: maleza,
+      }),
+    ).toBe(15);
+    expect(() =>
+      validarMovimiento({
+        desde: { x: 1, y: 0 },
+        hasta: { x: 2, y: 0 },
+        restantes: 5,
+        ocupadas: [],
+        mapa: maleza,
+      }),
+    ).toThrow(/C1 queda a 10 pies/);
+    expect(camino(maleza, { x: 1, y: 0 }, { x: 3, y: 0 }).map(nombreCasilla)).toEqual(["B1", "C1"]);
+    // Los mapas generados traen terreno difícil, salvo el llano.
+    const conMaleza = generarMapa("bosque", crearRng(3));
+    expect(conMaleza.filas.join("")).toContain("~");
+    expect(mapaLlano().filas.join("")).not.toContain("~");
+  });
+
+  it("cobertura: una pared en medio da media o tres cuartos; una criatura, media; al lado, ninguna", () => {
+    const sala: Mapa = { tipo: "mazmorra", filas: [".....", ".....", "..#..", ".....", "....."] };
+    expect(cobertura(sala, { x: 0, y: 0 }, { x: 1, y: 0 })).toBe(0);
+    expect(cobertura(sala, { x: 0, y: 4 }, { x: 4, y: 4 })).toBe(0);
+    // Detrás de la columna, de frente: la tapa casi entera.
+    expect(cobertura(sala, { x: 0, y: 2 }, { x: 4, y: 2 })).toBe(5);
+    // En diagonal a la columna, la tapa a medias.
+    expect(cobertura(sala, { x: 0, y: 1 }, { x: 4, y: 2 })).toBe(2);
+    expect(cobertura(sala, { x: 0, y: 0 }, { x: 4, y: 0 }, [{ x: 2, y: 0 }])).toBe(2);
   });
 });

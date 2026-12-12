@@ -8,6 +8,8 @@ import {
   modoDeAtaque,
   modoDePrueba,
   puedeActuar,
+  textoAgotamiento,
+  velocidadConAgotamiento,
   vidaInicial,
 } from "./index";
 
@@ -96,5 +98,25 @@ describe("acciones", () => {
     expect(criticoAutomatico(["paralizado"], true)).toBe(true);
     expect(criticoAutomatico(["paralizado"], false)).toBe(false);
     expect(criticoAutomatico(["derribado"], true)).toBe(false);
+  });
+});
+
+describe("agotamiento", () => {
+  it("se acumula: pruebas, velocidad, ataques y salvaciones", () => {
+    const prueba = (n: number) =>
+      modoDePrueba({ condiciones: [], tipo: "prueba", atributo: "fue", agotamiento: n });
+    const salva = (n: number) =>
+      modoDePrueba({ condiciones: [], tipo: "salvacion", atributo: "con", agotamiento: n });
+    expect([prueba(0), prueba(1), salva(2), salva(3)]).toEqual([
+      "normal",
+      "desventaja",
+      "normal",
+      "desventaja",
+    ]);
+    expect([0, 1, 2, 4, 5].map((n) => velocidadConAgotamiento(30, n))).toEqual([30, 30, 15, 15, 0]);
+    const ataque = (n: number) =>
+      modoDeAtaque({ atacante: [], objetivo: [], cuerpoACuerpo: true, agotamiento: n });
+    expect([ataque(2), ataque(3)]).toEqual(["normal", "desventaja"]);
+    expect(textoAgotamiento(2)).toBe("desventaja en las pruebas, velocidad a la mitad");
   });
 });

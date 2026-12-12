@@ -5,6 +5,12 @@ import type { Llm } from "@/modulos/ia";
 import {
   ALTO_MUNDO,
   ANCHO_MUNDO,
+  cargaDe,
+  HORAS_DE_MARCHA,
+  RITMOS,
+  textoCarga,
+  viaje,
+  type Ritmo,
   BIOMAS,
   conectar,
   lugarLibre,
@@ -23,8 +29,29 @@ import { ErrorHerramienta, herramienta, normalizar, type Contexto } from "./herr
 
 type Consulta = Contexto["tx"] | ReturnType<typeof db>;
 import { registrarUso } from "./uso";
+import { esquemaAgua, esquemaComida, pasanDias } from "./viaje";
 
 const MAX_LUGARES = 30;
+
+/**
+ * Casillas del camino más corto entre dos lugares, por los caminos del mapa (Dijkstra; cada tramo mide lo que
+ * su sendero). Si no hay camino que los una, a campo traviesa.
+ */
+function distanciaPorCaminos(m: Awaited<ReturnType<typeof cargar>>, desde: number, hasta: number) {
+  const largo = (a: number, b: number) =>
+    Math.abs(m.lugares[a]!.x - m.lugares[b]!.x) + Math.abs(m.lugares[a]!.y - m.lugares[b]!.y);
+  const dist = m.lugares.map((_, i) => (i === desde ? 0 : Infinity));
+  const hecho = new Set<number>();
+  for (;;) {
+    let u = -1;
+    for (let j = 0; j < dist.length; j++)
+      if (!hecho.has(j) && dist[j]! < (u < 0 ? Infinity : dist[u]!)) u = j;
+    if (u < 0) return largo(desde, hasta);
+    if (u === hasta) return dist[u]!;
+    hecho.add(u);
+    for (const v of m.vecinos(u)) dist[v] = Math.min(dist[v]!, dist[u]! + largo(u, v));
+  }
+}
 
 // Los números van sin mínimo ni máximo: si la IA se pasa, se acomoda al mapa en vez de fallar.
 export const esquemaLugares = z.object({
@@ -211,8 +238,25 @@ const nombreLugar = z.string().min(1).max(60).describe("El nombre del lugar, com
 export const HERRAMIENTAS_MUNDO = [
   herramienta(
     "viajar",
-    "El grupo llega a otro lugar del mapa: los muñecos caminan hasta ahí y el lugar queda visitado (los jugadores ven su nombre y los caminos que salen de él). Usala cuando llegan, no cuando lo deciden.",
-    z.object({ lugar: nombreLugar }),
+    "El grupo llega a otro lugar del mapa: los muñecos caminan hasta ahí y el lugar queda visitado (los jugadores ven su nombre y los caminos que salen de él). Usala cuando llegan, no cuando lo deciden. El sistema cuenta la distancia por los caminos (3 millas por casilla), las horas y los días según el ritmo, el día de la campaña, y que coman y tomen agua cada día (raciones del equipo, hambre, sed); pide la salvación de Constitución si hay marcha forzada o poca agua.",
+    z.object({
+      lugar: nombreLugar,
+      ritmo: z
+        .enum(Object.keys(RITMOS) as Ritmo[])
+        .default("normal")
+        .describe(
+          "rapido (4 millas por hora, -5 a la Percepción pasiva), normal (3) o lento (2, pueden ir con sigilo)",
+        ),
+      horas_por_dia: z
+        .number()
+        .int()
+        .min(1)
+        .max(24)
+        .default(HORAS_DE_MARCHA)
+        .describe("Horas de marcha por día; más de 8 es marcha forzada (salvación de Constitución)"),
+      comida: esquemaComida,
+      agua: esquemaAgua,
+    }),
     async (c, e) => {
       const m = await cargar(c.tx, c.campaniaId);
       const i = m.lugares.findIndex((l) => normalizar(l.nombre) === normalizar(e.lugar));
@@ -221,12 +265,51 @@ export const HERRAMIENTAS_MUNDO = [
           `No hay ningún lugar "${e.lugar}" en el mapa. Lugares: ${m.lugares.map((l) => l.nombre).join(", ")}. Si es nuevo, agregalo antes con anotar_lugar.`,
         );
       const l = m.lugares[i]!;
+      const desde = m.lugares.findIndex((x) => x.id === m.actual);
+      if (desde === i) throw new ErrorHerramienta(`El grupo ya está en ${l.nombre}.`);
+      // El primer lugar de la campaña es donde empiezan: no hay viaje.
+      let tramo = null;
+      if (desde >= 0) {
+        const grupo = await c.tx`select nombre, agotamiento, fue, equipo,
+            mo_cobre + mo_plata + mo_electro + mo_oro + mo_platino as monedas,
+            coalesce((select jsonb_agg(jsonb_build_object('nombre', o.nombre, 'cantidad', i.cantidad))
+              from inventario i join objeto o on o.id = i.objeto_id where i.personaje_id = p.id), '[]') as objetos
+          from personaje p where campania_id = ${c.campaniaId} and estado = 'consciente'`;
+        const pesados = grupo.flatMap((p) => {
+          const k = cargaDe(p.fue, p.equipo, p.objetos, Number(p.monedas));
+          return k.velocidadMaxima !== null ? [`${p.nombre} (${textoCarga(k)})`] : [];
+        });
+        if (pesados.length)
+          throw new ErrorHerramienta(
+            `No pueden viajar así: ${pesados.join(", ")}. Que dejen o repartan algo (quitar_objeto, o que otro lo lleve).`,
+          );
+        const lentos = grupo.filter((p) => p.agotamiento >= 2);
+        const v = viaje(distanciaPorCaminos(m, desde, i), e.ritmo, e.horas_por_dia, lentos.length > 0);
+        const dias = await pasanDias(c, v.dias, { comida: e.comida, agua: e.agua, marcha: v.cdMarcha });
+        tramo = {
+          desde: m.lugares[desde]!.nombre,
+          millas: v.millas,
+          horas_de_marcha: v.horas,
+          dias: v.dias,
+          ...(RITMOS[e.ritmo].efecto && { ritmo: `${e.ritmo}: ${RITMOS[e.ritmo].efecto}` }),
+          ...(lentos.length && {
+            lento_por: `${lentos.map((x) => x.nombre).join(", ")} (agotamiento: va a media velocidad)`,
+          }),
+          ...(v.cdMarcha && { marcha_forzada: `CD ${v.cdMarcha} de Constitución` }),
+          dia_de_la_campania: dias.dia,
+          comida_y_agua: dias.personajes,
+        };
+      }
       await c.tx`update ubicacion set visitada = true where id = ${l.id}`;
       await c.tx`update campania set ubicacion_id = ${l.id} where id = ${c.campaniaId}`;
+      if (tramo)
+        await c.tx`insert into evento (campania_id, tipo, actor, datos) values (${c.campaniaId}, 'viaje', 'dm',
+          ${c.tx.json({ texto: `Viajan de ${tramo.desde} a ${l.nombre}: ${tramo.millas} millas, ${tramo.dias} ${tramo.dias === 1 ? "día" : "días"} (día ${tramo.dia_de_la_campania})` })})`;
       return {
         llegaron: l.nombre,
         descripcion: l.descripcion,
         caminos_a: m.vecinos(i).map((j) => m.lugares[j]!.nombre),
+        ...(tramo && { viaje: tramo }),
       };
     },
   ),

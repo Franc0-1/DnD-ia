@@ -32,10 +32,13 @@ export function resolverAtaque(a: {
   rng: Rng;
   modo?: Modo;
   criticoAutomatico?: boolean;
+  /** Desde qué natural es crítico (y pega siempre): 20, o 19 y 18 para el campeón. */
+  criticoDesde?: number;
 }): ResultadoAtaque {
   const tirada = tirarD20(a.bonoAtaque, a.modo ?? "normal", a.rng);
-  const impacta = !tirada.natural1 && (tirada.natural20 || tirada.total >= a.ca);
-  return { tirada, impacta, critico: impacta && (tirada.natural20 || a.criticoAutomatico === true) };
+  const natural = tirada.natural >= (a.criticoDesde ?? 20);
+  const impacta = !tirada.natural1 && (natural || tirada.total >= a.ca);
+  return { tirada, impacta, critico: impacta && (natural || a.criticoAutomatico === true) };
 }
 
 /** Prueba de característica contra una CD. El 20 y el 1 no son automáticos. */

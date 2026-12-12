@@ -133,8 +133,10 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
         rng,
       );
       if (golpe.error) {
-        // No llegó: este turno solo se acercó.
-        expect(golpe.texto).toMatch(/está a \d+ pies de .* y ese ataque llega a 5/);
+        // No llegó (este turno solo se acercó), o cayó por un ataque de oportunidad al irse de otro goblin.
+        expect(golpe.texto).toMatch(
+          /está a \d+ pies de .* y ese ataque llega a 5|no está en condiciones de atacar/,
+        );
       } else {
         expect(golpe.datos).toMatchObject({ pendiente: true, tirada: `ataque a ${objetivo.nombre} (d20+5)` });
         const jugador = jugadores[NOMBRES.indexOf(estado.turno_de)]!;
@@ -207,10 +209,14 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
     expect((await verMesa(solo, codigo))!.tiradas[0]!.texto).toBe("Solo se movió a D4 (10 pies)");
     // Deshacer: vuelve adonde empezó el turno (B4) con todos sus pies, aunque se haya movido en dos pasos.
     await moverMiFicha(solo, codigo, { x: 4, y: 3 });
-    expect((await verMesa(solo, codigo))!.combate).toMatchObject({ restantes: 15, movido: 15 });
+    expect((await verMesa(solo, codigo))!.combate).toMatchObject({
+      restantes: 15,
+      movido: 15,
+      deshacible: true,
+    });
     await deshacerMovimiento(solo, codigo);
     const deshecho = (await verMesa(solo, codigo))!;
-    expect(deshecho.combate).toMatchObject({ restantes: 30, movido: 0 });
+    expect(deshecho.combate).toMatchObject({ restantes: 30, movido: 0, deshacible: false });
     expect(deshecho.combate!.participantes.find((p) => p.nombre === "Solo")!.pos).toEqual({ x: 1, y: 3 });
     expect(deshecho.tiradas[0]!.texto).toBe("Solo volvió a B4 (deshizo su movimiento)");
     await expect(deshacerMovimiento(solo, codigo)).rejects.toThrow(/Todavía no te moviste/);
@@ -256,13 +262,17 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
     salas.push(codigo);
     await guardarPersonaje(solo, codigo, ficha("Solo"));
     const campania = await campaniaDe(codigo);
-    await herramienta(campania, "iniciar_combate", { enemigos: [{ monstruo: "goblin" }], mapa: "cueva" });
+    await herramienta(campania, "iniciar_combate", {
+      enemigos: [{ monstruo: "goblin" }],
+      mapa: "cueva",
+      luz: "brillante",
+    });
     const [co] = await db()`select id, orden, mapa, explorado from combate
       where campania_id = ${campania} and estado = 'activo'`;
     expect(co!.mapa.tipo).toBe("cueva");
     expect(co!.explorado).toMatch(/^[01]+$/);
     for (const p of await db()`select pos_x, pos_y from participante where combate_id = ${co!.id}`)
-      expect(co!.mapa.filas[p.pos_y][p.pos_x]).toBe(".");
+      expect(co!.mapa.filas[p.pos_y][p.pos_x]).not.toBe("#");
 
     // Desde acá, un mapa fijo: una pared en la columna C que solo deja pasar por la fila 5. Solo en A1, el goblin en E1.
     const filas = ["..#..", "..#..", "..#..", "..#..", "....."];
@@ -493,10 +503,14 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
     const avisos =
       await db()`select contenido from mensaje where campania_id = ${campania} and autor_tipo = 'sistema'
       and turno_id is null order by created_at`;
-    expect(avisos.map((a) => a.contenido)).toEqual([
-      expect.stringMatching(/^Beto \(Beto\) dejó la partida/),
-      expect.stringMatching(/Votación «¿Seguimos\?»: ganó «Sí» con 2 de 2/),
-    ]);
+    // Se guardan en la misma transacción (mismo created_at): el orden entre los dos no está definido.
+    expect(avisos).toHaveLength(2);
+    expect(avisos.map((a) => a.contenido)).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^Beto \(Beto\) dejó la partida/),
+        expect.stringMatching(/Votación «¿Seguimos\?»: ganó «Sí» con 2 de 2/),
+      ]),
+    );
 
     // Cerrada: el que se fue no vuelve a entrar, los que ya estaban sí.
     await gestionarCampania(ana, codigo, "cerrar");
@@ -577,6 +591,16 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
       expect.stringMatching(/no le quedan dados de golpe|no está herido/),
     ]);
 
+    // El brujo recupera sus espacios con el corto.
+    await db()`update personaje set clase = 'brujo' where campania_id = ${campania}`;
+    expect((await herramienta(campania, "descanso_corto", {})).datos.recuperan_espacios_de_conjuro).toEqual([
+      "Solo",
+    ]);
+    const [brujo] = await db()`select espacios_conjuro from personaje where campania_id = ${campania}`;
+    expect(brujo!.espacios_conjuro).toEqual({ 1: { max: 2, usados: 0 } });
+    await db()`update personaje set clase = 'guerrero', espacios_conjuro = ${db().json({ 1: { max: 2, usados: 2 } })}
+      where campania_id = ${campania}`;
+
     await herramienta(campania, "descanso_largo", {});
     const [p] = await db()`select pv_actual, dados_golpe_usados, condiciones, espacios_conjuro from personaje
       where campania_id = ${campania}`;
@@ -615,5 +639,82 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
     ]);
     await deshacerMovimiento(solo, codigo);
     expect((await yo()).huella).toEqual([]);
+
+    // Derribado: pararse cuesta la mitad de los 30 pies, y deshacer lo deja otra vez en el piso.
+    await herramienta(campania, "condicion", { quien: "Solo", condicion: "derribado" });
+    expect((await verMesa(solo, codigo))!.combate!.restantes).toBe(15);
+    await expect(moverMiFicha(solo, codigo, { x: 4, y: 0 })).rejects.toThrow(/quedan 15/);
+    await moverMiFicha(solo, codigo, { x: 3, y: 0 });
+    expect(await yo()).toMatchObject({ condiciones: [], pos: { x: 3, y: 0 } });
+    expect((await verMesa(solo, codigo))!.combate!.restantes).toBe(0);
+    await deshacerMovimiento(solo, codigo);
+    expect(await yo()).toMatchObject({ condiciones: ["derribado"], pos: { x: 0, y: 0 } });
+  });
+  it("conjuros: gastan espacios, el truco y el ritual no, y el daño pone a prueba la concentración", async () => {
+    const codigo = await crearSala({ perfilId: solo, nombre: "Magia", modoMuerte: "suave" });
+    salas.push(codigo);
+    await guardarPersonaje(solo, codigo, {
+      ...ficha("Solo"),
+      clase: "mago",
+      nivel: 3,
+      conjuros: [
+        "Mano de mago (truco)",
+        "Proyectil mágico",
+        "Nube brumosa",
+        "Detectar magia",
+        "Contorno borroso",
+      ],
+    });
+    const campania = await campaniaDe(codigo);
+    const lanzar = (input: object) =>
+      herramienta(campania, "lanzar_conjuro", { personaje: "Solo", ...input });
+
+    // Mago 3: cuatro de nivel 1 y dos de nivel 2.
+    expect((await lanzar({ conjuro: "mano de mago" })).datos).toMatchObject({
+      le_quedan: ["nivel 1: 4/4", "nivel 2: 2/2"],
+    });
+    expect((await lanzar({ conjuro: "Detectar magia", ritual: true })).datos).not.toHaveProperty(
+      "espacio_gastado",
+    );
+    expect((await lanzar({ conjuro: "Proyectil mágico", ritual: true })).texto).toMatch(
+      /no se puede lanzar como ritual/,
+    );
+    expect((await lanzar({ conjuro: "Bola de fuego" })).texto).toMatch(/no tiene Bola de fuego en su hoja/);
+    expect((await lanzar({ conjuro: "Proyectil mágico", nivel: 2 })).datos).toMatchObject({
+      espacio_gastado: 2,
+      a_nivel_superior: true,
+    });
+    expect((await lanzar({ conjuro: "Nube brumosa" })).datos).toMatchObject({
+      espacio_gastado: 1,
+      concentracion: "Nube brumosa",
+    });
+    // Otro de concentración suelta el anterior.
+    expect((await lanzar({ conjuro: "Contorno borroso" })).datos).toMatchObject({
+      espacio_gastado: 2,
+      deja_de_concentrarse_en: "Nube brumosa",
+    });
+    expect((await lanzar({ conjuro: "Contorno borroso" })).texto).toMatch(
+      /no tiene espacios libres de nivel 2 o más\. Le quedan: nivel 1: 3\./,
+    );
+    for (let i = 0; i < 3; i++) await lanzar({ conjuro: "Proyectil mágico" });
+    expect((await lanzar({ conjuro: "Proyectil mágico" })).texto).toMatch(/No le queda ninguno/);
+
+    // Recibe 4 de daño: CD 10, y la salvación la tira él desde su panel.
+    await herramienta(campania, "aplicar_danio", { personaje: "Solo", dados: "4", tipo: "contundente" });
+    expect((await verMesa(solo, codigo))!.pendientes[0]).toMatchObject({
+      texto: "concentración en Contorno borroso (d20+2)",
+    });
+    // rng que saca 1: la pierde y le avisa al DM.
+    expect(await tirarPedida(solo, codigo, () => 0)).toMatchObject({ avisarDm: true });
+    const [p] =
+      await db()`select concentracion, espacios_conjuro from personaje where campania_id = ${campania}`;
+    expect(p!.concentracion).toBeNull();
+
+    // El descanso largo devuelve los espacios.
+    await herramienta(campania, "descanso_largo", {});
+    expect((await lanzar({ conjuro: "Proyectil mágico" })).datos.le_quedan).toEqual([
+      "nivel 1: 3/4",
+      "nivel 2: 2/2",
+    ]);
   });
 });

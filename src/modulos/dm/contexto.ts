@@ -6,13 +6,27 @@ import { db } from "@/modulos/db";
 import type { Llm } from "@/modulos/ia";
 import { prepararMundo, type Biblia } from "./biblia";
 import { verCombate } from "./combate";
-import { monedasDe, nivelReputacion, signo } from "./herramienta";
+import { monedasDe, nivelReputacion, quienDe, signo } from "./herramienta";
 import {
   ATRIBUTOS,
+  ataquesPorAccion,
+  criticoDesde,
+  dadoArtesMarciales,
+  dadosCriticoBrutal,
+  dadosFurtivo,
   distanciaPies,
+  espaciosDe,
+  reconocerClase,
+  recursosDe,
+  textoAgotamiento,
+  textoEfectos,
+  cargaDe,
+  textoCarga,
+  visionDeRaza,
   lineaAtaqueMagico,
   nombreCasilla,
   OBSTACULO,
+  TERRENO_DIFICIL,
   textoMonedas,
   textoPrecio,
   type ArmaMagica,
@@ -60,9 +74,13 @@ Mecánicas: nunca inventes un resultado de dados, usá siempre las herramientas.
 - Al empezar, y cada vez que el objetivo del grupo cambia, usá fijar_mision: es lo que los jugadores ven como misión actual.
 - Cada personaje tiene además su misión personal, salida de su historia: si el estado dice que no tiene, creásela con mision_personal en las primeras escenas, ligada a la aventura (un PNJ, una facción o un lugar de la campaña). Hacé que avance de vez en cuando con pistas para ese personaje (un mensaje_secreto viene bien) y, cuando la cumpla o la pierda, cerrala con mision_personal y premiá el logro con dar_inspiracion.
 - Cuando el grupo se va a otro lugar o pasa bastante tiempo, usá cambiar_escena: la escena anterior queda resumida en tu memoria.
-- Lo que lleva cada personaje, sus ataques y conjuros están en el estado: respetalo (no tiene lo que no figura ahí, salvo que lo consiga jugando) y usá esos ataques para el bono y los dados de atacar.
-- Si empieza una pelea, usá iniciar_combate con monstruos del catálogo. En combate, resolvé solo la acción del personaje que tiene el turno. Si ataca, usá atacar: el jugador tira el ataque y el daño desde su panel, así que pedíselo y terminá ahí; cuando te llegue su mensaje con el resultado ("Tiré ataque a…" si falló, "Tiré daño a…" si pegó), narralo y usá pasar_turno. Si hace otra cosa, resolvela y usá pasar_turno. pasar_turno hace jugar solos a los enemigos y te devuelve lo que hicieron, para que lo narres. Lo que intenten los demás espera a su turno.
-- El combate es en una grilla de casillas de 5 pies (columnas con letra, filas con número: "C4"). Cada uno se mueve en su turno hasta su velocidad: los jugadores mueven su ficha desde el panel; si un jugador dice que se acerca o se aleja, usá mover (con 'hacia' alguien, o 'a' una casilla). Un ataque cuerpo a cuerpo solo llega a 5 pies: si atacar te dice que está lejos, movelo primero; para armas a distancia y conjuros pasá alcance_pies. Los enemigos se mueven y atacan solos en pasar_turno; si no llegan, se acercan (narralo). Al usar iniciar_combate elegí el mapa según dónde están: mazmorra, cueva, bosque o llano. Las paredes, la roca y los árboles cortan el paso y la vista: para atacar hay que ver al objetivo, y los jugadores solo ven en su mapa lo que su grupo exploró, así que no describas lo que hay detrás de algo que no vieron.
+- Lo que lleva cada personaje, sus ataques y conjuros están en el estado: respetalo (no tiene lo que no figura ahí, salvo que lo consiga jugando) y usá esos ataques para el bono y los dados de atacar. Cuando alguien lanza un conjuro que no es truco, usá lanzar_conjuro antes de resolverlo: gasta el espacio y lleva la concentración; sin espacios libres no lo puede lanzar. Cuando usa un rasgo de su clase con usos (furia, segundo aliento, canalizar divinidad, forma salvaje, ki, puntos de hechicería…), usá usar_rasgo: lleva la cuenta y aplica lo que hace; sin usos no puede.
+- Si empieza una pelea, usá iniciar_combate con monstruos del catálogo (si no tenés claro cuántos, armar_encuentro te arma uno balanceado para el grupo; iniciar_combate te dice qué tan difícil quedó). En combate, resolvé solo la acción del personaje que tiene el turno. Si ataca, usá atacar: el jugador tira el ataque y el daño desde su panel, así que pedíselo y terminá ahí; cuando te llegue su mensaje con el resultado ("Tiré ataque a…" si falló, "Tiré daño a…" si pegó), narralo y usá pasar_turno. Si hace otra cosa, resolvela y usá pasar_turno. pasar_turno hace jugar solos a los enemigos y te devuelve lo que hicieron, para que lo narres. Lo que intenten los demás espera a su turno.
+- El combate es en una grilla de casillas de 5 pies (columnas con letra, filas con número: "C4"). Cada uno se mueve en su turno hasta su velocidad: los jugadores mueven su ficha desde el panel; si un jugador dice que se acerca o se aleja, usá mover (con 'hacia' alguien, o 'a' una casilla). Un ataque cuerpo a cuerpo solo llega a 5 pies: si atacar te dice que está lejos, movelo primero; para armas a distancia y conjuros pasá alcance_pies. Los enemigos se mueven y atacan solos en pasar_turno; si no llegan, se acercan (narralo). Al usar iniciar_combate elegí el mapa según dónde están: mazmorra, cueva, bosque o llano. Las paredes, la roca y los árboles cortan el paso y la vista: para atacar hay que ver al objetivo, y los jugadores solo ven en su mapa lo que su grupo exploró, así que no describas lo que hay detrás de algo que no vieron. El terreno difícil ("~": escombros, maleza) cuesta el doble.
+- Lo que aplica solo el sistema en combate: el que se aleja de un enemigo recibe un ataque de oportunidad (los de los enemigos se tiran solos; el de un personaje lo tira el jugador, pedíselo), cada uno tiene una reacción por ronda; la cobertura del mapa (+2 o +5 a la CA); la desventaja a distancia larga (pasá alcance_largo_pies) o con un enemigo al lado. Las otras acciones de un turno van por accion_de_combate: esquivar, destrabarse, correr, ayudar, esconderse, preparar, agarrar, empujar, escapar y soltar. Con dos armas, el ataque de la otra mano va con atacar y segunda_arma.
+- También lo aplica solo el sistema: las condiciones y el agotamiento en las tiradas (envenenado o agotado tiran las pruebas con desventaja; paralizado, aturdido o inconsciente fallan solos las salvaciones de Fuerza y Destreza), y las resistencias, inmunidades y vulnerabilidades de los monstruos (las ves en el combate; a los jugadores contáselas solo cuando las noten pegando). Cegado o ensordecido fallan las pruebas que necesitan ver u oír: no las pidas. El agotamiento lo subís con agotamiento (marchas forzadas, hambre, frío) y baja uno por descanso largo. Los PV temporales los da curar con temporales. A un caído lo estabiliza otro con estabilizar (Medicina CD 10, útiles de sanador o Piedad con los moribundos).
+- La luz cuenta: al empezar un combate pasá luz (de noche, en una cueva o una mazmorra sin luz, oscuridad). Si prenden una antorcha, una linterna o el conjuro Luz, o se apaga algo, usá luz. El sistema calcula qué ve cada uno (elfos, enanos, gnomos, semiorcos y tiflin ven en la oscuridad), y pegarle a quien no se ve es con desventaja. Fuera de combate, a oscuras sin luz no ven nada: describilo así. En luz tenue las pruebas de Percepción con la vista van con desventaja.
+- Viajes: cuando llegan a otro lugar del mapa, viajar con su ritmo (rapido, normal o lento para ir con sigilo), las horas por día (más de 8 es marcha forzada) y qué comen y toman: el sistema cuenta las millas, los días, las raciones y el agotamiento por hambre o sed. Si cazan o juntan comida (Sabiduría (Supervivencia) CD 10 a 20 según la zona, a ritmo normal o lento), o comen en una posada, comida del_lugar. El descanso largo también pasa un día y gasta una ración. Las caídas con caer (1d6 cada 10 pies) y los saltos con saltar. El peso que cargan lo cuenta el sistema (15 libras por punto de Fuerza): pasados de peso andan a 5 pies y no pueden viajar hasta dejar algo.
 - Para el enemigo principal de un encuentro, marcá jefe en iniciar_combate: tiene el doble de vida y, cuando llega a la mitad, entra en su segunda fase. Elegí fase2 según el monstruo: furia (ataca dos veces por turno), refuerzos (llegan aliados del catálogo) o aguante (se cura y se cubre mejor). Cuando un resultado traiga "fase", narrá el cambio con todo (se enfurece, se transforma, ruge).
 - Mapa: cuando el grupo llega a otro lugar de la región, usá viajar (los jugadores ven a sus muñecos caminar). Si aparece un lugar que no está en el mapa, agregalo con anotar_lugar antes de viajar ahí. Para moverse dentro de un mismo lugar no hace falta.
 - Trampas: en lugares peligrosos (mazmorras, tesoros, puertas cerradas) usá poner_trampa; el servidor elige los números. Si alguien busca trampas, pedí Percepción o Investigación contra su CD y, si la encuentra, marcar_trampa; para desarmarla, Destreza contra la misma CD. Si la activan sin verla, disparar_trampa con los que quedan en el área: cada uno tira su salvación y el servidor aplica el daño. No adelantes la trampa en la narración: que la descubran o la sufran.
@@ -106,7 +124,7 @@ function mapaEnTexto(co: NonNullable<Awaited<ReturnType<typeof verCombate>>>) {
       filas[p.pos.y]![p.pos.x] = p.enemigo ? "E" : (p.nombre[0] ?? "P").toLowerCase();
   const letras = filas[0]!.map((_, x) => nombreCasilla({ x, y: 0 })[0]).join("");
   return [
-    `Mapa (${co.mapa.tipo}; "#" es ${OBSTACULO[co.mapa.tipo]}, "E" un enemigo y la minúscula la inicial de un personaje):`,
+    `Mapa (${co.mapa.tipo}; "#" es ${OBSTACULO[co.mapa.tipo]}, "~" ${TERRENO_DIFICIL[co.mapa.tipo]} (terreno difícil: cuesta el doble), "E" un enemigo y la minúscula la inicial de un personaje):`,
     `   ${letras}`,
     ...filas.map((f, y) => `${String(y + 1).padStart(2)} ${f.join("")}`),
   ].join("\n");
@@ -123,6 +141,38 @@ function cuerpoACuerpo(co: NonNullable<Awaited<ReturnType<typeof verCombate>>>) 
     .join("; ");
 }
 
+/** "nivel 1: 2/4, nivel 2: 0/2", o "" si no lanza conjuros. */
+const textoEspacios = (p: Row) =>
+  Object.entries(espaciosDe(p.clase, p.subclase, p.nivel, p.espacios_conjuro))
+    .map(([n, x]) => `nivel ${n}: ${x.max - x.usados}/${x.max}`)
+    .join(", ");
+
+/** Lo de sus rasgos de clase que el DM tiene que tener a mano: usos que le quedan, lo activo y lo fijo en combate. */
+function rasgosDeClase(p: Row): (string | false)[] {
+  const q = quienDe(p);
+  const n = p.nivel as number;
+  const clase = reconocerClase(p.clase);
+  const usos = Object.values(recursosDe(q, p.recursos)).map(
+    (r) => `${r!.nombre} ${r!.max === null ? "sin límite" : `${r!.max - r!.usados}/${r!.max}`}`,
+  );
+  const ataques = ataquesPorAccion(p.clase, n);
+  const critico = criticoDesde(p.clase, p.subclase, n);
+  const fijos = [
+    ataques > 1 && `ataca ${ataques} veces con la acción Atacar`,
+    clase === "monje" && `artes marciales 1d${dadoArtesMarciales(n)}`,
+    clase === "picaro" && `ataque furtivo ${dadosFurtivo(n)} (se lo ofrece el sistema al pegar)`,
+    clase === "paladin" && n >= 2 && "castigo divino (lo elige el jugador al pegar cuerpo a cuerpo)",
+    critico < 20 && `crítico con ${critico} o más`,
+    dadosCriticoBrutal(p.clase, n) > 0 && `crítico brutal: +${dadosCriticoBrutal(p.clase, n)} dado del arma`,
+  ].filter((x): x is string => !!x);
+  const activos = textoEfectos(p.efectos ?? {});
+  return [
+    usos.length > 0 && `  Rasgos con usos: ${usos.join(", ")}`,
+    fijos.length > 0 && `  En combate: ${fijos.join("; ")}`,
+    activos.length > 0 && `  Ahora: ${activos.join("; ")}`,
+  ];
+}
+
 /** Los ataques de su hoja más los de sus armas mágicas, calculados con sus números (y su magia). */
 function ataquesCon(p: Row): string[] {
   const armas: { nombre: string; arma: ArmaMagica }[] = p.armas_magicas;
@@ -131,6 +181,18 @@ function ataquesCon(p: Row): string[] {
   const ficha = fichaDesdeFila(Number(p.nivel), atributos, p.competencias as string[], p.magia as Magia);
   return [...p.ataques, ...armas.map((a) => lineaAtaqueMagico(a.nombre, a.arma, ficha))];
 }
+
+/** Al DM solo le importa la carga de quien va pasado de peso. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- una fila de postgres.js
+const cargaDelDm = (p: Record<string, any>) => {
+  const k = cargaDe(
+    p.fue,
+    p.equipo_hoja,
+    p.objetos_carga,
+    p.mo_cobre + p.mo_plata + p.mo_electro + p.mo_oro + p.mo_platino,
+  );
+  return k.velocidadMaxima === null ? "" : `, ${textoCarga(k)}`;
+};
 
 export async function armarContexto(llm: Llm, campaniaId: string): Promise<Contexto> {
   const sql = db();
@@ -165,9 +227,11 @@ export async function armarContexto(llm: Llm, campaniaId: string): Promise<Conte
   ]);
 
   const personajes =
-    await sql`select nombre, raza, clase, nivel, pv_actual, pv_max, estado, condiciones, ataques, conjuros, historia, inspiracion,
+    await sql`select nombre, raza, clase, subclase, nivel, pv_actual, pv_tope as pv_max, pv_temp, agotamiento, estado, condiciones, ataques, conjuros, espacios_conjuro, concentracion, recursos, efectos, historia, inspiracion,
       mo_cobre, mo_plata, mo_electro, mo_oro, mo_platino, fue, des, con, intel, sab, car, competencias,
-      magia(p.id) as magia, ca + (magia(p.id)->>'ca')::int as ca,
+      magia(p.id) as magia, ca + (magia(p.id)->>'ca')::int as ca, sin_comer, equipo as equipo_hoja,
+      coalesce((select jsonb_agg(jsonb_build_object('nombre', o.nombre, 'cantidad', i.cantidad))
+        from inventario i join objeto o on o.id = i.objeto_id where i.personaje_id = p.id), '[]') as objetos_carga,
       coalesce((select jsonb_agg(jsonb_build_object('nombre', o.nombre, 'arma', o.datos->'bonos'->'arma'))
         from inventario i join objeto o on o.id = i.objeto_id
         where i.personaje_id = p.id and o.datos->'bonos' ? 'arma'), '[]') as armas_magicas,
@@ -214,17 +278,24 @@ export async function armarContexto(llm: Llm, campaniaId: string): Promise<Conte
     where campania_id = ${campaniaId} and estado in ('oculta', 'descubierta') order by created_at`;
   const acertijo = await acertijoAbierto(sql, campaniaId);
   const mundo = await textoMundo(sql, campaniaId);
+  const [{ dia } = { dia: 1 }] = await sql<
+    { dia: number }[]
+  >`select dia from campania where id = ${campaniaId}`;
   const [mision] = await sql<{ titulo: string }[]>`select titulo from mision
     where campania_id = ${campaniaId} and tipo = 'principal' and estado = 'activa' order by created_at desc limit 1`;
   const estado = [
     "Estado actual de la mesa (lo lleva el sistema):",
     escena && `Escena: ${escena.titulo}`,
     `Misión: ${mision?.titulo ?? "todavía ninguna (fijala con fijar_mision)"}`,
+    `Día ${dia} de la campaña (avanza al viajar y al descansar).`,
     "Personajes:",
     ...personajes.flatMap((p) => [
-      `- ${p.nombre} (${p.raza}, ${p.clase} nivel ${p.nivel}): PV ${p.pv_actual}/${p.pv_max}, CA ${p.ca}, ${p.estado}${p.condiciones.length ? `, ${p.condiciones.join(", ")}` : ""}${p.inspiracion ? ", con inspiración" : ""}`,
+      `- ${p.nombre} (${p.raza}, ${p.clase} nivel ${p.nivel}): PV ${p.pv_actual}/${p.pv_max}${p.pv_temp ? ` (+${p.pv_temp} temporales)` : ""}, CA ${p.ca}, ${p.estado}${p.condiciones.length ? `, ${p.condiciones.join(", ")}` : ""}${p.agotamiento ? `, agotamiento ${p.agotamiento} (${textoAgotamiento(p.agotamiento)})` : ""}${visionDeRaza(p.raza) ? `, ve en la oscuridad (${visionDeRaza(p.raza)} pies)` : ""}${cargaDelDm(p)}${p.sin_comer ? `, ${p.sin_comer} ${p.sin_comer === 1 ? "día" : "días"} sin comer` : ""}${p.inspiracion ? ", con inspiración" : ""}`,
       ataquesCon(p).length > 0 && `  Ataques: ${ataquesCon(p).join("; ")}`,
       p.conjuros.length > 0 && `  Conjuros: ${p.conjuros.join("; ")}`,
+      textoEspacios(p) && `  Espacios libres: ${textoEspacios(p)}`,
+      p.concentracion && `  Concentrado en ${p.concentracion}`,
+      ...rasgosDeClase(p),
       p.equipo.length > 0 && `  Lleva: ${p.equipo.join("; ")}`,
       `  Monedas: ${textoMonedas(monedasDe(p))}`,
       p.historia && `  Historia: ${recortar(p.historia, MAX_HISTORIA)}`,
@@ -233,8 +304,17 @@ export async function armarContexto(llm: Llm, campaniaId: string): Promise<Conte
     combate &&
       `Combate en curso, ronda ${combate.ronda}. Turno de ${combate.turnoDe} (le quedan ${combate.restantes} pies de movimiento).`,
     combate &&
-      `Orden: ${combate.participantes.map((p) => `${p.nombre} (${p.enemigo ? (p.jefe ? `jefe en fase ${p.fase}, ` : "enemigo, ") : ""}PV ${p.pv}/${p.pvMax}, ${[p.estado, ...p.condiciones].join(", ")}${p.pos ? `, en ${nombreCasilla(p.pos)}` : ""})`).join(" → ")}`,
+      `Orden: ${combate.participantes.map((p) => `${p.nombre} (${p.enemigo ? (p.jefe ? `jefe en fase ${p.fase}, ` : "enemigo, ") : ""}PV ${p.pv}/${p.pvMax}, ${[p.estado, ...p.condiciones].join(", ")}${p.pos ? `, en ${nombreCasilla(p.pos)}` : ""}${combate.defensas[p.nombre] ? `; ${combate.defensas[p.nombre]}` : ""})`).join(" → ")}`,
     combate && `Cuerpo a cuerpo (a 5 pies): ${cuerpoACuerpo(combate) || "nadie todavía"}.`,
+    combate &&
+      `Luz del lugar: ${combate.luz}${combate.luz === "brillante" ? "" : " (lo que el grupo no ve con su luz o su visión en la oscuridad, no lo describas)"}.`,
+    combate &&
+      combate.participantes.some((p) => p.pv > 0 && (!p.reacciona || p.efectos.length > 0)) &&
+      `En esta ronda: ${combate.participantes
+        .filter((p) => p.pv > 0 && (!p.reacciona || p.efectos.length > 0))
+        .map((p) => `${p.nombre} ${[...p.efectos, ...(p.reacciona ? [] : ["sin reacción"])].join(", ")}`)
+        .join("; ")}.`,
+    combate && combate.estados.length > 0 && `${combate.estados.join("; ")}.`,
     combate?.mapa.tipo !== "llano" && combate && mapaEnTexto(combate),
     trampas.length > 0 && "Trampas puestas (las ocultas no las ven los jugadores):",
     ...trampas.map(

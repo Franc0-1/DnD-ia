@@ -5,6 +5,11 @@ import {
   entero,
   calcularFicha,
   esAtributo,
+  espaciosDe,
+  recursosDe,
+  cargaDe,
+  lineaAgotamiento,
+  textoEfectos,
   esHabilidad,
   HABILIDADES,
   lineaAtaqueMagico,
@@ -15,6 +20,7 @@ import {
   tirarD20,
   type ArmaMagica,
   type Atributo,
+  type EspaciosConjuro,
   type Ficha,
   type Habilidad,
   type Monedas,
@@ -51,6 +57,14 @@ export interface Hoja {
   pvTemp: number;
   /** Las que le puso el DM: envenenado, derribado… */
   condiciones: string[];
+  /** Por nivel de conjuro ("1", "2"…): cuántos tiene y cuántos gastó. Vacío si no lanza conjuros. */
+  espacios: EspaciosConjuro;
+  /** El conjuro que está sosteniendo, si hay uno. */
+  concentracion: string | null;
+  /** Los rasgos de clase con usos: cuántos tiene y cuántos gastó (max null: sin límite). */
+  rasgosConUsos: { nombre: string; max: number | null; usados: number; recupera: "corto" | "largo" }[];
+  /** Lo activo por sus rasgos, en palabras: "en furia", "en forma de Lobo (…)". */
+  efectos: string[];
   /** consciente, inconsciente o muerto. */
   estado: string;
   ca: number;
@@ -59,6 +73,8 @@ export interface Hoja {
   calculo: ReturnType<typeof calcularFicha>;
   ataques: string[];
   conjuros: string[];
+  /** Lo que pesa todo lo que lleva (con las monedas) y lo que aguanta: 15 libras por punto de Fuerza. */
+  carga: ReturnType<typeof cargaDe>;
   /** El equipo de su hoja más lo que recibió jugando. */
   lleva: string[];
   /** Tiene inspiración para gastar en una tirada con ventaja. */
@@ -133,6 +149,8 @@ async function filaPersonaje(perfilId: string, codigoSala: string) {
           || coalesce(': ' || (o.datos->>'efecto'), '')
         from inventario i join objeto o on o.id = i.objeto_id where i.personaje_id = p.id order by o.nombre) as objetos,
       magia(p.id) as magia,
+      coalesce((select jsonb_agg(jsonb_build_object('nombre', o.nombre, 'cantidad', i.cantidad))
+        from inventario i join objeto o on o.id = i.objeto_id where i.personaje_id = p.id), '[]') as objetos_carga,
       coalesce((select jsonb_agg(jsonb_build_object('nombre', o.nombre, 'arma', o.datos->'bonos'->'arma') order by o.nombre)
         from inventario i join objeto o on o.id = i.objeto_id
         where i.personaje_id = p.id and o.datos->'bonos' ? 'arma'), '[]') as armas_magicas,
@@ -175,9 +193,16 @@ export async function verHoja(perfilId: string, codigoSala: string): Promise<Hoj
     subclase: p.subclase,
     rasgos: p.rasgos ?? [],
     pvActual: p.pv_actual,
-    pvMax: p.pv_max,
+    // Con agotamiento 4 o más, el máximo que vale es la mitad.
+    pvMax: p.pv_tope,
     pvTemp: p.pv_temp,
     condiciones: p.condiciones,
+    espacios: espaciosDe(p.clase, p.subclase, p.nivel, p.espacios_conjuro),
+    concentracion: p.concentracion,
+    rasgosConUsos: Object.values(
+      recursosDe({ clase: p.clase, subclase: p.subclase, nivel: p.nivel, atributos }, p.recursos),
+    ).map((r) => ({ nombre: r!.nombre, max: r!.max, usados: r!.usados, recupera: r!.recupera })),
+    efectos: [...textoEfectos(p.efectos), ...lineaAgotamiento(p.agotamiento)],
     estado: p.estado,
     ca: p.ca + p.magia.ca,
     velocidad: p.velocidad,
@@ -191,6 +216,12 @@ export async function verHoja(perfilId: string, codigoSala: string): Promise<Hoj
     ],
     conjuros: p.conjuros,
     lleva: [...p.equipo, ...p.objetos],
+    carga: cargaDe(
+      p.fue,
+      p.equipo,
+      p.objetos_carga,
+      p.mo_cobre + p.mo_plata + p.mo_electro + p.mo_oro + p.mo_platino,
+    ),
     inspiracion: p.inspiracion,
     pociones: p.pociones,
     monedas: {

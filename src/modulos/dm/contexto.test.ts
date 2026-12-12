@@ -106,6 +106,7 @@ describe.skipIf(!process.env.DATABASE_URL)("contexto del DM (base real)", () => 
       [
         "Ana (Humana, guerrero nivel 1): PV 12/12, CA 16, consciente",
         "  Ataques: Espada larga: +4, 1d8+2 cortante",
+        "  Rasgos con usos: Segundo aliento 1/1",
         "  Lleva: Espada larga; Cota de malla",
       ].join("\n"),
     );

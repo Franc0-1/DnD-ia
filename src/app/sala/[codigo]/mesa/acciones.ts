@@ -47,13 +47,15 @@ export async function hablarAccion(
 export async function tirarPedidaAccion(
   codigo: string,
   conInspiracion: unknown = false,
+  elegidos: unknown = [],
 ): Promise<RespuestaHablar> {
   const sala = codigoSala.safeParse(codigo);
-  if (!sala.success) return { ok: false, error: "No se pudo tirar." };
+  const extras = z.array(z.string().max(40)).max(10).safeParse(elegidos);
+  if (!sala.success || !extras.success) return { ok: false, error: "No se pudo tirar." };
   const id = await idJugador();
   if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
   try {
-    const r = await tirarPedida(id, sala.data, undefined, conInspiracion === true);
+    const r = await tirarPedida(id, sala.data, undefined, conInspiracion === true, extras.data);
     if (r.avisarDm)
       after(() =>
         procesarMesa(llmDelDm(), r.campaniaId).catch((e) => console.error("Falló la mesa del DM", e)),

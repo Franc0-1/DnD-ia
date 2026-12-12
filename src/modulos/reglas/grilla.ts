@@ -1,4 +1,4 @@
-import { entero, ErrorReglas, type Rng } from "./azar";
+import { crearRng, entero, ErrorReglas, type Rng } from "./azar";
 
 // El combate en una grilla de casillas de 5 pies (1,5 m). Una diagonal cuesta lo mismo que una recta (SRD 5.1).
 
@@ -17,7 +17,7 @@ export type TipoMapa = (typeof TIPOS_MAPA)[number];
 
 /**
  * El terreno del combate: una fila de texto por fila de la grilla. "#" es lo que no se pisa ni deja ver
- * (pared, roca o árbol, según el tipo) y "." es piso.
+ * (pared, roca o árbol, según el tipo), "~" terreno difícil (escombros, maleza: cuesta el doble) y "." es piso.
  */
 export interface Mapa {
   tipo: TipoMapa;
@@ -33,6 +33,15 @@ export const OBSTACULO: Record<TipoMapa, string> = {
 };
 
 export const PARED = "#";
+export const DIFICIL = "~";
+
+/** Qué es un "~" en cada tipo de mapa. */
+export const TERRENO_DIFICIL: Record<TipoMapa, string> = {
+  llano: "terreno difícil",
+  mazmorra: "escombros",
+  cueva: "piedras sueltas",
+  bosque: "maleza",
+};
 
 export const mapaLlano = (): Mapa => ({
   tipo: "llano",
@@ -58,30 +67,38 @@ const dentro = (c: Casilla, m: Mapa) =>
   c.y < m.filas.length &&
   c.x < m.filas[0]!.length;
 export const esPared = (m: Mapa, c: Casilla) => m.filas[c.y]![c.x] === PARED;
+/** Lo que cuesta entrar a esa casilla: el doble en terreno difícil. */
+const costoDeEntrar = (m: Mapa, c: Casilla) =>
+  m.filas[c.y]![c.x] === DIFICIL ? 2 * PIES_POR_CASILLA : PIES_POR_CASILLA;
 const indice = (m: Mapa, c: Casilla) => c.y * m.filas[0]!.length + c.x;
 
 const VECINOS = [-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dy) => ({ dx, dy }))).filter((v) => v.dx || v.dy);
 
 /**
  * Cuántos pies cuesta llegar a pie desde `desde` a cada casilla (por índice; Infinity si no hay camino),
- * rodeando las paredes. shortcut: se puede pasar por casillas ocupadas (también de enemigos) y no hay
- * terreno difícil ni ataques de oportunidad; sumarlos cuando el grupo los extrañe.
+ * rodeando las paredes; el terreno difícil cuesta el doble. Se puede pasar por casillas ocupadas (también de
+ * enemigos): los ataques de oportunidad los resuelve el combate al caminar.
  */
 export function recorrido(m: Mapa, desde: Casilla): number[] {
   const { ancho, alto } = tamanio(m);
   const pies = Array<number>(ancho * alto).fill(Infinity);
+  const hecho = Array<boolean>(ancho * alto).fill(false);
   pies[indice(m, desde)] = 0;
-  const cola = [desde];
-  for (let i = 0; i < cola.length; i++) {
-    const c = cola[i]!;
+  // Dijkstra sin cola de prioridad: la grilla tiene menos de 200 casillas.
+  for (;;) {
+    let i = -1;
+    for (let k = 0; k < pies.length; k++)
+      if (!hecho[k] && pies[k]! < Infinity && (i < 0 || pies[k]! < pies[i]!)) i = k;
+    if (i < 0) return pies;
+    hecho[i] = true;
+    const c = { x: i % ancho, y: Math.floor(i / ancho) };
     for (const { dx, dy } of VECINOS) {
       const v = { x: c.x + dx, y: c.y + dy };
-      if (!dentro(v, m) || esPared(m, v) || pies[indice(m, v)] !== Infinity) continue;
-      pies[indice(m, v)] = pies[indice(m, c)]! + PIES_POR_CASILLA;
-      cola.push(v);
+      if (!dentro(v, m) || esPared(m, v)) continue;
+      const d = pies[i]! + costoDeEntrar(m, v);
+      if (d < pies[indice(m, v)]!) pies[indice(m, v)] = d;
     }
   }
-  return pies;
 }
 
 /**
@@ -92,10 +109,10 @@ export function camino(m: Mapa, desde: Casilla, hasta: Casilla): Casilla[] {
   const pies = recorrido(m, desde);
   if (pies[indice(m, hasta)] === Infinity) return [];
   const pasos: Casilla[] = [];
-  // De atrás para adelante: cada paso va a un vecino que está 5 pies más cerca del inicio.
+  // De atrás para adelante: cada paso va a un vecino desde el que se llega pagando lo que cuesta entrar.
   for (let c = hasta; !misma(c, desde);) {
     const antes = VECINOS.map(({ dx, dy }) => ({ x: c.x + dx, y: c.y + dy }))
-      .filter((v) => dentro(v, m) && pies[indice(m, v)] === pies[indice(m, c)]! - PIES_POR_CASILLA)
+      .filter((v) => dentro(v, m) && pies[indice(m, v)] === pies[indice(m, c)]! - costoDeEntrar(m, c))
       .sort(
         (a, b) => Math.abs(a.x - c.x) + Math.abs(a.y - c.y) - (Math.abs(b.x - c.x) + Math.abs(b.y - c.y)),
       )[0]!;
@@ -185,6 +202,43 @@ export function lineaDeVision(m: Mapa, a: Casilla, b: Casilla): boolean {
       y += sy;
     }
   }
+}
+
+/** Lo que suma a la CA cada cobertura. La total no se puede atacar. */
+export const COBERTURA = { ninguna: 0, media: 2, tres_cuartos: 5 } as const;
+
+/**
+ * La cobertura del objetivo en `b` contra un ataque desde `a` (DMG): desde la esquina de su casilla que mejor
+ * lo ve, el atacante traza líneas a las cuatro esquinas de la del objetivo. Si una o dos pasan por una pared,
+ * media (+2); tres o cuatro, tres cuartos (+5). Una criatura en medio da media.
+ */
+export function cobertura(m: Mapa, a: Casilla, b: Casilla, criaturas: readonly Casilla[] = []): 0 | 2 | 5 {
+  // Las esquinas, apenas hacia adentro: una línea que roza el borde de una pared no la cruza.
+  const E = 0.02;
+  const esquinas = (c: Casilla) =>
+    [0, 1].flatMap((ex) => [0, 1].map((ey) => ({ x: c.x + (ex ? 1 - E : E), y: c.y + (ey ? 1 - E : E) })));
+  const tapa = (desde: { x: number; y: number }, hasta: { x: number; y: number }) => {
+    const pasos = Math.ceil(Math.hypot(hasta.x - desde.x, hasta.y - desde.y) * 20);
+    let r: "pared" | "criatura" | null = null;
+    for (let i = 1; i < pasos; i++) {
+      const c = {
+        x: Math.floor(desde.x + ((hasta.x - desde.x) * i) / pasos),
+        y: Math.floor(desde.y + ((hasta.y - desde.y) * i) / pasos),
+      };
+      if (misma(c, a) || misma(c, b)) continue;
+      if (esPared(m, c)) return "pared";
+      if (criaturas.some((o) => misma(o, c))) r = "criatura";
+    }
+    return r;
+  };
+  let mejor: 0 | 2 | 5 = 5;
+  for (const desde of esquinas(a)) {
+    const lineas = esquinas(b).map((h) => tapa(desde, h));
+    const paredes = lineas.filter((x) => x === "pared").length;
+    const r = paredes >= 3 ? 5 : lineas.some(Boolean) ? 2 : 0;
+    if (r < mejor) mejor = r;
+  }
+  return mejor;
 }
 
 /**
@@ -326,5 +380,15 @@ export function generarMapa(tipo: TipoMapa, rng: Rng): Mapa {
     p = regionMayor(GENERADORES[tipo](rng));
     if (p.flat().filter((x) => !x).length >= (GENERADO.ancho * GENERADO.alto) / 3) break;
   }
-  return { tipo, filas: p.map((f) => f.map((x) => (x ? PARED : ".")).join("")) };
+  // El terreno difícil sale de las paredes (no del dado del combate, así no cambia la iniciativa que sigue).
+  let semilla = 7;
+  p.flat().forEach((x, i) => {
+    if (x) semilla = (semilla * 31 + i) >>> 0;
+  });
+  const azar = crearRng(semilla);
+  const dificil = { mazmorra: 0.06, cueva: 0.12, bosque: 0.15 }[tipo];
+  return {
+    tipo,
+    filas: p.map((f) => f.map((x) => (x ? PARED : azar() < dificil ? DIFICIL : ".")).join("")),
+  };
 }
