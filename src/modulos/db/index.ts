@@ -15,7 +15,9 @@ export function db(): Sql {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("Falta DATABASE_URL (ver .env.example).");
   // prepare: false porque el pooler de Supabase en modo transacción no admite sentencias preparadas.
-  global.sqlDndIa = postgres(url, { prepare: false, max: 5 });
+  // idle_timeout: en Vercel la instancia queda congelada entre pedidos; se sueltan las conexiones ociosas para
+  // no acaparar las del pooler. connect_timeout: si el pooler está saturado, falla rápido en vez de colgar el pedido.
+  global.sqlDndIa = postgres(url, { prepare: false, max: 5, idle_timeout: 20, connect_timeout: 10 });
   return global.sqlDndIa;
 }
 
