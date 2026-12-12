@@ -81,35 +81,61 @@ Español rioplatense.`;
 
 /**
  * Arma los lugares de la región a partir de la biblia, una sola vez por campaña. Se llama al abrir la mesa:
- * si otra pantalla ya lo está armando, o falló hace menos de 10 minutos, no hace nada (cada intento cuesta).
+ * si otra pantalla ya lo está armando (hace menos de 5 minutos), o falló hace menos de 10, no hace nada
+ * (cada intento cuesta).
+ *
+ * La IA tarda (hasta minutos, con reintentos): mientras tanto no queda ninguna transacción abierta. Antes la
+ * transacción con el candado duraba toda la llamada y retenía una conexión del pool (y del pooler de Supabase);
+ * con varias pantallas recargando, las demás consultas se quedaban esperando hasta el timeout de Vercel.
  */
 export async function prepararLugares(llm: Llm, campaniaId: string): Promise<void> {
-  await db().begin(async (tx) => {
+  const clave = `lugares:${campaniaId}`;
+  // 1. Toma el pedido en una transacción corta: deja anotado que lo está armando y suelta la conexión.
+  const biblia = await db().begin(async (tx) => {
     const [{ libre }] =
-      (await tx`select pg_try_advisory_xact_lock(hashtext(${`lugares:${campaniaId}`})) as libre`) as unknown as [
+      (await tx`select pg_try_advisory_xact_lock(hashtext(${clave})) as libre`) as unknown as [
         { libre: boolean },
       ];
-    if (!libre) return;
-    const [c] = await tx<{ biblia: Biblia | null; lugares: number; fallo: boolean }[]>`
+    if (!libre) return null;
+    const [c] = await tx<{ biblia: Biblia | null; lugares: number; ocupado: boolean }[]>`
       select s.biblia, (select count(*)::int from ubicacion u where u.campania_id = ${campaniaId}) as lugares,
-        exists (select 1 from evento e where e.campania_id = ${campaniaId} and e.tipo = 'mapa_error'
-          and e.created_at > now() - interval '10 minutes') as fallo
+        exists (select 1 from evento e where e.campania_id = ${campaniaId}
+          and ((e.tipo = 'mapa_error' and e.created_at > now() - interval '10 minutes')
+            or (e.tipo = 'mapa_pedido' and e.created_at > now() - interval '5 minutes'))) as ocupado
       from campania c left join campania_secreto s on s.campania_id = c.id where c.id = ${campaniaId}`;
-    if (!c?.biblia || c.lugares > 0 || c.fallo) return;
-    try {
-      const { objeto, uso } = await llm.generarObjeto({
-        system: SYSTEM,
-        prompt: `Biblia de la campaña:\n${JSON.stringify(c.biblia)}\n\nEl primer lugar tiene que ser «${c.biblia.lugarInicial.nombre}».`,
-        esquema: esquemaLugares,
-      });
-      await registrarUso(campaniaId, "mundo", uso);
-      await guardarLugares(tx, campaniaId, objeto);
-    } catch (e) {
-      console.error("No se pudo armar el mapa", e);
-      await db()`insert into evento (campania_id, tipo, actor, datos)
-        values (${campaniaId}, 'mapa_error', 'sistema', ${db().json({ error: String(e) })})`;
-    }
+    if (!c?.biblia || c.lugares > 0 || c.ocupado) return null;
+    await tx`insert into evento (campania_id, tipo, actor, datos)
+      values (${campaniaId}, 'mapa_pedido', 'sistema', ${tx.json({})})`;
+    return c.biblia;
   });
+  if (!biblia) return;
+
+  // 2. La IA, sin conexión tomada.
+  try {
+    const { objeto, uso } = await llm.generarObjeto({
+      system: SYSTEM,
+      prompt: `Biblia de la campaña:\n${JSON.stringify(biblia)}\n\nEl primer lugar tiene que ser «${biblia.lugarInicial.nombre}».`,
+      esquema: esquemaLugares,
+    });
+    await registrarUso(campaniaId, "mundo", uso);
+    // 3. Guarda en otra transacción corta, si mientras tanto nadie lo armó.
+    await db().begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(hashtext(${clave}))`;
+      const [{ lugares }] =
+        (await tx`select count(*)::int as lugares from ubicacion where campania_id = ${campaniaId}`) as unknown as [
+          { lugares: number },
+        ];
+      if (lugares === 0) await guardarLugares(tx, campaniaId, objeto);
+    });
+  } catch (e) {
+    console.error("No se pudo armar el mapa", e);
+    // El error reemplaza al pedido: el próximo intento lo frena la espera de 10 minutos.
+    await db().begin(async (tx) => {
+      await tx`delete from evento where campania_id = ${campaniaId} and tipo = 'mapa_pedido'`;
+      await tx`insert into evento (campania_id, tipo, actor, datos)
+        values (${campaniaId}, 'mapa_error', 'sistema', ${tx.json({ error: String(e) })})`;
+    });
+  }
 }
 
 /** Guarda los lugares y caminos, y pone al grupo en el primero. */
