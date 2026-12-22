@@ -1,8 +1,9 @@
 "use server";
 
+import { after } from "next/server";
 import { z } from "zod";
 import { codigoSala, ErrorSala } from "@/modulos/campania";
-import { tomarPocion } from "@/modulos/dm";
+import { llmDelDm, procesarMesa, tomarPocion } from "@/modulos/dm";
 import { idJugador } from "@/modulos/db";
 import {
   ErrorImportacion,
@@ -34,16 +35,18 @@ export async function tirarAccion(
   if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
   try {
     // El refine de esHabilidad no angosta el tipo: el cast es seguro porque ya se validó.
-    return {
-      ok: true,
-      resultado: await tirarDesdeHoja(
-        id,
-        sala.data,
-        tirada.data as Parameters<typeof tirarDesdeHoja>[2],
-        undefined,
-        conInspiracion === true,
-      ),
-    };
+    const resultado = await tirarDesdeHoja(
+      id,
+      sala.data,
+      tirada.data as Parameters<typeof tirarDesdeHoja>[2],
+      undefined,
+      conInspiracion === true,
+    );
+    // El resultado ya le llegó al DM como mensaje: que lo responda.
+    after(() =>
+      procesarMesa(llmDelDm(), resultado.campaniaId).catch((e) => console.error("Falló la mesa del DM", e)),
+    );
+    return { ok: true, resultado };
   } catch (e) {
     if (e instanceof ErrorImportacion) return { ok: false, error: e.message };
     throw e;

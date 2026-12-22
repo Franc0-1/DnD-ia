@@ -126,13 +126,21 @@ describe.skipIf(!process.env.DATABASE_URL)("guardar personaje (base real)", () =
     expect((await verHoja(ana, salaDeAna))!.inspiracion).toBe(false);
 
     // Un dado suelto: del 1 a sus caras, anotado para la mesa; solo los que existen y con personaje.
-    const d6 = await tirarDadoLibre(ana, salaDeAna, 6, crearRng(3));
+    const { total: d6 } = await tirarDadoLibre(ana, salaDeAna, 6, crearRng(3));
     expect(d6).toBeGreaterThanOrEqual(1);
     expect(d6).toBeLessThanOrEqual(6);
     const [libre] = await db()`select e.datos from evento e join campania c on c.id = e.campania_id
       where c.codigo_sala = ${salaDeAna} and e.datos->>'libre' = 'true'`;
     expect(libre!.datos).toEqual({ libre: true, caras: 6, total: d6 });
     await expect(tirarDadoLibre(ana, salaDeAna, 7)).rejects.toThrow(/no existe/);
+    // Cada tirada le llega al DM como «Tiré …», aunque no la haya pedido con el botón.
+    const avisos = await db()`select m.contenido from mensaje m join campania c on c.id = m.campania_id
+      where c.codigo_sala = ${salaDeAna} and m.autor_tipo = 'jugador' order by m.created_at`;
+    expect(avisos.map((m) => m.contenido)).toEqual([
+      `Tiré Atletismo: ${r.tirada.total} (dado ${r.tirada.natural}, +4)`,
+      expect.stringMatching(/^Tiré Fuerza: \d+ \(dado \d+ y \d+, [+-]\d+\) · con inspiración$/),
+      `Tiré un d6: ${d6}`,
+    ]);
     await expect(tirarDadoLibre(ajeno, salaDeAna, 6)).rejects.toThrow(ErrorImportacion);
   });
 });

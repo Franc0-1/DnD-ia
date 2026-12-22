@@ -206,7 +206,9 @@ export async function tirarDadoAccion(
   const id = await idJugador();
   if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
   try {
-    return { ok: true, total: await tirarDadoLibre(id, sala.data, caras) };
+    const { total, campaniaId } = await tirarDadoLibre(id, sala.data, caras);
+    after(() => procesarMesa(llmDelDm(), campaniaId).catch((e) => console.error("Falló la mesa del DM", e)));
+    return { ok: true, total };
   } catch (e) {
     if (e instanceof ErrorImportacion) return { ok: false, error: e.message };
     throw e;

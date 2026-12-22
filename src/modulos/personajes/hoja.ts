@@ -239,6 +239,7 @@ export interface ResultadoTirada {
   bono: number;
   desglose: string;
   tirada: TiradaD20;
+  campaniaId: string;
 }
 
 /**
@@ -267,7 +268,14 @@ export async function tirarDesdeHoja(
   const tirada = tirarD20(bono, conInspiracion ? "ventaja" : "normal", rng);
   await db()`insert into evento (campania_id, tipo, actor, datos) values (${p.campania_id}, 'tirada', ${p.id},
     ${db().json({ que, nombre, bono, d20: tirada.d20, natural: tirada.natural, total: tirada.total, inspiracion: conInspiracion })})`;
-  return { nombre, bono, desglose, tirada };
+  // Le llega al DM como «Tiré …» (lo que solo escribe el sistema): así puede usarla aunque la haya pedido de palabra.
+  const signo = bono >= 0 ? `+${bono}` : `${bono}`;
+  await avisarAlDm(
+    p.campania_id,
+    p.id,
+    `Tiré ${nombre}: ${tirada.total} (dado ${tirada.d20.join(" y ")}, ${signo})${conInspiracion ? " · con inspiración" : ""}`,
+  );
+  return { nombre, bono, desglose, tirada, campaniaId: p.campania_id };
 }
 
 /** Los dados que se pueden tirar sueltos, desde el panel. */
@@ -282,12 +290,19 @@ export async function tirarDadoLibre(
   codigoSala: string,
   caras: number,
   rng: Rng = rngDelSistema,
-): Promise<number> {
+): Promise<{ total: number; campaniaId: string }> {
   if (!(DADOS_LIBRES as readonly number[]).includes(caras)) throw new ErrorImportacion("Ese dado no existe.");
   const p = await filaPersonaje(perfilId, codigoSala);
   if (!p) throw new ErrorImportacion("Todavía no tenés personaje en esta sala.");
   const total = entero(rng, 1, caras);
   await db()`insert into evento (campania_id, tipo, actor, datos) values (${p.campania_id}, 'tirada', ${p.id},
     ${db().json({ libre: true, caras, total })})`;
-  return total;
+  await avisarAlDm(p.campania_id, p.id, `Tiré un d${caras}: ${total}`);
+  return { total, campaniaId: p.campania_id };
+}
+
+/** El resultado de una tirada, como mensaje del jugador al DM (lo despierta quien llama, con procesarMesa). */
+async function avisarAlDm(campaniaId: string, personajeId: string, texto: string) {
+  await db()`insert into mensaje (campania_id, autor_tipo, personaje_id, contenido)
+    values (${campaniaId}, 'jugador', ${personajeId}, ${texto})`;
 }

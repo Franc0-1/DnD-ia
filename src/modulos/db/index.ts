@@ -15,7 +15,9 @@ export function db(): Sql {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("Falta DATABASE_URL (ver .env.example).");
   // prepare: false porque el pooler de Supabase en modo transacción no admite sentencias preparadas.
-  global.sqlDndIa = postgres(url, { prepare: false, max: 5 });
+  // max_pipeline: 1 porque Supavisor anterior a 2.10 pierde las respuestas de las consultas encadenadas y la mesa
+  // se cuelga. query_timeout (segundos): si igual se pierde una, falla rápido en vez de esperar para siempre.
+  global.sqlDndIa = postgres(url, { prepare: false, max: 5, max_pipeline: 1, query_timeout: 20 });
   return global.sqlDndIa;
 }
 
