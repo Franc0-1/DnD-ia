@@ -12,7 +12,7 @@ import {
   modificador,
   NOMBRE_ATRIBUTO,
   puestosPosibles,
-  tieneRasgo,
+  pvDeMas,
   type Atributo,
   type ConEquipo,
   type Puesto,
@@ -59,10 +59,7 @@ const promedio = (danio: string) =>
 
 /** Los PV más altos que puede tener a su nivel: el máximo en cada dado, su Constitución, su raza y sus dotes. */
 export function pvPosibles(p: ConEquipo & { atributos: Record<Atributo, number> }) {
-  const porNivel =
-    modificador(p.atributos.con) +
-    (tieneRasgo(p, /(^|: ?)duro\b|\btough\b/) ? 2 : 0) +
-    (/(enan|dwarf).*(colina|hill)|(colina|hill).*(enan|dwarf)/i.test(p.raza ?? "") ? 1 : 0);
+  const porNivel = modificador(p.atributos.con) + pvDeMas(p).porNivel;
   return (
     clasesDe(p).reduce((n, c) => n + dadoDeGolpe(c.clase) * c.nivel, 0) +
     porNivel * p.nivel +

@@ -4,8 +4,10 @@ import { crearSala, guardarPerfil } from "@/modulos/campania";
 import { db } from "@/modulos/db";
 import { crearRng } from "@/modulos/reglas";
 import {
+  cambiarFoto,
   ErrorImportacion,
   guardarPersonaje,
+  leerFoto,
   tirarDadoLibre,
   tirarDesdeHoja,
   verHoja,
@@ -140,7 +142,7 @@ describe.skipIf(!process.env.DATABASE_URL)("guardar personaje (base real)", () =
     expect(d6).toBeLessThanOrEqual(6);
     const [libre] = await db()`select e.datos from evento e join campania c on c.id = e.campania_id
       where c.codigo_sala = ${salaDeAna} and e.datos->>'libre' = 'true'`;
-    expect(libre!.datos).toEqual({ libre: true, caras: 6, total: d6 });
+    expect(libre!.datos).toEqual({ libre: true, caras: 6, total: d6, valores: [d6], suma: 0 });
     await expect(tirarDadoLibre(ana, salaDeAna, 7)).rejects.toThrow(/no existe/);
     // Cada tirada le llega al DM como «Tiré …», aunque no la haya pedido con el botón.
     const avisos = await db()`select m.contenido from mensaje m join campania c on c.id = m.campania_id
@@ -151,5 +153,32 @@ describe.skipIf(!process.env.DATABASE_URL)("guardar personaje (base real)", () =
       `Tiré un d6: ${d6}`,
     ]);
     await expect(tirarDadoLibre(ajeno, salaDeAna, 6)).rejects.toThrow(ErrorImportacion);
+    // Varios dados con una suma, en una sola tirada.
+    const varios = await tirarDadoLibre(ana, salaDeAna, 6, crearRng(3), 2, 3);
+    expect(varios.total).toBeGreaterThanOrEqual(5);
+    expect(varios.total).toBeLessThanOrEqual(15);
+    await expect(tirarDadoLibre(ana, salaDeAna, 6, crearRng(3), 11)).rejects.toThrow(/de 1 a 10/);
+  });
+
+  it("la foto la cambia su jugador, la ve su sala y nadie más; otro personaje no la hereda", async () => {
+    const jpeg = (n: number) => new Uint8Array([0xff, 0xd8, 0xff, n, 0xff, 0xd9]);
+    await cambiarFoto(ana, salaDeAna, jpeg(1));
+    const primera = (await verHoja(ana, salaDeAna))!.foto!;
+    expect([...(await leerFoto(ana, primera))!]).toEqual([...jpeg(1)]);
+    expect(await leerFoto(ajeno, primera)).toBeNull();
+    // Cambiarla le da otra dirección, y la vieja deja de existir.
+    await cambiarFoto(ana, salaDeAna, jpeg(2));
+    const segunda = (await verHoja(ana, salaDeAna))!.foto!;
+    expect(segunda).not.toBe(primera);
+    expect(await leerFoto(ana, primera)).toBeNull();
+    await expect(cambiarFoto(ajeno, salaDeAna, jpeg(3))).rejects.toThrow(ErrorImportacion);
+    await expect(cambiarFoto(ana, salaDeAna, new TextEncoder().encode("<svg>hola</svg>"))).rejects.toThrow(
+      /no es una foto/,
+    );
+    await expect(cambiarFoto(ana, salaDeAna, new Uint8Array(300_001))).rejects.toThrow(/pesa/);
+    await db()`update personaje set nombre = 'Otra' where foto = ${segunda}`;
+    await guardarPersonaje(ana, salaDeAna, franco);
+    expect((await verHoja(ana, salaDeAna))!.foto).toBeNull();
+    expect(await leerFoto(ana, segunda)).toBeNull();
   });
 });

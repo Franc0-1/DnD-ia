@@ -57,7 +57,7 @@ async function EnlacesSala({ params }: { params: Promise<{ codigo: string }> }) 
       )}
       {yo && (
         <span className="ml-auto flex max-w-[40%] shrink-0 items-center gap-2 pl-3 font-bold">
-          <Retrato clase={yo.personaje?.clase} tamanio="size-8" />
+          <Retrato clase={yo.personaje?.clase} foto={yo.personaje?.foto} tamanio="size-8" />
           <span className="truncate">{yo.personaje?.nombre ?? yo.nombre}</span>
         </span>
       )}

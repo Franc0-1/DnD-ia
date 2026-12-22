@@ -14,7 +14,9 @@ export interface EsteTurno {
   rafaga?: boolean;
   /** Conjuro acelerado: uno de acción sale con la adicional. */
   acelerado?: boolean;
-  conjuros?: { nombre: string; rayos: number; adicional: boolean }[];
+  conjuros?: { nombre: string; rayos: number; adicional: boolean; nivel?: number }[];
+  /** Lo demás que gastó su acción (esquivar, tomar una poción) o la adicional (la furia). */
+  otras?: { que: string; adicional: boolean }[];
   /** Subió o bajó de su montura: una vez por turno. */
   monto?: boolean;
   /** La montura ya corrió, se destrabó o esquivó. */
@@ -104,6 +106,9 @@ export function ataquesDelTurno(p: ConEquipo, t: EsteTurno, golpes: Golpe[]) {
     acciones--;
     adicionales++;
   }
+  for (const x of t.otras ?? [])
+    if (x.adicional) adicionales++;
+    else acciones++;
   return {
     hechos: golpes.filter((g) => g.uso === "arma").length,
     max: Math.max(0, ataquesConAtacar(p) * ((t.oleada ? 2 : 1) - acciones)),
@@ -115,7 +120,15 @@ export function ataquesDelTurno(p: ConEquipo, t: EsteTurno, golpes: Golpe[]) {
 /** Por qué no puede hacer el último de esos golpes (o lanzar lo que anotó en `t`); null si puede. */
 export function porQueNoPega(p: ConEquipo, t: EsteTurno, golpes: Golpe[]): string | null {
   const { hechos, max, acciones, adicionales } = ataquesDelTurno(p, t, golpes);
-  if (acciones > (t.oleada ? 2 : 1)) return "ya usó su acción de este turno en otro conjuro";
+  // Con un conjuro de acción adicional, en ese turno lo único más que se lanza es un truco.
+  const conNivel = (t.conjuros ?? []).filter((x) => (x.nivel ?? 0) > 0);
+  if (
+    (t.acelerado && conNivel.length > 1) ||
+    (t.conjuros?.some((x) => x.adicional) && conNivel.some((x) => !x.adicional))
+  )
+    return "lanza un conjuro con la acción adicional: en ese turno, además, solo puede lanzar un truco";
+  if (acciones > (t.oleada ? 2 : 1))
+    return `ya usó su acción de este turno${t.otras?.some((x) => !x.adicional) ? "" : " en otro conjuro"}`;
   if (hechos > max)
     return max === 0
       ? "ya usó su acción de este turno"

@@ -117,7 +117,7 @@ describe.skipIf(!process.env.DATABASE_URL)("rasgos de clase (base real)", () => 
       le_quedan: "3 de 4",
     });
     expect((await usar(campania, "usar_rasgo", { personaje: "Grog", rasgo: "furia" })).texto).toMatch(
-      /ya está en furia/,
+      /ya usó su acción adicional/,
     );
     // +3 de furia al daño cuerpo a cuerpo; con un 20 natural, crítico con un d12 más que no se duplica.
     await usar(campania, "atacar", {
@@ -140,7 +140,12 @@ describe.skipIf(!process.env.DATABASE_URL)("rasgos de clase (base real)", () => 
     expect(
       (await usar(campania, "aplicar_danio", { personaje: "Grog", dados: "4", tipo: "fuego" })).datos.danio,
     ).toBe(4);
+    // El daño del golpe no se pierde: lo que pide el DM espera hasta que lo tire.
     await usar(campania, "pedir_tirada", { personaje: "Grog", tirada: "atletismo", cd: 15 });
+    expect((await verMesa(yo, codigo))!.pendientes.map((p) => p.boton)).toEqual([
+      expect.stringMatching(/daño/),
+    ]);
+    await tirarPedida(yo, codigo, fijo(0));
     expect((await verMesa(yo, codigo))!.pendientes[0]!.texto).toMatch(/con ventaja/);
     expect(
       (await usar(campania, "lanzar_conjuro", { personaje: "Grog", conjuro: "Detectar magia" })).texto,
@@ -225,7 +230,7 @@ describe.skipIf(!process.env.DATABASE_URL)("rasgos de clase (base real)", () => 
     const r = await usar(campania, "pasar_turno", {});
     expect(JSON.stringify(r.datos)).toMatch(/pierde_el_turno/);
     expect(await condiciones()).toEqual(["aturdido"]);
-    expect((await fila(campania)).efectos).toEqual({});
+    expect((await fila(campania)).efectos).not.toHaveProperty("esquiva");
     // Al terminar ese turno de Lin, se le va.
     await usar(campania, "pasar_turno", {});
     expect(await condiciones()).toEqual([]);

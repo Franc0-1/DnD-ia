@@ -39,6 +39,8 @@ export interface Ficha {
   /** Lo que suman los objetos mágicos a las salvaciones y a las pruebas de atributo y habilidad. */
   bonoSalvaciones?: number;
   bonoPruebas?: number;
+  /** Lo que suma a las pruebas de ese atributo en las que no es competente (Polivalente, Atleta extraordinario). */
+  aMedias?: Partial<Record<Atributo, number>>;
 }
 
 export function modificador(puntuacion: number): number {
@@ -84,7 +86,9 @@ export function bonoSalvacion(f: Ficha, atributo: Atributo): number {
 export function bonoHabilidad(f: Ficha, habilidad: Habilidad): number {
   const veces = f.pericias?.includes(habilidad) ? 2 : f.habilidadesCompetentes.includes(habilidad) ? 1 : 0;
   return (
-    modificador(f.atributos[HABILIDADES[habilidad]]) + veces * bonoCompetencia(f.nivel) + (f.bonoPruebas ?? 0)
+    modificador(f.atributos[HABILIDADES[habilidad]]) +
+    (veces ? veces * bonoCompetencia(f.nivel) : (f.aMedias?.[HABILIDADES[habilidad]] ?? 0)) +
+    (f.bonoPruebas ?? 0)
   );
 }
 
@@ -93,7 +97,8 @@ export function percepcionPasiva(f: Ficha): number {
 }
 
 export function bonoIniciativa(f: Ficha): number {
-  return modificador(f.atributos.des);
+  // La iniciativa es una prueba de Destreza.
+  return modificador(f.atributos.des) + (f.aMedias?.des ?? 0);
 }
 
 /** Todos los números derivados de una ficha. Sirve para mostrarla y para revisar un PDF importado. */

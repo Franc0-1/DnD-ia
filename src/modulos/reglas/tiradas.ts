@@ -34,8 +34,10 @@ export function resolverAtaque(a: {
   criticoAutomatico?: boolean;
   /** Desde qué natural es crítico (y pega siempre): 20, o 19 y 18 para el campeón. */
   criticoDesde?: number;
+  /** Un mediano: vuelve a tirar el 1. */
+  afortunado?: boolean;
 }): ResultadoAtaque {
-  const tirada = tirarD20(a.bonoAtaque, a.modo ?? "normal", a.rng);
+  const tirada = tirarD20(a.bonoAtaque, a.modo ?? "normal", a.rng, a.afortunado);
   const natural = tirada.natural >= (a.criticoDesde ?? 20);
   const impacta = !tirada.natural1 && (natural || tirada.total >= a.ca);
   return { tirada, impacta, critico: impacta && (natural || a.criticoAutomatico === true) };

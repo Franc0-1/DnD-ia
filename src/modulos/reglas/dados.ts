@@ -80,10 +80,20 @@ export function rangoDeDados(expresion: string, critico = false): [number, numbe
   return [suma((g) => g.cantidad), suma((g) => g.cantidad * g.caras)];
 }
 
-/** Tira un d20 con modificador, aplicando ventaja o desventaja. */
-export function tirarD20(modificador: number, modo: Modo, rng: Rng): TiradaD20 {
+/** Los d20 de una tirada, para dibujarlos: con ventaja o desventaja, el que no cuenta va descartado. */
+export function dadosD20(d20: number[], natural: number) {
+  const vale = d20.indexOf(natural);
+  return d20.map((valor, i) => ({ caras: 20, valor, ...(i !== vale && { descartado: true }) }));
+}
+
+/**
+ * Tira un d20 con modificador, aplicando ventaja o desventaja. `afortunado` (los medianos): un 1 se vuelve a tirar
+ * una vez, y vale lo nuevo.
+ */
+export function tirarD20(modificador: number, modo: Modo, rng: Rng, afortunado = false): TiradaD20 {
   if (!Number.isInteger(modificador)) throw new ErrorReglas(`Modificador inválido: ${modificador}`);
   const d20 = modo === "normal" ? [entero(rng, 1, 20)] : [entero(rng, 1, 20), entero(rng, 1, 20)];
+  if (afortunado && d20.includes(1)) d20[d20.indexOf(1)] = entero(rng, 1, 20);
   const natural = modo === "desventaja" ? Math.min(...d20) : Math.max(...d20);
   return { d20, natural, total: natural + modificador, natural20: natural === 20, natural1: natural === 1 };
 }

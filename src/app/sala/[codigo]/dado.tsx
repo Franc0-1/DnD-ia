@@ -14,9 +14,51 @@ const FORMA: Record<number, { puntos: string; interior: string; y: number }> = {
   6: { puntos: "10,10 90,10 90,90 10,90", interior: "22,22 78,22 78,78 22,78", y: 52 },
   8: { puntos: "50,3 95,50 50,97 5,50", interior: "50,20 78,50 50,80 22,50", y: 52 },
   10: { puntos: "50,3 92,42 50,97 8,42", interior: "50,22 74,44 50,80 26,44", y: 50 },
+  100: { puntos: "50,3 92,42 50,97 8,42", interior: "50,22 74,44 50,80 26,44", y: 50 },
   12: { puntos: "50,4 95,37 78,93 22,93 5,37", interior: "50,22 78,42 67,78 33,78 22,42", y: 56 },
   20: { puntos: "50,2 93,27 93,73 50,98 7,73 7,27", interior: "50,22 78,68 22,68", y: 56 },
 };
+
+/** Un dado quieto, sin tirar, para tocar: su forma y «d20» en la cara. */
+export function DadoQuieto({ caras, className = "" }: { caras: number; className?: string }) {
+  const forma = FORMA[caras] ?? FORMA[20]!;
+  return (
+    <svg viewBox="0 0 100 100" aria-hidden className={`drop-shadow-md ${className}`}>
+      <polygon
+        points={forma.puntos}
+        className="fill-lacre stroke-tinta"
+        strokeWidth="2"
+        strokeLinejoin="round"
+      />
+      <polygon
+        points={forma.interior}
+        className="fill-white/10 stroke-sobre-lacre/45"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      {caras === 20 && <Aristas />}
+      <text
+        x="50"
+        y={forma.y}
+        textAnchor="middle"
+        dominantBaseline="middle"
+        className="fill-sobre-lacre font-titulo font-bold"
+        fontSize={caras >= 10 ? 20 : 24}
+      >
+        d{caras}
+      </text>
+    </svg>
+  );
+}
+
+/** Las aristas del icosaedro, de la cara del medio al hexágono de afuera. */
+const Aristas = () => (
+  <path
+    d="M50,22 L50,2 M50,22 L93,27 M50,22 L7,27 M78,68 L93,27 M78,68 L93,73 M78,68 L50,98 M22,68 L7,27 M22,68 L7,73 M22,68 L50,98"
+    className="stroke-sobre-lacre/40"
+    strokeWidth="1.5"
+  />
+);
 
 /**
  * Un dado que se tira sobre la mesa: entra de costado, rebota dos veces con su sombra, los números giran cada vez
@@ -122,14 +164,7 @@ export function Dado({
           strokeWidth="1.5"
           strokeLinejoin="round"
         />
-        {caras === 20 && (
-          // Las aristas del icosaedro, de la cara del medio al hexágono de afuera.
-          <path
-            d="M50,22 L50,2 M50,22 L93,27 M50,22 L7,27 M78,68 L93,27 M78,68 L93,73 M78,68 L50,98 M22,68 L7,27 M22,68 L7,73 M22,68 L50,98"
-            className="stroke-sobre-lacre/40"
-            strokeWidth="1.5"
-          />
-        )}
+        {caras === 20 && <Aristas />}
         <text
           // Cambia de key al caer: el número final «salta» al aparecer.
           key={rodando ? "rodando" : "quieto"}
@@ -147,9 +182,4 @@ export function Dado({
       </svg>
     </span>
   );
-}
-
-/** El d20 de las tiradas de habilidad y las que pide el DM. */
-export function D20(props: { valor: number; exito?: boolean | null; tamanio?: string }) {
-  return <Dado caras={20} {...props} />;
 }

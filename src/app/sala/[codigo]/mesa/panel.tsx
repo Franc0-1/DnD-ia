@@ -40,7 +40,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { abrirCanalSala } from "../canal";
-import { Dado } from "../dado";
+import { Dado, DadoQuieto } from "../dado";
+import { TuTirada } from "../tirada";
 import {
   comprarAccion,
   deshacerMovimientoAccion,
@@ -52,7 +53,7 @@ import {
   votarAccion,
 } from "./acciones";
 import { MapaDelMundo } from "./mundo";
-import { colorVida, EtiquetaResultado, Esquinas, partirResultado } from "./adornos";
+import { colorVida, EtiquetaResultado, Esquinas, partirResultado, partirTirada } from "./adornos";
 import { Retrato } from "./retrato";
 import { AvisoDeTurno } from "./avisos";
 import { DadosLibres } from "./dados";
@@ -162,6 +163,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
   // La página es lo que narra el DM; lo que dijeron los jugadores va abajo, como en la maqueta (los últimos 3).
   const narrado = mesa.mensajes.slice(-MAX_NARRADO);
   const hayAnteriores = mesa.mensajes.length > narrado.length;
+  const meTocaTirar = mesa.pendientes.some((t) => t.mia);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -180,12 +182,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
           // pantalla chica, cajas fijas dejaban a la narración sin lugar. En la compu scrollea solo la narración.
           className={`${ver("historia")} relative row-start-1 min-h-0 min-w-0 flex-col gap-3 overflow-y-auto xl:row-span-2 xl:overflow-visible`}
         >
-          {mesa.combate && (
-            <Combate
-              combate={mesa.combate}
-              clases={Object.fromEntries(mesa.grupo.map((p) => [p.nombre, p.clase]))}
-            />
-          )}
+          {mesa.combate && <Combate combate={mesa.combate} grupo={mesa.grupo} />}
           <header
             className={`relative flex-none overflow-hidden rounded-2xl border-[3px] border-double border-cuero/40 bg-[radial-gradient(ellipse_at_top_left,#fbf4e2,#ecdcb6)] px-4 py-2.5 shadow-sm sm:px-6 sm:py-3 sm:pr-56 ${mesa.combate ? "bajo:hidden" : ""}`}
           >
@@ -302,10 +299,10 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
                 <h2 id="grupo-titulo" className="font-titulo text-xl font-bold">
                   El grupo
                 </h2>
-                <ul className="mt-2 grid grid-cols-2 gap-x-4 gap-y-3">
+                <ul className="mt-2 grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-x-4 gap-y-3">
                   {mesa.grupo.map((p) => (
                     <li key={p.nombre} className="flex min-w-0 items-center gap-2 text-sm">
-                      <Retrato clase={p.clase} tamanio="size-8" />
+                      <Retrato clase={p.clase} foto={p.foto} tamanio="size-10" />
                       <div className="min-w-0 flex-1">
                         <p className="flex justify-between gap-1">
                           <span className="truncate font-bold">{p.nombre}</span>
@@ -404,7 +401,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
                 </ul>
               </Ventana>
               <Ventana titulo="Dados y tiradas" Icono={Dices}>
-                {mesa.hoja && <DadosLibres codigo={mesa.codigo} />}
+                {mesa.hoja && <DadosLibres codigo={mesa.codigo} grande />}
                 <ListaTiradas codigo={mesa.codigo} tiradas={mesa.tiradas} />
               </Ventana>
             </nav>
@@ -460,17 +457,14 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
 
         {/* Hablar: en el celu, abajo de la historia (como un chat); en la compu, al pie de tu panel. */}
         <div
-          className={`${ver("historia")} relative row-start-2 -mx-3 flex-col gap-2 border-t border-linea bg-papel px-3 py-2 max-h-[52dvh] overflow-y-auto xl:max-h-[58dvh] sm:-mx-5 sm:px-5 apaisado:col-start-2 apaisado:row-start-1 apaisado:ml-0 apaisado:max-h-none apaisado:border-t-0 xl:col-start-3 xl:mx-0 xl:rounded-b-2xl xl:border xl:border-t-linea xl:px-4 xl:pb-3`}
+          // Si te toca tirar, el dado está al pie de cualquier pestaña: no hay que ir a buscarlo.
+          className={`${meTocaTirar && pestania !== "historia" ? "flex apaisado:hidden xl:flex" : ver("historia")} relative row-start-2 -mx-3 flex-col gap-2 border-t border-linea bg-papel px-3 py-2 max-h-[52dvh] overflow-y-auto xl:max-h-[58dvh] sm:-mx-5 sm:px-5 apaisado:col-start-2 apaisado:row-start-1 apaisado:ml-0 apaisado:max-h-none apaisado:border-t-0 xl:col-start-3 xl:mx-0 xl:rounded-b-2xl xl:border xl:border-t-linea xl:px-4 xl:pb-3`}
         >
           <Pendientes codigo={mesa.codigo} pendientes={mesa.pendientes} />
           {mesa.hoja ? (
             <>
               {/* En el celu (o con poca altura), si te toca tirar, primero eso: la narración no pierde lugar. */}
-              <div
-                className={
-                  mesa.pendientes.some((t) => t.mia) ? "max-xl:hidden [@media(max-height:800px)]:hidden" : ""
-                }
-              >
+              <div className={meTocaTirar ? "max-xl:hidden [@media(max-height:800px)]:hidden" : ""}>
                 <FormularioHablar
                   codigo={mesa.codigo}
                   texto={texto}
@@ -479,7 +473,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
                 />
               </div>
               {/* En pantallas bajas no entran: quedan en la pestaña Dados o, en la compu, en «Dados y tiradas». */}
-              <div className="bajo:hidden">
+              <div className={`bajo:hidden ${meTocaTirar ? "max-xl:hidden" : ""}`}>
                 <DadosLibres codigo={mesa.codigo} />
               </div>
             </>
@@ -508,7 +502,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
           )}
           <p className="text-sm text-tinta-suave">
             Para tirar por las tuyas: un d4 de bendición, una apuesta… Lo ve toda la mesa y el DM lo lee
-            cuando vuelva a narrar. Las tiradas que pide el DM se tiran desde la Historia.
+            cuando vuelva a narrar. Cuando el DM te pida una tirada, el dado aparece solo, abajo de todo.
           </p>
           <h3 className="font-bold">Lo último que se tiró</h3>
           <ListaTiradas codigo={mesa.codigo} tiradas={mesa.tiradas} />
@@ -531,7 +525,14 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
                 : "text-papel-2/75 hover:bg-white/5 hover:text-white"
             }`}
           >
-            <Icono aria-hidden className="size-5" />
+            <span className="relative">
+              <Icono aria-hidden className="size-5" />
+              {id === "historia" && meTocaTirar && (
+                <span className="absolute -top-1 -right-2 size-2.5 rounded-full bg-dorado ring-2 ring-cuero-oscuro">
+                  <span className="sr-only">Te toca tirar</span>
+                </span>
+              )}
+            </span>
             {nombre}
           </button>
         ))}
@@ -605,11 +606,11 @@ function Ventana({ titulo, Icono, children }: { titulo: string; Icono: LucideIco
 
 function Combate({
   combate,
-  clases,
+  grupo,
 }: {
   combate: NonNullable<Mesa["combate"]>;
-  /** La clase de cada personaje del grupo, por nombre: para su retrato. */
-  clases: Record<string, string>;
+  /** De acá sale el retrato de cada personaje. */
+  grupo: Mesa["grupo"];
 }) {
   return (
     <section
@@ -639,7 +640,12 @@ function Combate({
       >
         {combate.participantes.map((p, i) => (
           // El lugar en la ronda: único aunque dos enemigos se llamen igual (combates viejos).
-          <Luchador key={i} p={p} turno={combate.faltanIniciativa ? null : i + 1} clase={clases[p.nombre]} />
+          <Luchador
+            key={i}
+            p={p}
+            turno={combate.faltanIniciativa ? null : i + 1}
+            de={grupo.find((g) => g.nombre === p.nombre)}
+          />
         ))}
       </ol>
       {combate.estados.length > 0 && <p className="text-xs text-tinta">{combate.estados.join(" · ")}</p>}
@@ -661,12 +667,13 @@ function Combate({
 function Luchador({
   p,
   turno,
-  clase,
+  de,
 }: {
   p: NonNullable<Mesa["combate"]>["participantes"][number];
   /** null si todavía no hay orden. */
   turno: number | null;
-  clase: string | undefined;
+  /** Si es del grupo: su clase y su foto. */
+  de: Mesa["grupo"][number] | undefined;
 }) {
   const [pv, max] = (p.pv ?? "").split("/").map(Number);
   const fuera = p.estado === "caído" || p.estado === "muerto";
@@ -688,7 +695,7 @@ function Luchador({
           {turno}
         </span>
       )}
-      <Retrato clase={clase} enemigo={p.enemigo} />
+      <Retrato clase={de?.clase} foto={de?.foto} enemigo={p.enemigo} />
       <span className="flex flex-col">
         <span className={`flex items-baseline gap-1.5 ${fuera ? "line-through" : ""}`}>
           <span className="font-bold">{p.nombre}</span>
@@ -824,13 +831,19 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
   const { tipo, filas, vista, luces } = combate.mapa;
   // Solo se marca adonde se llega por terreno conocido: lo sin explorar cuenta como pared.
   const conocido = { tipo, filas: filas.map((f) => f.replaceAll("?", "#")) };
+  const otros = fichas.filter((p) => p !== mia);
+  const gente = {
+    cerradas: otros.filter((p) => p.cierraElPaso).map((p) => p.pos!),
+    lentas: otros.filter((p) => !p.cierraElPaso).map((p) => p.pos!),
+  };
   const destinos =
     mia && !moviendo
       ? alcanzables(
           mia.pos!,
           combate.restantes,
-          fichas.filter((p) => p !== mia).map((p) => p.pos!),
+          otros.map((p) => p.pos!),
           conocido,
+          gente,
         )
       : [];
   const clave = (c: Casilla) => `${c.x},${c.y}`;
@@ -839,7 +852,7 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
   const atentos = fichas.filter((p) => p.enemigo && p.reacciona);
   const teAtacan = (d: Casilla) => {
     if (!mia || combate.libreDeOportunidad) return [];
-    const pasos = [...camino(conocido, mia.pos!, d), d];
+    const pasos = [...camino(conocido, mia.pos!, d, gente), d];
     return atentos.filter((e) =>
       pasos.some(
         (aca, i) =>
@@ -1205,7 +1218,8 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
 }
 
 /**
- * Cuando alguien de la mesa tira un d20, aparece el dado rodando con lo que sacó (lo tiró el servidor).
+ * Cuando alguien de la mesa tira, aparecen los dados rodando con lo que sacó (los tiró el servidor): lo tuyo en
+ * grande y en el medio, lo de los demás en un aviso chico.
  * Las tiradas que ya estaban al abrir la mesa no se animan.
  */
 function DadoDeLaMesa({ tiradas }: { tiradas: Mesa["tiradas"] }) {
@@ -1215,7 +1229,7 @@ function DadoDeLaMesa({ tiradas }: { tiradas: Mesa["tiradas"] }) {
   // Ajustar el estado al cambiar las props, durante el render (el patrón de React para esto).
   if (ultima && ultima.id !== vista) {
     setVista(ultima.id);
-    if (ultima.dado != null || ultima.golpe) setActual(ultima);
+    if (ultima.dados?.length || ultima.golpe) setActual(ultima);
   }
   useEffect(() => {
     if (!actual) return;
@@ -1224,6 +1238,15 @@ function DadoDeLaMesa({ tiradas }: { tiradas: Mesa["tiradas"] }) {
     return () => clearTimeout(t);
   }, [actual]);
   if (!actual) return null;
+  const partes = actual.mia && !actual.golpe && partirTirada(actual.texto);
+  if (partes)
+    return (
+      <TuTirada
+        key={actual.id}
+        tirada={{ ...partes, dados: actual.dados!, exito: actual.exito }}
+        cerrar={() => setActual(null)}
+      />
+    );
   return (
     <div
       role="status"
@@ -1233,13 +1256,16 @@ function DadoDeLaMesa({ tiradas }: { tiradas: Mesa["tiradas"] }) {
         <CuentaDelGolpe key={actual.id} golpe={actual.golpe} />
       ) : (
         <>
-          <Dado
-            key={actual.id}
-            caras={actual.caras ?? 20}
-            valor={actual.dado!}
-            exito={actual.exito}
-            tamanio="size-16"
-          />
+          {actual.dados!.slice(0, 4).map((d, i) => (
+            <span key={`${actual.id}-${i}`} className={d.descartado ? "opacity-40" : ""}>
+              <Dado
+                caras={d.caras}
+                valor={d.valor}
+                exito={d.descartado ? null : actual.exito}
+                tamanio={actual.dados!.length > 1 ? "size-12" : "size-16"}
+              />
+            </span>
+          ))}
           {/* El texto (con el número) aparece cuando el dado termina de caer. */}
           <p className="text-sm motion-safe:animate-revelar">{actual.texto}</p>
         </>
@@ -1285,6 +1311,7 @@ function Pendientes({ codigo, pendientes }: { codigo: string; pendientes: Mesa["
   const [error, setError] = useState<string | null>(null);
   const [tirando, startTransition] = useTransition();
   const [elegidos, setElegidos] = useState<string[]>([]);
+  const [conInspiracion, setConInspiracion] = useState(false);
   if (pendientes.length === 0) return null;
 
   // El castigo divino es uno por golpe: elegir un nivel saca el otro.
@@ -1296,14 +1323,21 @@ function Pendientes({ codigo, pendientes }: { codigo: string; pendientes: Mesa["
     );
   }
 
-  function tirar(conInspiracion: boolean) {
+  function tirar() {
     startTransition(async () => {
-      const r = await tirarPedidaAccion(codigo, conInspiracion, elegidos).catch(() => ({
+      const r = await tirarPedidaAccion(
+        codigo,
+        conInspiracion && pendientes.some((t) => t.mia && t.conInspiracion),
+        elegidos,
+      ).catch(() => ({
         ok: false as const,
         error: "No hay conexión: no se tiró. Probá de nuevo en un rato.",
       }));
       setError(r.ok ? null : r.error);
-      if (r.ok) setElegidos([]);
+      if (r.ok) {
+        setElegidos([]);
+        setConInspiracion(false);
+      }
       router.refresh();
     });
   }
@@ -1313,7 +1347,7 @@ function Pendientes({ codigo, pendientes }: { codigo: string; pendientes: Mesa["
       {pendientes.map((t) =>
         t.mia ? (
           <div key={t.personaje} className="flex flex-col gap-2">
-            {t.extras.length > 0 && (
+            {(t.extras.length > 0 || t.conInspiracion) && (
               <fieldset className="flex flex-col gap-1 rounded-xl border border-oro/50 bg-oro/10 px-3 py-2">
                 <legend className="px-1 text-sm font-bold">Podés sumar</legend>
                 {t.extras.map((x) => (
@@ -1328,27 +1362,46 @@ function Pendientes({ codigo, pendientes }: { codigo: string; pendientes: Mesa["
                     {x.texto}
                   </label>
                 ))}
+                {t.conInspiracion && (
+                  <label className="flex min-h-11 cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={conInspiracion}
+                      onChange={(e) => setConInspiracion(e.target.checked)}
+                      disabled={tirando}
+                      className="size-5 accent-lacre"
+                    />
+                    Gastar tu inspiración: tirás un dado más y vale el mejor
+                  </label>
+                )}
               </fieldset>
             )}
-            <p className="text-sm">{t.explica}</p>
+            {/* Toda la tarjeta es el botón: se toca el dado (o cualquier parte) y rueda. */}
             <button
               type="button"
-              onClick={() => tirar(false)}
+              onClick={tirar}
               disabled={tirando}
-              className="min-h-14 cursor-pointer rounded-xl border-2 border-oro bg-lacre px-5 text-lg font-bold text-sobre-lacre disabled:cursor-default disabled:opacity-60"
+              aria-label={t.boton}
+              aria-describedby="tirada-explica"
+              className="group flex cursor-pointer items-center gap-3 rounded-2xl border-2 border-oro bg-[radial-gradient(ellipse_at_left,#fbf4e2,#ecdcb6)] p-3 text-left shadow-md transition-shadow hover:shadow-lg disabled:cursor-wait"
             >
-              {tirando ? "Tirando…" : t.boton}
+              <span className="flex shrink-0 items-center">
+                {(conInspiracion && t.conInspiracion ? [0, 1] : [0]).map((i) => (
+                  <DadoQuieto
+                    key={i}
+                    caras={t.caras}
+                    className={`size-20 transition-transform motion-safe:group-hover:-rotate-12 motion-safe:group-active:scale-90 ${i ? "-ml-8" : ""} ${tirando ? "motion-safe:animate-spin" : ""}`}
+                  />
+                ))}
+              </span>
+              <span className="flex min-w-0 flex-col gap-1">
+                <span className="font-titulo text-xl leading-tight font-bold text-lacre">{t.boton}</span>
+                <span id="tirada-explica" className="text-sm">
+                  {t.explica}
+                </span>
+                <span className="text-sm font-bold">{tirando ? "Rodando…" : "Tocá el dado para tirar"}</span>
+              </span>
             </button>
-            {t.conInspiracion && (
-              <button
-                type="button"
-                onClick={() => tirar(true)}
-                disabled={tirando}
-                className="min-h-12 cursor-pointer rounded-xl border-2 border-oro bg-papel px-5 font-bold text-lacre disabled:cursor-default disabled:opacity-60"
-              >
-                ✦ Tirar con inspiración (ventaja)
-              </button>
-            )}
           </div>
         ) : (
           <p key={t.personaje} role="status" className="rounded-xl border border-oro/40 bg-oro/10 px-3 py-2">

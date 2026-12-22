@@ -6,8 +6,11 @@ import { codigoSala, ErrorSala } from "@/modulos/campania";
 import { llmDelDm, procesarMesa, tomarPocion } from "@/modulos/dm";
 import { idJugador } from "@/modulos/db";
 import {
+  cambiarFoto,
   cambiarPuesto,
   ErrorImportacion,
+  guardarHistoria,
+  MAX_BYTES_FOTO,
   prepararConjuros,
   subirDeNivel,
   tirarDesdeHoja,
@@ -143,6 +146,46 @@ export async function prepararAccion(
   if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
   try {
     await prepararConjuros(id, sala.data, lista.data, cual.data);
+    return { ok: true };
+  } catch (e) {
+    if (e instanceof ErrorImportacion) return { ok: false, error: e.message };
+    throw e;
+  }
+}
+
+/** La foto del personaje, ya recortada por el navegador. Sin archivo en `datos`: se saca. */
+export async function cambiarFotoAccion(
+  codigo: string,
+  datos: FormData,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const sala = codigoSala.safeParse(codigo);
+  const foto = datos.get("foto");
+  if (!sala.success || typeof foto === "string") return { ok: false, error: "No se pudo guardar la foto." };
+  if (foto && foto.size > MAX_BYTES_FOTO) return { ok: false, error: "Esa foto pesa demasiado." };
+  const id = await idJugador();
+  if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
+  try {
+    await cambiarFoto(id, sala.data, foto && new Uint8Array(await foto.arrayBuffer()));
+    return { ok: true };
+  } catch (e) {
+    if (e instanceof ErrorImportacion) return { ok: false, error: e.message };
+    throw e;
+  }
+}
+
+/** El jugador escribe o corrige la historia de su personaje. */
+export async function guardarHistoriaAccion(
+  codigo: string,
+  texto: unknown,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const sala = codigoSala.safeParse(codigo);
+  const historia = z.string().trim().max(4000).safeParse(texto);
+  if (!sala.success || !historia.success)
+    return { ok: false, error: "La historia puede tener hasta 4000 letras." };
+  const id = await idJugador();
+  if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
+  try {
+    await guardarHistoria(id, sala.data, historia.data);
     return { ok: true };
   } catch (e) {
     if (e instanceof ErrorImportacion) return { ok: false, error: e.message };

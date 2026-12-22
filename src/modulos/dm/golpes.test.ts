@@ -173,6 +173,8 @@ describe.skipIf(!process.env.DATABASE_URL)("armadura, ataques por turno, agua y 
 
   it("dos ataques a nivel 5, no tres; con oleada de acción, cuatro; en el turno siguiente vuelven", async () => {
     const { campania, usar, pegar, fallar } = await armar();
+    const conDote = (r: string[]) =>
+      db()`update personaje set rasgos = ${db().json(r)} where campania_id = ${campania}`;
     expect(await pegar()).toMatch(/ataque 1 de 2/);
     await fallar();
     expect((await verCombate(campania))!.ataques).toEqual({ hechos: 1, max: 2 });
@@ -180,6 +182,9 @@ describe.skipIf(!process.env.DATABASE_URL)("armadura, ataques por turno, agua y 
     await fallar();
     expect(await pegar()).toMatch(/Ana ya hizo sus 2 ataques de este turno/);
     // La otra mano es la acción adicional: una sola.
+    // La espada larga no es ligera: hace falta la dote.
+    expect(await pegar({ con: "Daga", segunda_arma: true })).toMatch(/Espada larga no sirve/);
+    await conDote(["Dote: Combatiente con dos armas (del manual)"]);
     expect(await pegar({ con: "Daga", segunda_arma: true })).toMatch(/pendiente/);
     await fallar();
     expect(await pegar({ con: "Daga", segunda_arma: true })).toMatch(/adicional/);

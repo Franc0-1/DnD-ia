@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { crearRng } from "./azar";
 import {
+  type Gente,
   alcanzables,
   aLaVista,
   camino,
@@ -170,5 +171,21 @@ describe("grilla de combate", () => {
     // En diagonal a la columna, la tapa a medias.
     expect(cobertura(sala, { x: 0, y: 1 }, { x: 4, y: 2 })).toBe(2);
     expect(cobertura(sala, { x: 0, y: 0 }, { x: 4, y: 0 }, [{ x: 2, y: 0 }])).toBe(2);
+  });
+
+  it("no se pasa por la casilla de un enemigo; por la de un aliado cuesta el doble", () => {
+    const pasillo = { tipo: "mazmorra" as const, filas: ["....", "####"] };
+    const medio = { x: 1, y: 0 };
+    const costo = (gente: Gente) => recorrido(pasillo, { x: 0, y: 0 }, gente)[2];
+    expect(costo({ cerradas: [], lentas: [] })).toBe(10);
+    expect(costo({ cerradas: [], lentas: [medio] })).toBe(15);
+    expect(costo({ cerradas: [medio], lentas: [] })).toBe(Infinity);
+    // Tapado del todo, igual se arrima lo que puede.
+    expect(
+      pasoHacia({ x: 0, y: 0 }, { x: 3, y: 0 }, 30, [{ x: 2, y: 0 }], pasillo, {
+        cerradas: [{ x: 2, y: 0 }],
+        lentas: [],
+      }),
+    ).toEqual(medio);
   });
 });

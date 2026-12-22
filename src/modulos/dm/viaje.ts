@@ -11,8 +11,10 @@ import {
   devolverDados,
   guardarDados,
   estabilizar,
+  estaEstable,
   racionesEn,
   recuperarEspacios,
+  recuperarEstable,
   salto,
   textoAgotamiento,
   tirar,
@@ -95,10 +97,17 @@ export async function sumarAgotamiento(
 
 /** Come una ración: de lo que recibió jugando o de su equipo (raciones o un paquete que las trae). */
 async function comerRacion(c: Contexto, p: { id: string; equipo: string[] }) {
-  const [inv] = await c.tx`select i.objeto_id from inventario i join objeto o on o.id = i.objeto_id
-    where i.personaje_id = ${p.id} and o.nombre ilike 'raci%' order by i.cantidad limit 1`;
+  const cosas = await c.tx`select i.objeto_id, o.nombre from inventario i join objeto o on o.id = i.objeto_id
+    where i.personaje_id = ${p.id} order by i.cantidad`;
+  const inv = cosas.find((x) => racionesEn(x.nombre) > 0);
   if (inv) {
     await sacarDeInventario(c.tx, p.id, inv.objeto_id);
+    // Si traía para varios días, lo que sobra pasa a su equipo.
+    const sobra = comerDe(inv.nombre);
+    if (sobra !== null) {
+      p.equipo = [...p.equipo, sobra];
+      await c.tx`update personaje set equipo = ${p.equipo} where id = ${p.id}`;
+    }
     return true;
   }
   const i = p.equipo.findIndex((l) => racionesEn(l) > 0);
@@ -181,7 +190,8 @@ export async function pasanDias(
 
 /**
  * Lo que recupera el grupo durmiendo `noches` noches seguidas (un descanso largo cada una). El agotamiento baja
- * un nivel por noche si comieron y `tomaronAgua`. Quien está a 0 PV no recupera nada.
+ * un nivel por noche si comieron y `tomaronAgua`. Quien está a 0 PV y estable vuelve en sí con 1 PV (no le vale
+ * como descanso: esa noche no recupera más); sin estabilizar, no recupera nada.
  */
 export async function dormir(c: Contexto, noches: number, tomaronAgua = true) {
   const pjs = await c.tx`select * from personaje where campania_id = ${c.campaniaId} and estado <> 'muerto'
@@ -196,12 +206,22 @@ export async function dormir(c: Contexto, noches: number, tomaronAgua = true) {
       vida: vidaDe({ ...p, pv_tope: tope }),
       dados: { caras: carasDe(p.clase), total: p.nivel, usados: p.dados_golpe_usados },
     };
+    let duerme = noches;
+    if (estaEstable(r.vida)) {
+      r.vida = recuperarEstable(r.vida);
+      duerme--;
+    }
+    if (duerme === 0) {
+      await guardarVida(c, p.id, r.vida);
+      resultado.push({ personaje: p.nombre, vuelve_en_si: "estaba estable: despierta con 1 PV" });
+      continue;
+    }
     if (r.vida.pv === 0) {
       resultado.push({ personaje: p.nombre, nada: "está a 0 PV: el descanso no le sirve" });
       continue;
     }
     // Cada noche vuelve la mitad de los dados de golpe: con 3 están todos.
-    for (let i = 0; i < Math.min(noches, 3); i++) r = descansoLargo(r.vida, r.dados);
+    for (let i = 0; i < Math.min(duerme, 3); i++) r = descansoLargo(r.vida, r.dados);
     await guardarVida(c, p.id, r.vida);
     const dados = guardarDados(
       p as never,
@@ -229,7 +249,7 @@ export async function dormir(c: Contexto, noches: number, tomaronAgua = true) {
 export const HERRAMIENTAS_VIAJE = [
   herramienta(
     "caer",
-    "Alguien se cae (un pozo, un barranco, una trampa que se abre bajo los pies): 1d6 de daño contundente cada 10 pies, hasta 20d6, y queda derribado. Lo tira el sistema. Sirve para un personaje jugador o, en combate, para un enemigo.",
+    "Alguien se cae (un pozo, un barranco, una trampa que se abre bajo los pies): 1d6 de daño contundente cada 10 pies, hasta 20d6, y queda derribado (salvo que caiga de menos de 10 pies). Lo tira el sistema. Sirve para un personaje jugador o, en combate, para un enemigo.",
     z.object({
       quien: z.string().min(1),
       pies: z.number().int().min(0).max(1000).describe("Desde qué altura cae"),
@@ -248,7 +268,7 @@ export const HERRAMIENTAS_VIAJE = [
       if (enemigo) {
         quien = enemigo.nombre;
         const r = danio ? await daniar(c, co!, enemigo, danio, "contundente", false) : null;
-        if (enemigo.pv > 0)
+        if (enemigo.pv > 0 && dados)
           await c.tx`update participante set condiciones = array_append(condiciones, 'derribado')
             where id = ${enemigo.id} and not ('derribado' = any(condiciones))`;
         resto = { pv: enemigo.pv > 0 ? "sigue en pie" : "cae", ...(r && { danio: r.danio }) };
@@ -256,7 +276,7 @@ export const HERRAMIENTAS_VIAJE = [
         const p = await personaje(c, e.quien);
         quien = p.nombre;
         const r = danio ? await daniarPersonaje(c, p, danio, "contundente") : null;
-        if ((r?.vida.estado ?? "consciente") === "consciente")
+        if (dados && (r?.vida.estado ?? p.estado) === "consciente")
           await c.tx`update personaje set condiciones = array_append(condiciones, 'derribado')
             where id = ${p.id} and not ('derribado' = any(condiciones))`;
         resto = { pv: r ? `${r.vida.pv}/${r.vida.pvMax}` : "sin daño", ...(r && { danio: r.danio }) };
@@ -267,7 +287,13 @@ export const HERRAMIENTAS_VIAJE = [
       await c.tx`insert into evento (campania_id, tipo, actor, datos) values (${c.campaniaId}, 'tiro', 'dm',
         ${c.tx.json({ texto })})`;
       const fin = await revisarFinDelCombate(c);
-      return { cae: quien, pies: e.pies, ...resto, queda: "derribado", ...(fin && { fin_del_combate: fin }) };
+      return {
+        cae: quien,
+        pies: e.pies,
+        ...resto,
+        ...(dados && { queda: "derribado" }),
+        ...(fin && { fin_del_combate: fin }),
+      };
     },
   ),
   herramienta(

@@ -21,6 +21,7 @@ import {
   type Arma,
   type ArmaMagica,
   type Atributo,
+  type Puesto,
 } from "@/modulos/reglas";
 import { efectosDe, ErrorHerramienta, normalizar, signo, type Contexto } from "./herramienta";
 
@@ -114,8 +115,13 @@ export async function conQueAtaca(
   });
   /** El arma elegida; con las dos manos si la IA pasó el dado versátil. */
   const conArma = (a: (typeof armas)[number]): ConQue => {
+    const conEscudo = !!(pj.puesto as Puesto | null)?.escudo;
+    if (a.arma?.dosManos && conEscudo)
+      throw new ErrorHerramienta(
+        `${a.nombre} pide las dos manos y ${pj.nombre} tiene el escudo puesto: que ataque con otra cosa o que lo guarde (ponerse con escudo 'ninguno', es su acción).`,
+      );
     const v = a.arma?.versatil;
-    const dosManos = v && sinEspacios(e.dados ?? "").startsWith(v);
+    const dosManos = v && !conEscudo && sinEspacios(e.dados ?? "").startsWith(v);
     return {
       nombre: a.nombre,
       bono: a.bono,
@@ -141,7 +147,11 @@ export async function conQueAtaca(
   if (!e.con) {
     // Sin decir con qué: vale si los números son los de una línea de su hoja.
     const dado = sinEspacios(e.dados ?? "");
-    const igual = armas.find((a) => a.bono === e.bono && [a.danio, conArma(a).danio].includes(dado));
+    const igual = armas.find(
+      (a) =>
+        a.bono === e.bono &&
+        [a.danio, a.arma?.versatil && a.danio.replace(/^\d+d\d+/, a.arma.versatil)].includes(dado),
+    );
     if (igual) return conArma(igual);
     throw new ErrorHerramienta(
       `Decí con qué ataca ${pj.nombre} en 'con': esos números no son de su hoja. ${tiene()}`,

@@ -228,4 +228,23 @@ describe("subir de nivel", () => {
         ).competencias,
     ).not.toThrow();
   });
+
+  it("lo que suma por nivel: enano, dracónico y Vigoroso en los PV; monje y bárbaro en la velocidad", () => {
+    expect(subirNivel({ ...lia, raza: "Enano" }, { pv: "promedio" }, max).pvGanados).toBe(8);
+    const vigoroso = subirNivel(
+      { ...lia, nivel: 3, xp: 2700 },
+      { pv: "promedio", mejora: { tipo: "dote", dote: "Vigoroso" } },
+      max,
+    );
+    // 7 del nivel y 2 por cada uno de los 4.
+    expect(vigoroso.pvGanados).toBe(15);
+    expect(subirNivel({ ...lia, clase: "monje" }, { pv: "promedio" }, max).piesGanados).toBe(10);
+    expect(
+      subirNivel(
+        { ...lia, clase: "bárbaro", subclase: "Berserker", nivel: 4, xp: 6500 },
+        { pv: "promedio" },
+        max,
+      ).piesGanados,
+    ).toBe(10);
+  });
 });

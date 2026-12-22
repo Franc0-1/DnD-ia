@@ -5,6 +5,7 @@ import { pvMaximos, type Clase } from "./clases";
 import { caDe, puestoAjeno, sabeUsarArma, type Puesto } from "./competencias";
 import { equipoInicial, type EleccionEquipo, type Trasfondo } from "./equipo-inicial";
 import { ATRIBUTOS, esHabilidad, modificador, type Atributo, type Habilidad } from "./ficha";
+import { esEnanoDeLasColinas } from "./razas";
 import { NOMBRE_HABILIDAD } from "./textos";
 
 /** Matriz estándar del SRD 5.1: cada número va a un atributo distinto. */
@@ -273,7 +274,7 @@ export function crearNivel1(e: EleccionNivel1) {
     oro,
     puesto,
     conjuros: [...trucos.map((t) => `${t} (truco)`), ...conjuros],
-    pvMax: pvMaximos(e.clase, 1, mod("con")),
+    pvMax: pvMaximos(e.clase, 1, mod("con")) + (esEnanoDeLasColinas(raza.nombre) ? 1 : 0),
     ca: caDe(quien, puesto),
     velocidad: raza.velocidad,
     competencias: [

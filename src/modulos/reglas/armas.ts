@@ -18,6 +18,8 @@ export interface Arma {
   /** Cuerpo a cuerpo que además se puede tirar: [normal, con desventaja]. */
   arrojadiza?: [number, number];
   ligera?: boolean;
+  /** Pide las dos manos: no se usa con el escudo puesto. */
+  dosManos?: boolean;
 }
 
 const a = (
@@ -36,27 +38,40 @@ export const ARMAS: Arma[] = [
     largo: 120,
   }),
   a("Ballesta pesada", /ballesta pesada|heavy crossbow/, "1d10", "perforante", "des", {
+    dosManos: true,
     alcance: 100,
     largo: 400,
   }),
-  a("Ballesta ligera", /ballesta|crossbow/, "1d8", "perforante", "des", { alcance: 80, largo: 320 }),
-  a("Arco largo", /arco largo|longbow/, "1d8", "perforante", "des", { alcance: 150, largo: 600 }),
-  a("Arco corto", /\barco\b|shortbow/, "1d6", "perforante", "des", { alcance: 80, largo: 320 }),
+  a("Ballesta ligera", /ballesta|crossbow/, "1d8", "perforante", "des", {
+    alcance: 80,
+    largo: 320,
+    dosManos: true,
+  }),
+  a("Arco largo", /arco largo|longbow/, "1d8", "perforante", "des", {
+    alcance: 150,
+    largo: 600,
+    dosManos: true,
+  }),
+  a("Arco corto", /\barco\b|shortbow/, "1d6", "perforante", "des", {
+    alcance: 80,
+    largo: 320,
+    dosManos: true,
+  }),
   a("Honda", /\bhonda\b|\bsling\b/, "1d4", "contundente", "des", { alcance: 30, largo: 120 }),
   a("Dardo", /\bdardos?\b|\bdarts?\b/, "1d4", "perforante", "fino", { alcance: 20, largo: 60 }),
   a("Cerbatana", /cerbatana|blowgun/, "1", "perforante", "des", { alcance: 25, largo: 100 }),
-  a("Gran hacha", /gran hacha|greataxe/, "1d12", "cortante", "fue"),
+  a("Gran hacha", /gran hacha|greataxe/, "1d12", "cortante", "fue", { dosManos: true }),
   a("Hacha de mano", /hachas? de mano|handaxe/, "1d6", "cortante", "fue", {
     arrojadiza: [20, 60],
     ligera: true,
   }),
   a("Hacha de batalla", /\bhacha\b|battleaxe/, "1d8", "cortante", "fue", { versatil: "1d10" }),
-  a("Espadón", /gran ?espada|mandoble|espadon|greatsword/, "2d6", "cortante", "fue"),
+  a("Espadón", /gran ?espada|mandoble|espadon|greatsword/, "2d6", "cortante", "fue", { dosManos: true }),
   a("Espada larga", /espadas? largas?|longsword/, "1d8", "cortante", "fue", { versatil: "1d10" }),
   a("Espada corta", /espadas? cortas?|shortsword/, "1d6", "perforante", "fino", { ligera: true }),
   a("Estoque", /estoque|rapier/, "1d8", "perforante", "fino"),
   a("Cimitarra", /cimitarra|scimitar/, "1d6", "cortante", "fino", { ligera: true }),
-  a("Gran garrote", /gran garrote|gran clava|greatclub/, "1d8", "contundente", "fue"),
+  a("Gran garrote", /gran garrote|gran clava|greatclub/, "1d8", "contundente", "fue", { dosManos: true }),
   a("Garrote", /garrote|\bclava\b|\bclub\b/, "1d4", "contundente", "fue", { ligera: true }),
   a("Daga", /\bdagas?\b|\bdaggers?\b/, "1d4", "perforante", "fino", { arrojadiza: [20, 60], ligera: true }),
   a("Jabalina", /jabalinas?|javelin/, "1d6", "perforante", "fue", { arrojadiza: [30, 120] }),
@@ -65,19 +80,19 @@ export const ARMAS: Arma[] = [
     ligera: true,
   }),
   a("Martillo de guerra", /martillo de guerra|warhammer/, "1d8", "contundente", "fue", { versatil: "1d10" }),
-  a("Mazo", /\bmazo\b|\bmaul\b/, "2d6", "contundente", "fue"),
+  a("Mazo", /\bmazo\b|atarraga|\bmaul\b/, "2d6", "contundente", "fue", { dosManos: true }),
   a("Maza", /\bmaza\b|\bmace\b/, "1d6", "contundente", "fue"),
   a("Lucero del alba", /lucero del alba|morningstar/, "1d8", "perforante", "fue"),
-  a("Mangual", /mangual|\bflail\b/, "1d8", "contundente", "fue"),
+  a("Mangual", /mangual|mayal|\bflail\b/, "1d8", "contundente", "fue"),
   a("Bastón", /\bbaston\b|quarterstaff/, "1d6", "contundente", "fue", { versatil: "1d8" }),
   a("Hoz", /\bhoz\b|sickle/, "1d4", "cortante", "fue", { ligera: true }),
   a("Lanza de caballería", /lanza de caballeria|\blance\b/, "1d12", "perforante", "fue", { alcance: 10 }),
   a("Lanza", /\blanza\b|\bspear\b/, "1d6", "perforante", "fue", { versatil: "1d8", arrojadiza: [20, 60] }),
   a("Tridente", /tridente|trident/, "1d6", "perforante", "fue", { versatil: "1d8", arrojadiza: [20, 60] }),
-  a("Alabarda", /alabarda|halberd/, "1d10", "cortante", "fue", { alcance: 10 }),
-  a("Guja", /\bguja\b|glaive/, "1d10", "cortante", "fue", { alcance: 10 }),
-  a("Pico de guerra", /pico de guerra|war pick/, "1d8", "perforante", "fue"),
-  a("Pica", /\bpica\b|\bpike\b/, "1d10", "perforante", "fue", { alcance: 10 }),
+  a("Alabarda", /alabarda|halberd/, "1d10", "cortante", "fue", { alcance: 10, dosManos: true }),
+  a("Guja", /\bguja\b|glaive/, "1d10", "cortante", "fue", { alcance: 10, dosManos: true }),
+  a("Pico de guerra", /pic[ao] de guerra|war pick/, "1d8", "perforante", "fue"),
+  a("Pica", /\bpica\b|\bpike\b/, "1d10", "perforante", "fue", { alcance: 10, dosManos: true }),
   a("Látigo", /latigo|\bwhip\b/, "1d4", "cortante", "fino", { alcance: 10 }),
 ];
 
@@ -119,6 +134,7 @@ export function queHaceArma(arma: Arma): string {
     arma.arrojadiza &&
       `También la podés tirar hasta ${arma.arrojadiza[0]} pies (${arma.arrojadiza[1]} con desventaja).`,
     arma.versatil && `Con las dos manos hace ${arma.versatil} en vez de ${arma.dado}.`,
+    arma.dosManos && "Pide las dos manos: no se puede usar con un escudo puesto.",
     arma.ligera && "Es ligera: con otra igual en la otra mano pegás una vez más.",
   ];
   return partes.filter(Boolean).join(" ");

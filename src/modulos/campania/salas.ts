@@ -7,6 +7,8 @@ interface PersonajeDeSala {
   nombre: string;
   clase: string;
   clases: string;
+  /** El id de su foto; null: el dibujo de su clase. */
+  foto: string | null;
 }
 
 const personajeDe = (f: Record<string, unknown>): PersonajeDeSala | null =>
@@ -14,6 +16,7 @@ const personajeDe = (f: Record<string, unknown>): PersonajeDeSala | null =>
     ? {
         nombre: f.pj_nombre as string,
         clase: f.pj_clase as string,
+        foto: f.pj_foto as string | null,
         clases: textoClases({
           clase: f.pj_clase as string,
           nivel: f.pj_nivel as number,
@@ -84,7 +87,7 @@ export async function unirseASala(perfilId: string, codigo: string) {
 export async function verSala(perfilId: string, codigo: string): Promise<Sala | null> {
   const filas = await db()`
     select c.id, c.nombre, c.codigo_sala, c.modo_muerte, c.cerrada, p.id as perfil_id, p.nombre as perfil_nombre, m.rol,
-      pj.nombre as pj_nombre, pj.clase as pj_clase, pj.nivel as pj_nivel, pj.otras_clases as pj_otras
+      pj.nombre as pj_nombre, pj.foto as pj_foto, pj.clase as pj_clase, pj.nivel as pj_nivel, pj.otras_clases as pj_otras
     from campania c
     join miembro m on m.campania_id = c.id
     join perfil p on p.id = m.perfil_id
@@ -124,7 +127,7 @@ export interface CampaniaGuardada {
 /** Las campañas de las que el jugador es miembro, la más jugada hace menos primero. */
 export async function misCampanias(perfilId: string): Promise<CampaniaGuardada[]> {
   const filas = await db()`
-    select c.nombre, c.codigo_sala, c.estado, m.rol, pj.nombre as pj_nombre, pj.clase as pj_clase, pj.nivel as pj_nivel, pj.otras_clases as pj_otras,
+    select c.nombre, c.codigo_sala, c.estado, m.rol, pj.nombre as pj_nombre, pj.foto as pj_foto, pj.clase as pj_clase, pj.nivel as pj_nivel, pj.otras_clases as pj_otras,
       (select count(*) from miembro x where x.campania_id = c.id)::int as jugadores,
       greatest(c.created_at, (select max(created_at) from mensaje where campania_id = c.id)) as actividad
     from campania c

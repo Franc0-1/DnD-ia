@@ -70,7 +70,7 @@ const AL_SUMAR: Partial<Record<Clase, Sabe>> = {
 };
 
 /** Lo que hace falta saber de un personaje: una fila de `personaje` sirve tal cual. */
-export type ConEquipo = ConClases & { raza?: string; rasgos?: string[] | null };
+export type ConEquipo = ConClases & { raza?: string; rasgos?: readonly string[] | null };
 
 const clave = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 export const tieneRasgo = (p: Pick<ConEquipo, "rasgos">, patron: RegExp) =>

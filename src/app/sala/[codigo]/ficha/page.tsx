@@ -10,7 +10,7 @@ export const metadata: Metadata = { title: "Tu ficha · dnd-ia" };
 
 export default function PaginaFicha({ params }: PageProps<"/sala/[codigo]/ficha">) {
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-6 sm:px-6 sm:py-10">
+    <main className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-3 py-4 sm:px-6 sm:py-8">
       <Suspense fallback={<p className="text-tinta-suave">Abriendo tu ficha…</p>}>
         <Contenido params={params} />
       </Suspense>

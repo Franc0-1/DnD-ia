@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition, type ReactNode } from "react";
 import { Check, Flame, Heart, Hourglass, Shield, Sparkles } from "lucide-react";
 import type { Mesa } from "@/modulos/dm";
-import type { Hoja, ResultadoTirada } from "@/modulos/personajes";
+import type { Hoja } from "@/modulos/personajes";
 import {
   HABILIDADES,
   NOMBRE_HABILIDAD,
@@ -15,12 +15,12 @@ import {
   textoClases,
   type Habilidad,
 } from "@/modulos/reglas";
-import { D20 } from "../dado";
 import { tirarAccion, tomarPocionAccion } from "../ficha/acciones";
 import { hablarAccion, saltearAccion } from "./acciones";
 import { LoPuesto } from "../ficha/puesto";
-import { ListaAtaques, ListaConjuros } from "./explicados";
+import { Espacios, ListaAtaques, ListaConjuros, RasgosConUsos } from "./explicados";
 import { colorVida } from "./adornos";
+import { Retrato } from "./retrato";
 import { BotonHablar } from "./voz";
 
 const signo = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
@@ -65,12 +65,21 @@ export function PanelPersonal({
   return (
     <>
       <header className="flex-none border-b border-linea bg-papel px-4 pt-4 pb-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-          <h2 className="font-titulo text-2xl font-bold">{h.nombre}</h2>
-          <p className="text-sm text-tinta-suave capitalize">
-            {textoClases(h)} · {h.raza || "sin raza"}
-          </p>
-        </div>
+        <Link
+          href={`/sala/${codigo}/ficha`}
+          title="Abrir tu ficha completa"
+          className="group flex items-center gap-3 rounded-lg"
+        >
+          <Retrato clase={h.clase} foto={h.foto} tamanio="size-14" forma="rounded-xl" />
+          <span className="min-w-0">
+            <h2 className="truncate font-titulo text-2xl leading-tight font-bold group-hover:text-lacre">
+              {h.nombre}
+            </h2>
+            <span className="block text-sm text-tinta-suave capitalize">
+              {textoClases(h)} · {h.raza || "sin raza"}
+            </span>
+          </span>
+        </Link>
         <div className="mt-2 grid grid-cols-[1fr_auto_auto] items-center gap-2">
           <div>
             <p className="flex items-center gap-1.5 text-sm">
@@ -157,13 +166,23 @@ export function PanelPersonal({
             ))}
           </section>
         )}
-        <TuHoja hoja={h} sala={codigo} enCombate={enCombate} />
+        <TuHoja hoja={h} sala={codigo} enCombate={enCombate} usarIdea={usarIdea} />
       </div>
     </>
   );
 }
 
-function TuHoja({ hoja: h, sala, enCombate }: { hoja: Hoja; sala: string; enCombate: boolean }) {
+function TuHoja({
+  hoja: h,
+  sala,
+  enCombate,
+  usarIdea,
+}: {
+  hoja: Hoja;
+  sala: string;
+  enCombate: boolean;
+  usarIdea: (texto: string) => void;
+}) {
   const router = useRouter();
   const [pestania, setPestania] = useState<(typeof PESTANIAS)[number]>(enCombate ? "Ataques" : "Habilidades");
   // Cuando arranca (o termina) un combate, la hoja salta a lo que sirve; después elegís vos.
@@ -172,9 +191,6 @@ function TuHoja({ hoja: h, sala, enCombate }: { hoja: Hoja; sala: string; enComb
     setCombateVisto(enCombate);
     setPestania(enCombate ? "Ataques" : "Habilidades");
   }
-  const [tirada, setTirada] = useState<ResultadoTirada | null>(null);
-  // Cuenta las tiradas: cada una monta un dado nuevo, que vuelve a rodar aunque salga lo mismo.
-  const [vez, setVez] = useState(0);
   const [aviso, setAviso] = useState<string | null>(null);
   const [ocupado, startTransition] = useTransition();
 
@@ -184,9 +200,9 @@ function TuHoja({ hoja: h, sala, enCombate }: { hoja: Hoja; sala: string; enComb
         ok: false as const,
         error: "No hay conexión: la tirada no se hizo. Probá de nuevo en un rato.",
       }));
-      setTirada(r.ok ? r.resultado : null);
-      setVez((v) => v + 1);
       setAviso(r.ok ? null : r.error);
+      // El resultado lo muestra la mesa, en grande, apenas recarga.
+      router.refresh();
     });
   }
 
@@ -239,20 +255,6 @@ function TuHoja({ hoja: h, sala, enCombate }: { hoja: Hoja; sala: string; enComb
       </div>
 
       <div aria-live="polite" aria-busy={ocupado}>
-        {tirada && (
-          <div key={vez} className="flex items-center gap-3 rounded-xl border border-cuero bg-papel p-2">
-            <D20 valor={tirada.tirada.natural} tamanio="size-12" />
-            <p className="text-sm motion-safe:animate-revelar">
-              {tirada.nombre}: <b className="font-titulo text-3xl text-lacre">{tirada.tirada.total}</b>
-              <br />
-              <span className="text-tinta-suave">
-                sacaste {tirada.tirada.natural} en el dado {signo(tirada.bono)}
-                {tirada.tirada.natural20 && " · ¡20 natural!"}
-                {tirada.tirada.natural1 && " · 1 natural"}
-              </span>
-            </p>
-          </div>
-        )}
         {aviso && <p className="text-sm">{aviso}</p>}
       </div>
       {pestania === "Habilidades" && (
@@ -291,56 +293,21 @@ function TuHoja({ hoja: h, sala, enCombate }: { hoja: Hoja; sala: string; enComb
       {pestania === "Ataques" && (
         <>
           {h.ataques.length ? (
-            <ListaAtaques ataques={h.ataques} />
+            <ListaAtaques ataques={h.ataques} usar={(a) => usarIdea(`Ataco con ${a} a `)} />
           ) : (
             <p className="text-sm text-tinta-suave">No tenés ataques anotados.</p>
           )}
           {h.rasgosConUsos.length > 0 && (
             <>
               <h3 className="font-titulo text-lg font-bold">Rasgos de clase</h3>
-              <ul aria-label="Rasgos con usos" className="flex flex-col gap-1 text-sm">
-                {h.rasgosConUsos.map((r) => (
-                  <li key={r.nombre} className="flex items-center justify-between gap-2">
-                    <span>{r.nombre}</span>
-                    <span className="text-tinta-suave tabular-nums">
-                      {r.max === null ? (
-                        "sin límite"
-                      ) : (
-                        <>
-                          <b className="text-tinta">{r.max - r.usados}</b> de {r.max} · vuelven con el
-                          descanso {r.recupera}
-                        </>
-                      )}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <RasgosConUsos rasgos={h.rasgosConUsos} />
             </>
           )}
           {h.conjuros.length > 0 && (
             <>
               <h3 className="font-titulo text-lg font-bold">Conjuros</h3>
-              {Object.keys(h.espacios).length > 0 && (
-                <ul aria-label="Espacios de conjuro" className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-                  {Object.entries(h.espacios).map(([nivel, e]) => (
-                    <li key={nivel} className="flex items-center gap-1.5">
-                      <span className="text-tinta-suave">Nivel {nivel}</span>
-                      <span aria-hidden className="flex gap-0.5">
-                        {Array.from({ length: e.max }, (_, i) => (
-                          <span
-                            key={i}
-                            className={`size-3 rounded-full border border-cuero ${i < e.max - e.usados ? "bg-oro" : ""}`}
-                          />
-                        ))}
-                      </span>
-                      <span className="sr-only">
-                        {e.max - e.usados} de {e.max} libres
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <ListaConjuros conjuros={h.conjurosExplicados} />
+              <Espacios espacios={h.espacios} />
+              <ListaConjuros conjuros={h.conjurosExplicados} usar={(c) => usarIdea(`Lanzo ${c} `)} />
             </>
           )}
         </>

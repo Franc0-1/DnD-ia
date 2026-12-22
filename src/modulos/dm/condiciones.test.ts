@@ -6,7 +6,7 @@ import { db } from "@/modulos/db";
 import { guardarPersonaje, verHoja, type Borrador } from "@/modulos/personajes";
 import { type Rng } from "@/modulos/reglas";
 import { verCombate } from "./combate";
-import { tirarPedida } from "./index";
+import { tirarPedida, tomarPocion } from "./index";
 import { ejecutarYEmpezar } from "./iniciativa-de-prueba";
 
 const ficha = (nombre: string, cambios: Partial<Borrador> = {}): Borrador => ({
@@ -255,6 +255,98 @@ describe.skipIf(!process.env.DATABASE_URL)("condiciones, agotamiento y defensas 
     expect((await usar(campania, "estabilizar", { quien: "Ana", caido: "Beto" })).texto).toMatch(
       /no puede atender/,
     );
+  });
+
+  it("una sola acción por turno: esquivar y después una poción, no", async () => {
+    const { campania, codigo } = await sala();
+    await usar(campania, "dar_objeto", {
+      personaje: "Ana",
+      objeto: "Poción de curación",
+      tipo: "consumible",
+    });
+    const [pocion] = await db()`select i.objeto_id as id from inventario i
+      join personaje p on p.id = i.personaje_id where p.campania_id = ${campania}`;
+    await db()`update personaje set pv_actual = 5 where campania_id = ${campania}`;
+    await pelea(campania, "Goblin");
+    await usar(campania, "accion_de_combate", { personaje: "Ana", accion: "esquivar" });
+    await expect(tomarPocion(yo, codigo, pocion!.id)).rejects.toThrow(/ya usó su acción/);
+    expect((await ana(campania)).pv_actual).toBe(5);
+    await db()`update combate set ronda = ronda + 1 where campania_id = ${campania}`;
+    await tomarPocion(yo, codigo, pocion!.id);
+    expect((await ana(campania)).pv_actual).toBeGreaterThan(5);
+    const atacar = { atacante: "Ana", objetivo: "Goblin", con: "golpe desarmado" };
+    expect((await usar(campania, "atacar", atacar)).texto).toMatch(/ya usó su acción/);
+  });
+
+  it("las tiradas que no se pueden perder esperan su lugar", async () => {
+    const { campania, codigo } = await sala();
+    const concentrarse = async () => {
+      await db()`update personaje set concentracion = 'Bendecir' where campania_id = ${campania}`;
+      await usar(campania, "aplicar_danio", { personaje: "Ana", dados: "1", tipo: "fuego" });
+    };
+    const pedir = (tirada: string) => usar(campania, "pedir_tirada", { personaje: "Ana", tirada, cd: 10 });
+    await pedir("sigilo");
+    await concentrarse();
+    expect((await pendiente(campania))!.tipo).toBe("prueba");
+    await tirarPedida(yo, codigo, fijo(0.5));
+    expect((await pendiente(campania))!.tipo).toBe("concentracion");
+    // Y al revés: la prueba espera a la concentración.
+    await pedir("atletismo");
+    expect((await pendiente(campania))!.tipo).toBe("concentracion");
+    await tirarPedida(yo, codigo, fijo(0));
+    expect((await ana(campania)).concentracion).toBeNull();
+    expect((await pendiente(campania))!.datos.nombre).toMatch(/Atletismo/);
+    // Si el DM cambia de idea, la prueba nueva reemplaza a la otra: no se acumulan.
+    await pedir("arcanos");
+    await tirarPedida(yo, codigo, fijo(0.5));
+    expect(await pendiente(campania)).toBeUndefined();
+  });
+
+  it("los rasgos de la raza: el enano resiste el veneno y el semiorco se niega a caer una vez", async () => {
+    const enano = await sala({ ana: { raza: "Enano" } });
+    const danio = async (campania: string, dados: string, tipo: string) =>
+      (await usar(campania, "aplicar_danio", { personaje: "Ana", dados, tipo })).datos;
+    expect((await danio(enano.campania, "10", "veneno")).danio).toBe(5);
+    const { campania } = await sala({ ana: { raza: "Semiorco" } });
+    await danio(campania, "40", "fuego");
+    expect(await ana(campania)).toMatchObject({ pv_actual: 1, estado: "consciente" });
+    await danio(campania, "3", "fuego");
+    expect(await ana(campania)).toMatchObject({
+      pv_actual: 0,
+      estado: "inconsciente",
+      condiciones: ["derribado"],
+    });
+    await usar(campania, "descanso_largo", { comida: "del_lugar" });
+    // Sin estabilizar, el descanso no lo despierta; estable, sí, con 1 PV.
+    expect((await ana(campania)).pv_actual).toBe(0);
+    await db()`update personaje set exitos_muerte = 3 where campania_id = ${campania}`;
+    await usar(campania, "descanso_largo", { comida: "del_lugar" });
+    expect(await ana(campania)).toMatchObject({ pv_actual: 1, estado: "consciente" });
+  });
+
+  it("dormido por un conjuro: no actúa, pierde la concentración y un golpe lo despierta", async () => {
+    const { campania } = await sala();
+    await db()`update personaje set concentracion = 'Bendecir' where campania_id = ${campania}`;
+    await pelea(campania, "Goblin");
+    const r = await usar(campania, "condicion", { quien: "Ana", condicion: "inconsciente", poner: true });
+    expect(r.datos.pierde_la_concentracion_en).toBe("Bendecir");
+    expect(
+      (await usar(campania, "atacar", { atacante: "Ana", objetivo: "Goblin", con: "Espada larga" })).texto,
+    ).toMatch(/no está en condiciones de atacar/);
+    await usar(campania, "aplicar_danio", { personaje: "Ana", dados: "2", tipo: "cortante" });
+    expect((await ana(campania)).condiciones).toEqual(["derribado"]);
+  });
+
+  it("un arma de dos manos no va con el escudo, y al gastar flechas baja la cantidad", async () => {
+    const { campania } = await sala({ ana: { equipo: ["Espadón", "Escudo", "Flechas (20)"] } });
+    await db()`update personaje set puesto = '{"armadura":null,"escudo":"Escudo"}' where campania_id = ${campania}`;
+    await pelea(campania, "Goblin");
+    expect(
+      (await usar(campania, "atacar", { atacante: "Ana", objetivo: "Goblin", con: "Espadón" })).texto,
+    ).toMatch(/pide las dos manos/);
+    const r = await usar(campania, "quitar_objeto", { personaje: "Ana", objeto: "Flechas", cantidad: 3 });
+    expect(r.datos.quedan).toBe(17);
+    expect((await ana(campania)).equipo).toContain("Flechas (17)");
   });
 
   it("armar_encuentro propone enemigos del catálogo a la medida del grupo, e iniciar_combate dice qué tan difícil quedó", async () => {

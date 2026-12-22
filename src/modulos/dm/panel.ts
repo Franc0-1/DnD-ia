@@ -1,6 +1,14 @@
 import "server-only";
 import { db } from "@/modulos/db";
-import { MINUTOS_SIN_JUGAR, turnoDeOtro, ultimaJugada, verHoja, type Hoja } from "@/modulos/personajes";
+import {
+  MINUTOS_SIN_JUGAR,
+  textoDadoLibre,
+  turnoDeOtro,
+  ultimaJugada,
+  verHoja,
+  type DadoLibre,
+  type Hoja,
+} from "@/modulos/personajes";
 import { verCombate, type ParteDanio, type VistaCombate } from "./combate";
 import { verMundo, type MapaMundo } from "./mundo";
 import {
@@ -16,6 +24,7 @@ import { votacionAbierta } from "./votaciones";
 import { tiendasAbiertas } from "./tienda";
 import {
   type Luz,
+  dadosD20,
   enCobre,
   explorar,
   tamanio,
@@ -72,6 +81,8 @@ export interface Mesa {
     pv: number;
     pvMax: number;
     estado: string;
+    /** El id de su foto; null: el dibujo de su clase. */
+    foto: string | null;
     condiciones: string[];
     /** Lo activo por sus rasgos: "en furia", "en forma de Lobo (…)". */
     efectos: string[];
@@ -79,15 +90,15 @@ export interface Mesa {
   /** El mapa del mundo como lo conoce el grupo; null mientras la campaña no tiene lugares. */
   mundo: MapaMundo | null;
   /** De la más nueva a la más vieja. */
-  /** `dado`: el d20 que salió, para animarlo (solo en las tiradas de d20). */
-  /** `caras`: si es un dado suelto que no es un d20 (para dibujarlo como tal). */
+  /** `dados`: los que salieron, para animarlos; con ventaja, el que no cuenta va `descartado`. */
+  /** `mia`: la tiró este jugador. */
   /** `golpe`: el daño de un ataque, con los dados que salieron. */
   tiradas: {
     id: string;
     texto: string;
     exito: boolean | null;
-    dado?: number | null;
-    caras?: number;
+    dados?: { caras: number; valor: number; descartado?: boolean }[];
+    mia?: boolean;
     golpe?: Golpe | null;
   }[];
   /** El DM está procesando un turno. */
@@ -149,6 +160,8 @@ export interface Mesa {
       huella: { x: number; y: number }[];
       /** Puede hacer un ataque de oportunidad ahora: al irte de su lado, te pega. */
       reacciona: boolean;
+      /** Por su casilla no se puede pasar en este turno. */
+      cierraElPaso: boolean;
       /** Escondido, esquivando, preparó…, en palabras. */
       efectos: string[];
     }[];
@@ -162,6 +175,8 @@ export interface Mesa {
     /** Lo que dice el botón, y qué se está por tirar en criollo. */
     boton: string;
     explica: string;
+    /** Las caras del dado que se tira, para dibujarlo. */
+    caras: number;
     mia: boolean;
     conInspiracion: boolean;
     extras: { id: string; texto: string }[];
@@ -220,23 +235,23 @@ export function describirEvento(
     case "tirada":
       if (d.libre)
         return {
-          texto: `${actor} tiró un d${d.caras}: ${d.total}`,
+          texto: `${actor} tiró ${textoDadoLibre(d as DadoLibre)}`,
           exito: null,
-          dado: d.total,
-          caras: d.caras,
+          dados: ((d.valores as number[]) ?? [d.total]).map((valor) => ({ caras: d.caras, valor })),
         };
       return {
         texto: d.inspiracion
           ? `${actor} tiró ${d.nombre}: ${d.total} (dados ${d.d20.join(" y ")}, ${signo(d.bono)}) · con inspiración`
           : `${actor} tiró ${d.nombre}: ${d.total} (dado ${d.d20}, ${signo(d.bono)})`,
         exito: null,
-        dado: d.natural ?? null,
+        dados: dadosD20(d.d20, d.natural),
       };
     case "tiro":
       return {
         texto: d.texto,
         exito: d.exito,
-        dado: d.dado ?? null,
+        // Las de antes guardaban solo el d20 que valió.
+        dados: d.dados ?? (d.dado != null ? [{ caras: 20, valor: d.dado }] : []),
         ...(d.golpe && { golpe: { quien: actor, ...d.golpe } }),
       };
     case "pedir_tirada":
@@ -367,7 +382,8 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
     where m.campania_id = ${c.id}
       and (m.destinatario_id is null or m.destinatario_id = ${c.personaje_id ?? null})
     order by m.created_at desc limit ${MENSAJES}`;
-  const eventos = await sql`select e.id, e.tipo, pj.nombre as actor, e.datos from evento e
+  const eventos =
+    await sql`select e.id, e.tipo, pj.nombre as actor, e.datos, coalesce(pj.perfil_id = ${perfilId}, false) as mia from evento e
     left join personaje pj on pj.id::text = e.actor
     where e.campania_id = ${c.id}
       and (e.datos->>'para' is null or e.datos->>'para' = ${c.personaje_id ?? ""})
@@ -422,7 +438,7 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
     // Preparar conjuros se hace en la ficha: la lista entera no viaja con cada aviso de la mesa.
     hoja: hoja && { ...hoja, prepara: [] },
     grupo: (
-      await sql`select nombre, clase, pv_actual, pv_tope as pv_max, estado, condiciones, efectos, agotamiento from personaje
+      await sql`select nombre, clase, foto, pv_actual, pv_tope as pv_max, estado, condiciones, efectos, agotamiento from personaje
         where campania_id = ${c.id} and estado <> 'muerto' order by created_at`
     ).map((p) => ({
       nombre: p.nombre,
@@ -430,6 +446,7 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
       pv: p.pv_actual,
       pvMax: p.pv_max,
       estado: p.estado,
+      foto: p.foto,
       condiciones: p.condiciones,
       efectos: [...textoEfectos(p.efectos), ...lineaAgotamiento(p.agotamiento)],
     })),
@@ -444,7 +461,7 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
     })),
     tiradas: eventos.flatMap((e) => {
       const d = describirEvento(e.tipo, e.actor, e.datos);
-      return d ? [{ id: e.id, ...d }] : [];
+      return d ? [{ id: e.id, ...d, mia: e.mia }] : [];
     }),
     pensando: Boolean(turno),
     combate: combate && {

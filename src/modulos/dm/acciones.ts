@@ -24,6 +24,7 @@ import {
   combateActivo,
   condicionesDe,
   contarGolpe,
+  gastarAccion,
   golpearMontura,
   restantes,
   tamanioDeRaza,
@@ -69,6 +70,7 @@ const ACCIONES = [
   "empujar",
   "escapar",
   "soltar",
+  "usar_objeto",
 ] as const;
 
 type Concurso = Extract<Pedido, { tipo: "concurso" }>;
@@ -106,7 +108,9 @@ export const HERRAMIENTAS_ACCIONES = [
       "esconderse (tira Sigilo contra la Percepción pasiva de los enemigos; tiene que estar fuera de su vista: si algo lo tapa que el mapa no muestra, pasá tapado) · " +
       "preparar ('que': qué hace y ante qué; cuando pase, usá atacar con reaccion) · " +
       "agarrar y empujar ('objetivo' a 5 pies, de hasta un tamaño más; tira Atletismo contra el monstruo; empujar: 'empujon' derribar o alejar) · " +
-      "escapar (de quien lo agarra, en 'objetivo') · soltar (suelta a quien tenía agarrado). " +
+      "escapar (de quien lo agarra, en 'objetivo') · soltar (suelta a quien tenía agarrado) · " +
+      "usar_objeto ('que': darle una poción a otro, prender una antorcha con yesca, cualquier cosa que le lleve la acción). " +
+      "Cada uno tiene una acción por turno (atacar, lanzar un conjuro o una de estas): la cuenta el sistema. " +
       "adicional: con la acción astuta del pícaro (nivel 2+), correr, destrabarse o esconderse como acción adicional.",
     z.object({
       personaje: nombrePersonaje,
@@ -121,7 +125,12 @@ export const HERRAMIENTAS_ACCIONES = [
         .enum(["derribar", "alejar"])
         .default("derribar")
         .describe("Empujar: lo tira al piso o lo aleja 5 pies"),
-      que: z.string().min(1).max(200).optional().describe("Preparar: qué hace y ante qué"),
+      que: z
+        .string()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe("Preparar: qué hace y ante qué. Usar un objeto: cuál y para qué"),
       tapado: z
         .boolean()
         .default(false)
@@ -152,6 +161,12 @@ export const HERRAMIENTAS_ACCIONES = [
         if (enClase(pj as never, "picaro").nivel < 2)
           throw new ErrorHerramienta("Eso como acción adicional es la acción astuta del pícaro (nivel 2+).");
       }
+      const animal = efectosDe(pj).montura?.montado ? efectosDe(pj).montura : null;
+      // Lo que no es su acción: soltar, lo que hace su montura, y agarrar y empujar (van en vez de un ataque).
+      const gratuita =
+        ["soltar", "agarrar", "empujar"].includes(e.accion) ||
+        (!!animal && (e.accion === "correr" || e.accion === "destrabarse" || e.de_la_montura));
+      if (!gratuita) await gastarAccion(c, pj, e.accion.replaceAll("_", " "), e.adicional);
       const ef = { ...efectosDe(pj) };
       const clave = claveTurno(co);
       const objetivo = () => {
@@ -218,6 +233,10 @@ export const HERRAMIENTAS_ACCIONES = [
           await guardar(`${yo.nombre} corre`);
           return { efecto: `Una velocidad más de movimiento este turno (+${yo.velocidad} pies).${gratis}` };
         }
+        case "usar_objeto":
+          if (!e.que) throw new ErrorHerramienta("Decí qué usa y para qué, en 'que'.");
+          await guardar(`${yo.nombre} usa: ${e.que}`);
+          return { efecto: "Gastó su acción. Aplicá lo que haga con la herramienta que toque." };
         case "preparar":
           if (!e.que) throw new ErrorHerramienta("Decí qué prepara y ante qué, en 'que'.");
           ef.preparada = e.que;
@@ -253,10 +272,13 @@ export const HERRAMIENTAS_ACCIONES = [
             throw new ErrorHerramienta(
               `Lo ven ${loVen.map((x) => x.nombre).join(", ")}: para esconderse tiene que salir de su vista (detrás de una pared, roca o árbol, o a oscuras). Si algo lo tapa que el mapa no muestra, pasá tapado.`,
             );
-          const pasiva = Math.max(10, ...enemigos.map((x) => 10 + (x.stats?.percepcion ?? 0)));
+          const pasiva = enemigos.length
+            ? Math.max(...enemigos.map((x) => 10 + (x.stats?.percepcion ?? 0)))
+            : 10;
           const { nombre, bono, atributo } = await bonoDe(c, pj, { tipo: "habilidad", habilidad: "sigilo" });
           return concurso({
             accion: "esconderse",
+            tapado: e.tapado,
             nombre: `${nombre} para esconderse`,
             bono,
             modo: modoPorRasgos(pj, atributo, modoDeSigilo(pj)),
@@ -458,7 +480,7 @@ export async function resolverConcurso(c: Contexto, pj: Record<string, unknown>,
   if (p.accion === "esconderse") {
     const exito = total >= p.contra;
     if (exito) {
-      const ef = { ...efectosDe(pj), escondido: total };
+      const ef = { ...efectosDe(pj), escondido: total, tapado: !!p.tapado };
       await guardarEfectos(c, pj.id as string, ef);
     }
     return { exito, texto: exito ? "queda escondido" : "lo ven: no se puede esconder" };

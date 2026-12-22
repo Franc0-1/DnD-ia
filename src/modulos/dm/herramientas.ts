@@ -7,6 +7,7 @@ import {
   ALCANCE_CUERPO_A_CUERPO,
   anotarEnElTurno,
   combateActivo,
+  gastarAccion,
   HERRAMIENTAS_COMBATE,
   revisarFinDelCombate,
   usarAyuda,
@@ -17,9 +18,10 @@ import { HERRAMIENTAS_RASGOS } from "./rasgos";
 import { HERRAMIENTAS_ACCIONES } from "./acciones";
 import { HERRAMIENTAS_TRAMPAS } from "./trampas";
 import { dormir, esquemaAgua, esquemaComida, HERRAMIENTAS_VIAJE, pasanDias, sumarAgotamiento } from "./viaje";
-import { HERRAMIENTAS_TIEMPO } from "./tiempo";
+import { HERRAMIENTAS_TIEMPO, sabeUsar } from "./tiempo";
 import {
   bonoDe,
+  condicionesDePj,
   dados,
   daniarPersonaje,
   ErrorHerramienta,
@@ -62,8 +64,11 @@ import {
   armaduraEn,
   ATRIBUTOS,
   esEscudo,
+  puedeActuar,
   puestoAjeno,
   rayosDe,
+  tieneRasgo,
+  type Clase,
   type Puesto,
   combinarModos,
   darPvTemporales,
@@ -134,7 +139,14 @@ const HERRAMIENTAS = [
       tirada: z
         .enum(TIRABLES as [string, ...string[]])
         .describe("Habilidad (ej. 'percepcion'), atributo (ej. 'fue') o salvación (ej. 'salvacion_des')"),
-      cd: z.number().int().min(1).max(30).describe("Dificultad: 10 fácil, 15 media, 20 difícil"),
+      cd: z
+        .number()
+        .int()
+        .min(1)
+        .max(30)
+        .describe(
+          "Dificultad: 5 muy fácil, 10 fácil, 15 media, 20 difícil, 25 muy difícil, 30 casi imposible",
+        ),
       modo: z.enum(["normal", "ventaja", "desventaja"]).default("normal"),
       herramientas_de_ladron: z
         .boolean()
@@ -158,7 +170,8 @@ const HERRAMIENTAS = [
         // El pícaro, el criminal y el huérfano saben usarlas; con pericia, el doble.
         const sabe =
           enClase(p as never, "picaro").nivel > 0 ||
-          /criminal|hu[eé]rfan/i.test((p.trasfondo as string) ?? "");
+          /criminal|hu[eé]rfan/i.test((p.trasfondo as string) ?? "") ||
+          sabeUsar(p as never, "herramientas de ladrón");
         const veces = ((p.rasgos ?? []) as string[]).includes(PERICIA_LADRON) ? 2 : sabe ? 1 : 0;
         bono += veces * bonoCompetencia(p.nivel);
       }
@@ -234,7 +247,7 @@ const HERRAMIENTAS = [
   ),
   herramienta(
     "estabilizar",
-    "Alguien atiende a un personaje jugador caído (a 0 PV) para que deje de hacer salvaciones de muerte. Con medicina, el que lo atiende tira Medicina CD 10 desde su panel (el resultado te llega como mensaje); con kit (útiles de sanador) o conjuro (el truco Piedad con los moribundos) queda estable sin tirar. En combate tiene que estar a su lado y es su acción.",
+    "Alguien atiende a un personaje jugador caído (a 0 PV) para que deje de hacer salvaciones de muerte. Con medicina, el que lo atiende tira Medicina CD 10 desde su panel (el resultado te llega como mensaje); con kit (útiles de sanador) o conjuro (el truco Perdonar la vida) queda estable sin tirar. En combate tiene que estar a su lado y es su acción (la cuenta el sistema: no hace falta lanzar_conjuro).",
     z.object({
       quien: nombrePersonaje.describe("El personaje que lo atiende"),
       caido: nombrePersonaje,
@@ -257,6 +270,7 @@ const HERRAMIENTAS = [
           throw new ErrorHerramienta(
             `${cuida.nombre} tiene que estar al lado de ${caido.nombre}: que se mueva primero.`,
           );
+        await gastarAccion(c, cuida, "atender a un caído");
       }
       if (e.como === "medicina") {
         const { nombre, bono, atributo } = await bonoDe(c, cuida, {
@@ -279,16 +293,18 @@ const HERRAMIENTAS = [
         if (!(await lleva(c, cuida, /sanador/)))
           throw new ErrorHerramienta(`${cuida.nombre} no lleva útiles de sanador: que tire Medicina.`);
       } else if (
-        !(cuida.conjuros as string[]).some((x) => /piedad con los moribundos|spare the dying/i.test(x))
+        !(cuida.conjuros as string[]).some(
+          (x) => buscarConjuro(nombreDeConjuro(x))?.ingles === "Spare the Dying",
+        )
       )
-        throw new ErrorHerramienta(`${cuida.nombre} no conoce Piedad con los moribundos: que tire Medicina.`);
+        throw new ErrorHerramienta(`${cuida.nombre} no conoce Perdonar la vida: que tire Medicina.`);
       await guardarVida(c, caido.id, estabilizar(v));
-      const texto = `${cuida.nombre} estabiliza a ${caido.nombre} ${e.como === "kit" ? "con sus útiles de sanador" : "con Piedad con los moribundos"}`;
+      const texto = `${cuida.nombre} estabiliza a ${caido.nombre} ${e.como === "kit" ? "con sus útiles de sanador" : "con el truco Perdonar la vida"}`;
       await c.tx`insert into evento (campania_id, tipo, actor, datos) values (${c.campaniaId}, 'tiro', ${cuida.id},
         ${c.tx.json({ texto, exito: true })})`;
       return {
         estable: caido.nombre,
-        nota: "Ya no tira salvaciones de muerte; sigue a 0 PV hasta que lo curen.",
+        nota: "Ya no tira salvaciones de muerte; sigue a 0 PV hasta que lo curen, o vuelve en sí con 1 PV después de unas horas (un descanso largo o un viaje).",
       };
     },
   ),
@@ -357,15 +373,22 @@ const HERRAMIENTAS = [
         return { personaje: p.nombre, objeto: fila.nombre, quedan };
       }
       const equipo: string[] = p.equipo;
-      const i = equipo.findIndex((l) => clave(l).startsWith(buscado));
+      const i = equipo.findIndex((l) =>
+        clave(l).replace(/^\d+ /, "").startsWith(buscado.replace(/^\d+ /, "")),
+      );
       if (i < 0) {
         const lleva = [...equipo, ...inv.map((f) => f.nombre)].join("; ") || "nada";
         throw new ErrorHerramienta(`${p.nombre} no lleva "${e.objeto}". Lleva: ${lleva}.`);
       }
-      // shortcut: el equipo de la hoja es texto sin cantidades; se saca la línea entera.
-      await c.tx`update personaje set equipo = ${equipo.filter((_, j) => j !== i)} where id = ${p.id}`;
+      // "Flechas (20)" o "4 jabalinas": baja el número; si no dice cuántas, se va la línea entera.
+      const linea = equipo[i]!;
+      const n = /^(\d+)(?= )|(?<=^[^()]+\()\d+(?=( días?)?\)$)/.exec(linea);
+      const quedan = n ? Math.max(0, Number(n[0]) - e.cantidad) : 0;
+      await c.tx`update personaje set equipo = ${
+        quedan ? equipo.with(i, linea.replace(n![0], `${quedan}`)) : equipo.filter((_, j) => j !== i)
+      } where id = ${p.id}`;
       await ajustarCa(c.tx, p.id);
-      return { personaje: p.nombre, objeto: equipo[i], quedan: 0 };
+      return { personaje: p.nombre, objeto: linea, quedan };
     },
   ),
   herramienta(
@@ -386,7 +409,7 @@ const HERRAMIENTAS = [
     }),
     async (c, e) => {
       const { id } = await personaje(c, e.personaje);
-      await verTurno(c, await personaje(c, e.personaje), "cambiarse");
+      await gastarAccion(c, await personaje(c, e.personaje), "cambiar de escudo");
       await anotarPuesto(c.tx, id);
       const p = await personaje(c, e.personaje);
       const inv = await c.tx`select o.nombre from inventario i join objeto o on o.id = i.objeto_id
@@ -873,12 +896,12 @@ const HERRAMIENTAS = [
   ),
   herramienta(
     "descanso_largo",
-    "El grupo duerme o descansa 8 horas (fuera de combate): pasa un día (comen y toman agua), recuperan todos los PV, la mitad de sus dados de golpe y los espacios de conjuro, se les van las condiciones y, si comieron y tomaron agua, baja un nivel de agotamiento. Quien está a 0 PV no recupera nada. Después de viajar no hace falta: viajar ya cuenta las noches del camino.",
+    "El grupo duerme o descansa 8 horas (fuera de combate): pasa un día (comen y toman agua), recuperan todos los PV, la mitad de sus dados de golpe y los espacios de conjuro, se les van las condiciones y, si comieron y tomaron agua, baja un nivel de agotamiento. Quien está a 0 PV y estable vuelve en sí con 1 PV; sin estabilizar no recupera nada. Después de un viaje de un día o más no hace falta: viajar ya cuenta las noches del camino.",
     z.object({ comida: esquemaComida, agua: esquemaAgua }),
     async (c, e) => {
       await sinCombate(c);
       const dia = await pasanDias(c, 1, { comida: e.comida, agua: e.agua });
-      const resultado = await dormir(c, 1, e.agua !== "nada");
+      const resultado = await dormir(c, 1, e.agua === "hay");
       await c.tx`insert into evento (campania_id, tipo, actor, datos) values (${c.campaniaId}, 'descanso', 'dm',
         ${c.tx.json({ texto: "El grupo hizo un descanso largo: recuperan PV, dados de golpe y conjuros." })})`;
       return { descansaron: resultado, dia: dia.dia, comida_y_agua: dia.personajes };
@@ -919,7 +942,17 @@ const HERRAMIENTAS = [
         );
       if (p.estado !== "consciente")
         throw new ErrorHerramienta(`${p.nombre} está ${p.estado}: no puede lanzar conjuros.`);
+      if (!puedeActuar(condicionesDePj(p)))
+        throw new ErrorHerramienta(`${p.nombre} está ${p.condiciones.join(", ")}: no puede lanzar conjuros.`);
       if (e.ritual && !cj.ritual) throw new ErrorHerramienta(`${cj.nombre} no se puede lanzar como ritual.`);
+      if (
+        e.ritual &&
+        !["bardo", "clerigo", "druida", "mago"].some((k) => enClase(p as never, k as Clase).nivel) &&
+        !tieneRasgo(p as never, /lanzador ritual|libro de los secretos ancestrales|ritual caster/)
+      )
+        throw new ErrorHerramienta(
+          `${p.nombre} no puede lanzar rituales (son del bardo, el clérigo, el druida y el mago): que gaste el espacio.`,
+        );
       if (e.ritual) await sinCombate(c, "lanzar un ritual");
       let ef = efectosDe(p);
       if (ef.furia) throw new ErrorHerramienta(`${p.nombre} está en furia: no puede lanzar conjuros.`);
@@ -938,9 +971,21 @@ const HERRAMIENTAS = [
 
       // Los trucos y conjuros de su turno gastan la acción (o la adicional): lo que le queda para atacar cambia.
       const co = conReaccion || /reacci/i.test(cj.tiempo) ? null : await combateActivo(c);
+      if (/minuto|hora/i.test(cj.tiempo)) await sinCombate(c, `lanzar ${cj.nombre} (tarda ${cj.tiempo})`);
       const espacios = espaciosDe(p as never, p.espacios_conjuro);
       let gasta: number | null = null;
-      if (cj.nivel > 0 && !e.ritual) {
+      // El Arcano místico del brujo: una vez por descanso largo, sin gastar espacio.
+      const arcano = (p.conjuros as string[]).some(
+        (x) => /arcano m[ií]stico/i.test(x) && buscarConjuro(nombreDeConjuro(x))?.nombre === cj.nombre,
+      );
+      if (arcano) {
+        const id = `arcano_${cj.nivel}`;
+        if (p.recursos[id])
+          throw new ErrorHerramienta(
+            `${p.nombre} ya usó su Arcano místico de nivel ${cj.nivel}: vuelve con el descanso largo.`,
+          );
+        await c.tx`update personaje set recursos = ${c.tx.json({ ...p.recursos, [id]: 1 })} where id = ${p.id}`;
+      } else if (cj.nivel > 0 && !e.ritual) {
         if (e.nivel !== undefined && e.nivel < cj.nivel)
           throw new ErrorHerramienta(
             `${cj.nombre} es de nivel ${cj.nivel}: no se lanza con un espacio menor.`,
@@ -969,6 +1014,7 @@ const HERRAMIENTAS = [
               nombre: cj.nombre,
               rayos: rayosDe(cj.nombre, p.nivel, gasta ?? 0),
               adicional: /adicional/i.test(cj.tiempo),
+              nivel: cj.nivel,
             },
           ],
         }));
@@ -981,7 +1027,13 @@ const HERRAMIENTAS = [
       }
       const suelta = cj.concentracion && p.concentracion !== cj.nombre ? p.concentracion : null;
       if (cj.concentracion) await c.tx`update personaje set concentracion = ${cj.nombre} where id = ${p.id}`;
-      const como = gasta ? `con un espacio de nivel ${gasta}` : cj.nivel === 0 ? "(truco)" : "como ritual";
+      const como = gasta
+        ? `con un espacio de nivel ${gasta}`
+        : cj.nivel === 0
+          ? "(truco)"
+          : arcano
+            ? "con su Arcano místico"
+            : "como ritual";
       await c.tx`insert into evento (campania_id, tipo, actor, datos) values (${c.campaniaId}, 'conjuro', ${p.id},
         ${c.tx.json({ texto: `${p.nombre} lanza ${cj.nombre} ${como}${suelta ? ` y suelta ${suelta}` : ""}` })})`;
       return {

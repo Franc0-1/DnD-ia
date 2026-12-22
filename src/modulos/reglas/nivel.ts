@@ -20,6 +20,8 @@ import {
   rasgosDeSubclaseHasta,
   SUBCLASES,
 } from "./progresion";
+import { tieneRasgo } from "./competencias";
+import { esEnanoDeLasColinas } from "./razas";
 import { enElManual, OTRAS_DOTES, OTRAS_SUBCLASES } from "./manual";
 import { NOMBRE_ATRIBUTO, NOMBRE_CLASE } from "./textos";
 
@@ -61,6 +63,25 @@ export interface EleccionNivel {
 /** Los PV que da un nivel: el dado de golpe (o su promedio) más la Constitución, como mínimo 1. */
 export const pvPorNivel = (caras: number, modCon: number, tirado?: number) =>
   Math.max(1, (tirado ?? caras / 2 + 1) + modCon);
+
+/** Lo que la raza, la subclase o una dote suman a los PV en cada nivel: enano de las colinas, dracónico, Vigoroso. */
+export const pvDeMas = (p: ConClases & { raza?: string; rasgos?: readonly string[] | null }) => ({
+  porNivel:
+    (tieneRasgo(p, /(^|: ?)vigoroso\b|\btough\b/) ? 2 : 0) + (esEnanoDeLasColinas(p.raza ?? "") ? 1 : 0),
+  porHechicero: /dracon|draconic/i.test(sinTildes(enClase(p, "hechicero").subclase ?? "")) ? 1 : 0,
+});
+const sinTildes = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "");
+
+/** Los pies que suma su clase (el monje sin armadura y el bárbaro) y la dote Móvil. */
+export function piesDeMas(p: ConClases & { rasgos?: readonly string[] | null }) {
+  const monje = enClase(p, "monje").nivel;
+  return (
+    // shortcut: no mira si lleva armadura (el monje la pierde con cualquiera; el bárbaro, con una pesada).
+    (monje >= 2 ? 10 + 5 * Math.floor((monje - 2) / 4) : 0) +
+    (enClase(p, "barbaro").nivel >= 5 ? 10 : 0) +
+    (tieneRasgo(p, /^dote: movil/) ? 10 : 0)
+  );
+}
 
 /** Los trucos y conjuros que da sumar una clase lanzadora en su nivel 1 (los que preparan, no aprenden). */
 function magiaAlSumar(clase: Clase, mod: Record<Atributo, number>) {
@@ -146,6 +167,7 @@ export function queTraeElNivel(
  */
 export function subirNivel(
   p: ConClases & {
+    raza?: string;
     xp: number;
     atributos: Record<Atributo, number>;
     estado: EstadoElecciones;
@@ -233,21 +255,30 @@ export function subirNivel(
   const ahora = modificador(atributos.con);
   const tirado = e.pv === "tirar" ? entero(rng, 1, caras) : undefined;
   const pvDelNivel = pvPorNivel(caras, ahora, tirado);
+  const clases = {
+    subclase: primera ? subclase : p.subclase,
+    otras_clases: t.nueva
+      ? [...otras, { clase: t.clase, subclase, nivel: 1 }]
+      : otras.map((o) => (o.clase === t.clase ? { ...o, subclase, nivel: o.nivel + 1 } : o)),
+  };
+  const eraAntes = { ...p, rasgos: p.estado.rasgos };
+  const esAhora = { ...p, ...clases, nivel, rasgos: [...p.estado.rasgos, ...rasgos] };
+  // Lo que da por nivel vale también para los anteriores: al tomar Vigoroso, +2 por cada nivel que ya tenía.
+  const deMas = (q: typeof eraAntes) => {
+    const x = pvDeMas(q);
+    return x.porNivel * q.nivel + x.porHechicero * enClase(q, "hechicero").nivel;
+  };
   return {
     ...t,
     atributos,
     tirado,
-    pvGanados: pvDelNivel + (ahora - antes) * p.nivel,
+    pvGanados: pvDelNivel + (ahora - antes) * p.nivel + deMas(esAhora) - deMas(eraAntes),
+    piesGanados: piesDeMas(esAhora) - piesDeMas(eraAntes),
     rasgos,
     competencias: elegido.competencias,
     subclase,
     /** Cómo quedan guardadas sus clases. */
-    clases: {
-      subclase: primera ? subclase : p.subclase,
-      otras_clases: t.nueva
-        ? [...otras, { clase: t.clase, subclase, nivel: 1 }]
-        : otras.map((o) => (o.clase === t.clase ? { ...o, subclase, nivel: o.nivel + 1 } : o)),
-    },
+    clases,
     trucos,
     conjuros,
     arcano: e.arcano?.trim() || null,

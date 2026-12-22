@@ -89,7 +89,7 @@ describe.skipIf(!process.env.DATABASE_URL)("trampas y acertijos (base real)", ()
     expect(mesa.tiradas[0]!.texto).toMatch(
       /^Lía tiró Salvación de Destreza contra Runa de fuego: 3 contra \d+ \(dado 1, \+2\) · fallo · 2 de daño fuego, le quedan 18 de 20 PV$/,
     );
-    expect(mesa.tiradas[0]!.dado).toBe(1); // el d20 que sacó, para animarlo en la mesa
+    expect(mesa.tiradas[0]).toMatchObject({ dados: [{ caras: 20, valor: 1 }], mia: true }); // el d20 que sacó, para animarlo en la mesa
     expect(
       (await herramienta("disparar_trampa", { trampa: "Runa de fuego", personajes: ["Lía"] })).texto,
     ).toMatch(/No hay ninguna trampa activa/);

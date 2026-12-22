@@ -226,6 +226,7 @@ export async function subirDeNivel(
     try {
       r = subirNivel(
         {
+          raza: p.raza,
           clase: p.clase,
           nivel: p.nivel,
           xp: p.xp,
@@ -289,12 +290,14 @@ export async function subirDeNivel(
           raza: p.raza,
           rasgos: [...((p.rasgos as string[]) ?? []), ...r.rasgos],
         });
-      return n && n.bono > a.bono ? n.linea : linea;
+      // El estilo de Duelo no cambia el bono, solo el daño.
+      const suma = (d: string) => Number(/([+-]\d+)\s*$/.exec(d.replace(/\s/g, ""))?.[1] ?? 0);
+      return n && (n.bono > a.bono || (n.bono === a.bono && suma(n.danio) > suma(a.danio))) ? n.linea : linea;
     });
     // Inconsciente sigue en 0: los PV nuevos suben el máximo, no lo despiertan.
     await tx`update personaje set nivel = ${r.nivel}, fue = ${r.atributos.fue}, des = ${r.atributos.des},
         con = ${r.atributos.con}, intel = ${r.atributos.intel}, sab = ${r.atributos.sab}, car = ${r.atributos.car},
-        pv_max = pv_max + ${r.pvGanados},
+        pv_max = pv_max + ${r.pvGanados}, velocidad = velocidad + ${r.piesGanados},
         pv_actual = case when estado = 'consciente' then least(pv_actual + ${r.pvGanados},
           case when agotamiento >= 4 then greatest(1, (pv_max + ${r.pvGanados}) / 2) else pv_max + ${r.pvGanados} end)
           else pv_actual end,
@@ -312,6 +315,7 @@ export async function subirDeNivel(
       ...mejoras,
       ...(r.subclase !== enClase(p as never, r.clase).subclase ? [r.subclase] : []),
       ...(ca !== p.ca ? [`CA ${ca}`] : []),
+      ...(r.piesGanados ? [`velocidad ${p.velocidad + r.piesGanados}`] : []),
       ...r.rasgos.filter((x) => x.startsWith("Dote: ")).map((x) => x.split(":").slice(0, 2).join(":")),
       ...(nuevos.length ? [`aprendió ${nuevos.map(nombreDeConjuro).join(", ")}`] : []),
     ];

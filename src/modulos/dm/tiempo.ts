@@ -11,6 +11,7 @@ import {
   DIAS_DE_ENTRENAMIENTO,
   DIAS_PARA_RECUPERARSE,
   enCobre,
+  estaEstable,
   pagarMonedas,
   pcDeOro,
   textoMonedas,
@@ -36,6 +37,7 @@ import {
   ponerEnInventario,
   sinCombate,
   TIPOS_OBJETO,
+  vidaDe,
 } from "./herramienta";
 import { dormir, pasanDias } from "./viaje";
 
@@ -44,7 +46,7 @@ const OFICIOS = Object.keys(VIDA_DEL_OFICIO) as [Oficio, ...Oficio[]];
 const GENERICAS = ["herramientas", "herramienta", "utiles", "suministros", "instrumento", "juego", "para"];
 
 /** Si en su hoja figura que sabe usar esa herramienta: busca la palabra que la distingue ("herrero", "laúd"). */
-function sabeUsar(p: { rasgos: string[]; competencias: string[] }, cual: string) {
+export function sabeUsar(p: { rasgos: string[]; competencias: string[] }, cual: string) {
   const palabras = normalizar(cual)
     .split(/[^a-zñ]+/)
     .filter((x) => x.length > 3 && !GENERICAS.includes(x));
@@ -123,8 +125,9 @@ export const HERRAMIENTAS_TIEMPO = [
         await c.tx`select * from personaje where campania_id = ${c.campaniaId} and estado <> 'muerto'
         order by created_at for update`;
       if (pjs.length === 0) throw new ErrorHerramienta("No hay personajes en la mesa.");
-      const caido = pjs.find((p) => p.pv_actual === 0);
-      if (caido) throw new ErrorHerramienta(`${caido.nombre} está a 0 PV: primero hay que curarlo.`);
+      const caido = pjs.find((p) => p.pv_actual === 0 && !estaEstable(vidaDe(p)));
+      if (caido)
+        throw new ErrorHerramienta(`${caido.nombre} está a 0 PV: primero hay que curarlo o estabilizarlo.`);
 
       const hace = new Map<string, z.output<typeof actividad>>();
       for (const a of e.actividades) {

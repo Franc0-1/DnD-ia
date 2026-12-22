@@ -5,7 +5,7 @@ describe("viaje", () => {
   it("millas, horas, días y marcha forzada", () => {
     expect(viaje(8, "normal")).toEqual({ millas: 24, horas: 8, dias: 1, cdMarcha: null });
     expect(viaje(8, "lento")).toEqual({ millas: 24, horas: 12, dias: 2, cdMarcha: null });
-    expect(viaje(4, "rapido")).toEqual({ millas: 12, horas: 3, dias: 1, cdMarcha: null });
+    expect(viaje(4, "rapido")).toEqual({ millas: 12, horas: 3, dias: 0, cdMarcha: null });
     expect(viaje(12, "normal", 10)).toEqual({ millas: 36, horas: 12, dias: 2, cdMarcha: 12 });
     // Si el viaje termina antes de pasar las 8 horas, no hay marcha forzada.
     expect(viaje(2, "normal", 12).cdMarcha).toBeNull();

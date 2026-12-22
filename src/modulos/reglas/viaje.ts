@@ -28,7 +28,8 @@ export function viaje(casillas: number, ritmo: Ritmo, horasPorDia: number = HORA
     throw new ErrorReglas(`Horas por día inválidas: ${horasPorDia}`);
   const millas = casillas * MILLAS_POR_CASILLA;
   const horas = Math.ceil(millas / RITMOS[ritmo].millasPorHora) * (aMitad ? 2 : 1);
-  const dias = Math.max(1, Math.ceil(horas / horasPorDia));
+  // Si llegan en menos de una jornada, es el mismo día: ni noche ni ración.
+  const dias = horas < horasPorDia ? 0 : Math.ceil(horas / horasPorDia);
   const deMas = Math.min(horasPorDia, horas) - HORAS_DE_MARCHA;
   return { millas, horas, dias, cdMarcha: deMas > 0 ? 10 + deMas : null };
 }
@@ -39,7 +40,15 @@ export const diasSinComer = (con: number) => Math.max(1, 3 + modificador(con));
 /** La CD de la salvación de Constitución del que tomó la mitad del agua que necesita en el día. */
 export const CD_POCA_AGUA = 15;
 
-const PAQUETE_CON_RACIONES = /paquete de (explorador|mazmorra)/;
+/** Los paquetes que traen comida y para cuántos días. */
+const PAQUETES_CON_RACIONES: [RegExp, number][] = [
+  [/paquete de (explorador|mazmorra)/, 10],
+  [/paquete de (ladr|artista)/, 5],
+  [/paquete de sacerdote/, 2],
+];
+/** Las raciones que trae ese paquete recién comprado; 0 si no es uno. */
+export const racionesDelPaquete = (linea: string) =>
+  PAQUETES_CON_RACIONES.find(([patron]) => patron.test(sinTildes(linea)))?.[1] ?? 0;
 const sinTildes = (s: string) =>
   s
     .normalize("NFD")
@@ -48,7 +57,7 @@ const sinTildes = (s: string) =>
 
 /**
  * Cuántas raciones (días de comida) hay en una línea del equipo: "Raciones (5 días)", "3 raciones", "Raciones"
- * (una), o un paquete de explorador o de mazmorra (traen 10, o lo que diga entre paréntesis).
+ * (una), o un paquete que trae comida (las suyas, o lo que diga entre paréntesis).
  */
 export function racionesEn(linea: string): number {
   const t = sinTildes(linea);
@@ -56,14 +65,14 @@ export function racionesEn(linea: string): number {
   const n = /raci\D*?(\d+)|(\d+)\D*?raci/.exec(t);
   if (n) return Number(n[1] ?? n[2]);
   if (/raci/.test(t)) return 1;
-  return PAQUETE_CON_RACIONES.test(t) ? 10 : 0;
+  return racionesDelPaquete(linea);
 }
 
 /** La línea del equipo después de comer una ración de ella; null si ya no queda nada que anotar. */
 export function comerDe(linea: string): string | null {
   const quedan = racionesEn(linea) - 1;
   if (quedan < 0) throw new ErrorReglas(`No hay raciones en "${linea}"`);
-  if (PAQUETE_CON_RACIONES.test(sinTildes(linea))) {
+  if (racionesDelPaquete(linea)) {
     const base = linea.replace(/\s*\((sin raciones|raciones: \d+)\)$/i, "");
     return quedan ? `${base} (raciones: ${quedan})` : `${base} (sin raciones)`;
   }

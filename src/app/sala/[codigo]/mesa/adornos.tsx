@@ -45,6 +45,12 @@ export function partirResultado(texto: string): {
     : { texto, resultado: null, resto: "" };
 }
 
+/** «Nera tiró Atletismo: 17 contra 15 (dado 12, +5) · éxito»: qué se tiró, el total y la cuenta. null si no es así. */
+export function partirTirada(texto: string) {
+  const r = /^.*? tiró (.+?): (-?\d+)(?!\d)\s*(.*)$/su.exec(texto);
+  return r && { que: r[1]!, total: Number(r[2]), cuenta: r[3]! };
+}
+
 /** La etiqueta del resultado de una tirada: verde si salió, roja si no. */
 export function EtiquetaResultado({ resultado }: { resultado: "éxito" | "fallo" }) {
   return (

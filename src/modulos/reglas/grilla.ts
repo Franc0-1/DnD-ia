@@ -67,19 +67,31 @@ const dentro = (c: Casilla, m: Mapa) =>
   c.y < m.filas.length &&
   c.x < m.filas[0]!.length;
 export const esPared = (m: Mapa, c: Casilla) => m.filas[c.y]![c.x] === PARED;
-/** Lo que cuesta entrar a esa casilla: el doble en terreno difícil. */
-const costoDeEntrar = (m: Mapa, c: Casilla) =>
-  m.filas[c.y]![c.x] === DIFICIL ? 2 * PIES_POR_CASILLA : PIES_POR_CASILLA;
+/**
+ * Las otras criaturas que hay en el camino: por la casilla de un enemigo no se pasa (`cerradas`), y por la de un
+ * aliado o de alguien dos tamaños más grande o más chico, sí, como si fuera terreno difícil (`lentas`).
+ */
+export interface Gente {
+  cerradas: readonly Casilla[];
+  lentas: readonly Casilla[];
+}
+/** Lo que cuesta entrar a esa casilla: el doble en terreno difícil o pasando entre otros. */
+const costoDeEntrar = (m: Mapa, c: Casilla, gente?: Gente) =>
+  gente?.cerradas.some((o) => misma(o, c))
+    ? Infinity
+    : m.filas[c.y]![c.x] === DIFICIL || gente?.lentas.some((o) => misma(o, c))
+      ? 2 * PIES_POR_CASILLA
+      : PIES_POR_CASILLA;
 const indice = (m: Mapa, c: Casilla) => c.y * m.filas[0]!.length + c.x;
 
 const VECINOS = [-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dy) => ({ dx, dy }))).filter((v) => v.dx || v.dy);
 
 /**
  * Cuántos pies cuesta llegar a pie desde `desde` a cada casilla (por índice; Infinity si no hay camino),
- * rodeando las paredes; el terreno difícil cuesta el doble. Se puede pasar por casillas ocupadas (también de
- * enemigos): los ataques de oportunidad los resuelve el combate al caminar.
+ * rodeando las paredes y, si se pasa `gente`, a los enemigos; el terreno difícil cuesta el doble. Los ataques de
+ * oportunidad los resuelve el combate al caminar.
  */
-export function recorrido(m: Mapa, desde: Casilla): number[] {
+export function recorrido(m: Mapa, desde: Casilla, gente?: Gente): number[] {
   const { ancho, alto } = tamanio(m);
   const pies = Array<number>(ancho * alto).fill(Infinity);
   const hecho = Array<boolean>(ancho * alto).fill(false);
@@ -95,7 +107,7 @@ export function recorrido(m: Mapa, desde: Casilla): number[] {
     for (const { dx, dy } of VECINOS) {
       const v = { x: c.x + dx, y: c.y + dy };
       if (!dentro(v, m) || esPared(m, v)) continue;
-      const d = pies[i]! + costoDeEntrar(m, v);
+      const d = pies[i]! + costoDeEntrar(m, v, gente);
       if (d < pies[indice(m, v)]!) pies[indice(m, v)] = d;
     }
   }
@@ -105,14 +117,14 @@ export function recorrido(m: Mapa, desde: Casilla): number[] {
  * Las casillas que pisa por el camino más corto de `desde` a `hasta`, empezando por `desde` y sin `hasta`
  * (vacío si no hay camino). Entre caminos igual de cortos, prefiere los pasos rectos.
  */
-export function camino(m: Mapa, desde: Casilla, hasta: Casilla): Casilla[] {
-  const pies = recorrido(m, desde);
+export function camino(m: Mapa, desde: Casilla, hasta: Casilla, gente?: Gente): Casilla[] {
+  const pies = recorrido(m, desde, gente);
   if (pies[indice(m, hasta)] === Infinity) return [];
   const pasos: Casilla[] = [];
   // De atrás para adelante: cada paso va a un vecino desde el que se llega pagando lo que cuesta entrar.
   for (let c = hasta; !misma(c, desde);) {
     const antes = VECINOS.map(({ dx, dy }) => ({ x: c.x + dx, y: c.y + dy }))
-      .filter((v) => dentro(v, m) && pies[indice(m, v)] === pies[indice(m, c)]! - costoDeEntrar(m, c))
+      .filter((v) => dentro(v, m) && pies[indice(m, v)] === pies[indice(m, c)]! - costoDeEntrar(m, c, gente))
       .sort(
         (a, b) => Math.abs(a.x - c.x) + Math.abs(a.y - c.y) - (Math.abs(b.x - c.x) + Math.abs(b.y - c.y)),
       )[0]!;
@@ -130,6 +142,7 @@ export function validarMovimiento(m: {
   restantes: number;
   ocupadas: readonly Casilla[];
   mapa: Mapa;
+  gente?: Gente;
 }): number {
   if (!dentro(m.hasta, m.mapa)) throw new ErrorReglas("Esa casilla está fuera del mapa.");
   const nombre = nombreCasilla(m.hasta);
@@ -137,7 +150,7 @@ export function validarMovimiento(m: {
     throw new ErrorReglas(`En ${nombre} hay ${OBSTACULO[m.mapa.tipo]}: no se puede pisar.`);
   if (m.ocupadas.some((o) => misma(o, m.hasta))) throw new ErrorReglas(`${nombre} está ocupada.`);
   if (misma(m.desde, m.hasta)) throw new ErrorReglas("Ya está en esa casilla.");
-  const costo = recorrido(m.mapa, m.desde)[indice(m.mapa, m.hasta)]!;
+  const costo = recorrido(m.mapa, m.desde, m.gente)[indice(m.mapa, m.hasta)]!;
   if (costo === Infinity) throw new ErrorReglas(`No hay camino hasta ${nombre}.`);
   if (costo > m.restantes)
     throw new ErrorReglas(
@@ -147,8 +160,14 @@ export function validarMovimiento(m: {
 }
 
 /** Las casillas libres a las que llega con los pies que le quedan (para marcarlas en el mapa). */
-export function alcanzables(desde: Casilla, restantes: number, ocupadas: readonly Casilla[], mapa: Mapa) {
-  const pies = recorrido(mapa, desde);
+export function alcanzables(
+  desde: Casilla,
+  restantes: number,
+  ocupadas: readonly Casilla[],
+  mapa: Mapa,
+  gente?: Gente,
+) {
+  const pies = recorrido(mapa, desde, gente);
   const { ancho, alto } = tamanio(mapa);
   const r: Casilla[] = [];
   for (let y = 0; y < alto; y++)
@@ -166,14 +185,17 @@ export function pasoHacia(
   pies: number,
   ocupadas: readonly Casilla[],
   mapa: Mapa,
+  gente?: Gente,
 ): Casilla {
-  const hastaObjetivo = recorrido(mapa, objetivo);
-  const hastaAca = recorrido(mapa, desde);
+  const hastaAca = recorrido(mapa, desde, gente);
+  // Si los demás le tapan el paso, igual se arrima por donde pasaría sin ellos.
+  const rodeando = recorrido(mapa, objetivo, gente);
+  const hastaObjetivo = rodeando[indice(mapa, desde)] === Infinity ? recorrido(mapa, objetivo) : rodeando;
   // Más cerca del objetivo; si empatan, menos recorrido; y si no, en línea recta (se ve más natural).
   const recta = (c: Casilla) => (c.x - objetivo.x) ** 2 + (c.y - objetivo.y) ** 2;
   const clave = (c: Casilla) => [hastaObjetivo[indice(mapa, c)]!, hastaAca[indice(mapa, c)]!, recta(c)];
   let mejor = { c: desde, k: clave(desde) };
-  for (const c of alcanzables(desde, pies, ocupadas, mapa)) {
+  for (const c of alcanzables(desde, pies, ocupadas, mapa, gente)) {
     const k = clave(c);
     const i = k.findIndex((v, n) => v !== mejor.k[n]);
     if (i >= 0 && k[i]! < mejor.k[i]!) mejor = { c, k };

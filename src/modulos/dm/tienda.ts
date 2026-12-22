@@ -12,7 +12,9 @@ import {
   tirar,
   type Rng,
 } from "@/modulos/reglas";
+import { gastarAccion } from "./combate";
 import {
+  ErrorHerramienta,
   guardarMonedas,
   guardarVida,
   monedasDe,
@@ -76,7 +78,8 @@ export async function comprar(perfilId: string, codigoSala: string, pnjId: strin
 }
 
 /**
- * El jugador le vende una unidad de lo que lleva a un mercader con la tienda abierta, por la mitad del precio.
+ * El jugador le vende una unidad de lo que lleva a un mercader con la tienda abierta, por la mitad del precio (las
+ * gemas y las obras de arte, por lo que valen).
  * shortcut: solo lo que tiene precio (lo comprado, el botín mágico); el equipo inicial se vende charlando con el DM.
  */
 export async function vender(perfilId: string, codigoSala: string, pnjId: string, objetoId: string) {
@@ -88,10 +91,11 @@ export async function vender(perfilId: string, codigoSala: string, pnjId: string
     const [n] = await tx`select n.nombre from pnj n where n.id = ${pnjId} and n.campania_id = ${p.campania_id}
       and exists (select 1 from mercancia m where m.pnj_id = n.id and m.stock > 0)`;
     if (!n) throw new ErrorSala("Esa tienda ya cerró.");
-    const [o] = await tx`select o.nombre, o.precio_pc from inventario i join objeto o on o.id = i.objeto_id
+    const [o] =
+      await tx`select o.nombre, o.precio_pc, o.tipo from inventario i join objeto o on o.id = i.objeto_id
       where i.personaje_id = ${p.id} and i.objeto_id = ${objetoId} for update of i`;
     if (!o) throw new ErrorSala("Ya no tenés eso.");
-    const paga = Math.floor((o.precio_pc ?? 0) / 2);
+    const paga = Math.floor((o.precio_pc ?? 0) / (o.tipo === "tesoro" ? 1 : 2));
     if (paga === 0) throw new ErrorSala(`${o.nombre} no tiene precio: vendéselo charlando con el DM.`);
     await sacarDeInventario(tx, p.id, objetoId);
     await guardarMonedas(tx, p.id, sumarMonedas(monedasDe(p), paga));
@@ -101,7 +105,10 @@ export async function vender(perfilId: string, codigoSala: string, pnjId: string
   });
 }
 
-/** El jugador toma una poción de curación que lleva: el servidor tira lo que cura y la descuenta. */
+/**
+ * El jugador toma una poción de curación que lleva: el servidor tira lo que cura y la descuenta. En combate es su
+ * acción: en su turno y si todavía la tiene.
+ */
 export async function tomarPocion(
   perfilId: string,
   codigoSala: string,
@@ -119,9 +126,16 @@ export async function tomarPocion(
     if (!o?.cura) throw new ErrorSala("No tenés esa poción.");
     if (p.estado !== "consciente")
       throw new ErrorSala("Inconsciente no podés tomar nada: pedile a alguien del grupo que te la dé.");
+    const c = { tx, campaniaId: p.campania_id as string, rng };
+    try {
+      await gastarAccion(c, p, "tomar una poción");
+    } catch (e) {
+      if (e instanceof ErrorHerramienta) throw new ErrorSala(e.message);
+      throw e;
+    }
     const curado = tirar(o.cura, rng).total;
     const v = curar(vidaDe(p), curado);
-    await guardarVida({ tx, campaniaId: p.campania_id, rng }, p.id, v);
+    await guardarVida(c, p.id, v);
     await sacarDeInventario(tx, p.id, objetoId);
     await tx`insert into evento (campania_id, tipo, actor, datos) values (${p.campania_id}, 'pocion', ${p.id},
       ${tx.json({ texto: `${p.nombre} tomó ${o.nombre} y recuperó ${curado} PV (${v.pv}/${v.pvMax})` })})`;

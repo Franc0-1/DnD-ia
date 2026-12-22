@@ -1,4 +1,4 @@
-import { racionesEn } from "./viaje";
+import { racionesDelPaquete, racionesEn } from "./viaje";
 
 // Lo que pesa lo que se carga (SRD 5.1), en libras. Palabras clave en castellano e inglés, de la más específica a la
 // más general ("ballesta de mano" antes que "ballesta", "cuero tachonado" antes que "cuero").
@@ -137,7 +137,8 @@ export function pesoDe(linea: string): number | null {
   if (junto) return (pesoDe(t.replace(junto[0], "")) ?? 0) + (pesoDe(junto[1]!) ?? 0);
   const peso = PESOS.find(([clave]) => clave.test(t))?.[1];
   if (peso === undefined) return null;
-  if (/paquete de (explorador|mazmorra)/.test(t)) return peso - (10 - raciones) * 2;
+  const traia = racionesDelPaquete(linea);
+  if (traia) return peso - (traia - raciones) * 2;
   return Math.round(peso * cantidadEn(t) * 100) / 100;
 }
 

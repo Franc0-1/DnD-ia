@@ -29,7 +29,7 @@ import { ErrorHerramienta, herramienta, normalizar, type Contexto } from "./herr
 
 type Consulta = Contexto["tx"] | ReturnType<typeof db>;
 import { registrarUso } from "./uso";
-import { esquemaAgua, esquemaComida, pasanDias } from "./viaje";
+import { dormir, esquemaAgua, esquemaComida, pasanDias } from "./viaje";
 
 const MAX_LUGARES = 30;
 
@@ -311,7 +311,13 @@ export const HERRAMIENTAS_MUNDO = [
           );
         const lentos = grupo.filter((p) => p.agotamiento >= 2);
         const v = viaje(distanciaPorCaminos(m, desde, i), e.ritmo, e.horas_por_dia, lentos.length > 0);
-        const dias = await pasanDias(c, v.dias, { comida: e.comida, agua: e.agua, marcha: v.cdMarcha });
+        const dias = await pasanDias(c, v.dias, {
+          comida: e.comida,
+          agua: v.dias ? e.agua : "hay",
+          marcha: v.cdMarcha,
+        });
+        // Las noches del camino: un descanso largo cada una.
+        const descansaron = v.dias ? await dormir(c, v.dias, e.agua === "hay") : [];
         tramo = {
           desde: m.lugares[desde]!.nombre,
           millas: v.millas,
@@ -324,13 +330,16 @@ export const HERRAMIENTAS_MUNDO = [
           ...(v.cdMarcha && { marcha_forzada: `CD ${v.cdMarcha} de Constitución` }),
           dia_de_la_campania: dias.dia,
           comida_y_agua: dias.personajes,
+          ...(v.dias
+            ? { descansaron }
+            : { mismo_dia: "llegan en el día: no durmieron ni gastaron raciones" }),
         };
       }
       await c.tx`update ubicacion set visitada = true where id = ${l.id}`;
       await c.tx`update campania set ubicacion_id = ${l.id} where id = ${c.campaniaId}`;
       if (tramo)
         await c.tx`insert into evento (campania_id, tipo, actor, datos) values (${c.campaniaId}, 'viaje', 'dm',
-          ${c.tx.json({ texto: `Viajan de ${tramo.desde} a ${l.nombre}: ${tramo.millas} millas, ${tramo.dias} ${tramo.dias === 1 ? "día" : "días"} (día ${tramo.dia_de_la_campania})` })})`;
+          ${c.tx.json({ texto: `Viajan de ${tramo.desde} a ${l.nombre}: ${tramo.millas} millas, ${tramo.dias ? `${tramo.dias} ${tramo.dias === 1 ? "día" : "días"}` : `${tramo.horas_de_marcha} horas`} (día ${tramo.dia_de_la_campania})` })})`;
       return {
         llegaron: l.nombre,
         descripcion: l.descripcion,

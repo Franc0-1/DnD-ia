@@ -36,8 +36,9 @@ export function gastarDadoDeGolpe(v: Vida, d: DadosDeGolpe, modCon: number, rng:
   validarDados(d);
   if (v.estado === "muerto") throw new ErrorReglas("Un muerto no descansa");
   if (d.usados >= d.total) throw new ErrorReglas("No quedan dados de golpe");
-  const curado = Math.max(0, entero(rng, 1, d.caras) + modCon);
-  return { vida: curar(v, curado), dados: { ...d, usados: d.usados + 1 }, curado };
+  const dado = entero(rng, 1, d.caras);
+  const curado = Math.max(0, dado + modCon);
+  return { vida: curar(v, curado), dados: { ...d, usados: d.usados + 1 }, dado, curado };
 }
 
 /**

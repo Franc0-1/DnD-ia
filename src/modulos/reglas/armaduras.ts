@@ -37,6 +37,7 @@ const CLAVES: [string, Armadura][] = [
   ["escamas", "cota_de_escamas"],
   ["scale", "cota_de_escamas"],
   ["media armadura", "media_armadura"],
+  ["semiplacas", "media_armadura"],
   ["half plate", "media_armadura"],
   ["coraza", "coraza"],
   ["breastplate", "coraza"],
@@ -76,7 +77,9 @@ export function armaduraEn(cosa: string): Armadura | null {
   const t = plano(cosa);
   const a = esEscudo(cosa) ? null : reconocerArmadura(cosa);
   return a &&
-    /armadura|armor|coraza|breastplate|\bcota\b|camisote|tachonad|studded|\bmail\b|\bplate\b/.test(t)
+    /armadura|armor|semiplacas|coraza|breastplate|\bcota\b|camisote|tachonad|studded|\bmail\b|\bplate\b/.test(
+      t,
+    )
     ? a
     : null;
 }

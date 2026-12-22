@@ -35,21 +35,36 @@ export function fondoMunieco(clase: string) {
   };
 }
 
-/** El retrato redondo de un personaje (su muñeco por clase) o de un enemigo (una calavera). */
+/** El retrato redondo de un personaje (su foto o, si no tiene, el muñeco de su clase) o de un enemigo (una calavera). */
 export function Retrato({
   clase,
+  foto,
   enemigo = false,
   tamanio = "size-7",
+  forma = "rounded-full",
 }: {
   clase?: string | null;
+  /** El id de su foto. */
+  foto?: string | null;
+  forma?: string;
   enemigo?: boolean;
   tamanio?: string;
 }) {
+  if (foto)
+    return (
+      // La sirve una ruta que pide sesión: next/image no manda las cookies.
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={`/retrato/${foto}`}
+        alt=""
+        className={`${tamanio} ${forma} shrink-0 border border-tinta/30 bg-papel-2 object-cover`}
+      />
+    );
   if (enemigo || !clase)
     return (
       <span
         aria-hidden
-        className={`${tamanio} grid shrink-0 place-items-center rounded-full border border-tinta/30 ${
+        className={`${tamanio} grid shrink-0 place-items-center ${forma} border border-tinta/30 ${
           enemigo ? "bg-tinta text-sobre-lacre" : "bg-papel-2 text-tinta-suave"
         }`}
       >
@@ -59,7 +74,7 @@ export function Retrato({
   return (
     <span
       aria-hidden
-      className={`${tamanio} relative shrink-0 overflow-hidden rounded-full border border-tinta/30 bg-[#c9b48a]`}
+      className={`${tamanio} relative shrink-0 overflow-hidden ${forma} border border-tinta/30 bg-[#c9b48a]`}
     >
       <span className="absolute inset-[14%] [image-rendering:pixelated]" style={fondoMunieco(clase)} />
     </span>

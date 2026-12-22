@@ -4,8 +4,10 @@ import { ErrorSala } from "@/modulos/campania";
 import { db } from "@/modulos/db";
 import {
   curar,
+  dadosD20,
   darPvTemporales,
   entero,
+  esMediano,
   ErrorReglas,
   estabilizar,
   estaEstable,
@@ -95,6 +97,7 @@ export async function tirarPedida(
     const c: Contexto = { tx, campaniaId: t.campania_id, rng };
     const pj = await personaje(c, t.nombre);
     let p = t.datos as Pedido;
+    const afortunado = esMediano(pj.raza ?? "");
 
     // Lo que suma tiene que estar entre lo que ofrece la tirada; castigo divino, uno solo.
     const ofrecidos = extrasDeTirada(pj, p);
@@ -133,14 +136,17 @@ export async function tirarPedida(
     let exito: boolean | null = null;
     /** El d20 con el que se quedó (para animarlo en la mesa); null en el daño. */
     let dado20: number | null = null;
+    /** Todos los dados que salieron, para dibujarlos (los del daño van en `golpe`). */
+    let dados: { caras: number; valor: number; descartado?: boolean }[] = [];
     /** El golpe con su cuenta, para mostrar los dados del daño en la mesa. */
     let golpe: Record<string, unknown> | null = null;
     let avisarDm = true;
     try {
       if (p.tipo === "prueba") {
-        const d = tirarD20(p.bono, p.modo, rng);
+        const d = tirarD20(p.bono, p.modo, rng, afortunado);
         exito = d.total >= p.cd;
         dado20 = d.natural;
+        dados = dadosD20(d.d20, d.natural);
         detalle = `${p.nombre}: ${d.total} contra ${p.cd} (${dado(d.d20)}, ${signo(p.bono)}) · ${exito ? "éxito" : "fallo"}`;
         if (exito && p.estabiliza) {
           const [caido] = await tx`select * from personaje where id = ${p.estabiliza} for update`;
@@ -158,6 +164,7 @@ export async function tirarPedida(
         const r = await tirarAtaque(c, pj, p);
         exito = r.impacta;
         dado20 = r.tirada.natural;
+        dados = dadosD20(r.tirada.d20, r.tirada.natural);
         avisarDm = !r.impacta;
         const cierre = r.critico
           ? "¡crítico! Falta tirar el daño"
@@ -168,19 +175,25 @@ export async function tirarPedida(
       } else if (p.tipo === "dado_golpe") {
         // Lo cura a él: el DM lo ve en sus PV del próximo turno, no hace falta despertarlo.
         avisarDm = false;
-        const dados = dadosDe(pj as never);
+        const suyos = dadosDe(pj as never);
         // Con multiclase, el dado es de la clase que lo tenga libre; si no queda ninguno así, gastarDadoDeGolpe avisa.
-        const libre = dados.find((d) => d.caras === p.caras && d.usados < d.total) ?? dados[0]!;
+        const libre = suyos.find((d) => d.caras === p.caras && d.usados < d.total) ?? suyos[0]!;
         const r = gastarDadoDeGolpe(vidaDe(pj), libre, p.bono, rng);
         const cancion = p.cancion && r.vida.estado !== "muerto" ? entero(rng, 1, p.cancion) : 0;
+        dados = [
+          { caras: libre.caras, valor: r.dado },
+          ...(cancion ? [{ caras: p.cancion!, valor: cancion }] : []),
+        ];
         const vida = cancion ? curar(r.vida, cancion) : r.vida;
         await guardarVida(c, pj.id, vida);
-        const quedan = guardarDados(pj as never, gastarDado(dados, p.caras));
+        const quedan = guardarDados(pj as never, gastarDado(suyos, p.caras));
         await tx`update personaje set dados_golpe_usados = ${quedan.dados_golpe_usados},
           otras_clases = ${tx.json(quedan.otras_clases as never)} where id = ${pj.id}`;
         detalle = `dado de golpe (d${p.caras}${signo(p.bono)}): recupera ${r.curado + cancion} PV${cancion ? ` (${cancion} por la canción de descanso)` : ""}, queda con ${vida.pv} de ${vida.pvMax}`;
       } else if (p.tipo === "dado") {
-        const total = Math.max(0, tirar(p.dados, rng).total);
+        const t = tirar(p.dados, rng);
+        const total = Math.max(0, t.total);
+        dados = t.dados;
         if (p.cura) {
           // Cura (el segundo aliento): no hace falta despertar al DM, lo ve en los PV.
           avisarDm = false;
@@ -192,33 +205,42 @@ export async function tirarPedida(
           detalle = `${p.motivo} (${p.dados}): ${o.nombre} recupera ${v.pv - o.pv_actual} PV, queda con ${v.pv} de ${v.pvMax}`;
         } else detalle = `${p.motivo} (${p.dados}): ${total}`;
       } else if (p.tipo === "concentracion") {
-        const d = tirarD20(p.bono, p.modo, rng);
+        const d = tirarD20(p.bono, p.modo, rng, afortunado);
         exito = d.total >= p.cd;
         dado20 = d.natural;
+        dados = dadosD20(d.d20, d.natural);
         // Si la mantiene, el DM no tiene nada que narrar; si la pierde, el conjuro se corta.
         avisarDm = !exito;
-        if (!exito) await tx`update personaje set concentracion = null where id = ${t.personaje_id}`;
+        if (!exito) {
+          await tx`update personaje set concentracion = null where id = ${t.personaje_id}`;
+          // Las otras que esperaban por el mismo conjuro ya no hacen falta.
+          await tx`update tirada set estado = 'cancelada', updated_at = now()
+            where personaje_id = ${t.personaje_id} and tipo = 'concentracion' and estado in ('pendiente', 'espera')`;
+        }
         detalle = `concentración en ${p.conjuro}: ${d.total} contra ${p.cd} (${dado(d.d20)}, ${signo(p.bono)}) · ${exito ? "la mantiene" : `la pierde: se termina ${p.conjuro}`}`;
       } else if (p.tipo === "concurso") {
-        const d = tirarD20(p.bono, p.modo, rng);
+        const d = tirarD20(p.bono, p.modo, rng, afortunado);
         const r = await resolverConcurso(c, pj, p, d.total);
         exito = r.exito;
         dado20 = d.natural;
+        dados = dadosD20(d.d20, d.natural);
         detalle = `${p.nombre}: ${d.total} (${dado(d.d20)}, ${signo(p.bono)}) contra ${p.contraTexto} · ${r.texto}`;
       } else if (p.tipo === "iniciativa") {
-        const d = tirarD20(p.bono, p.modo, rng);
+        const d = tirarD20(p.bono, p.modo, rng, afortunado);
         dado20 = d.natural;
+        dados = dadosD20(d.d20, d.natural);
         const r = await tirarSuIniciativa(c, pj.id, d.total);
         // El DM sigue recién cuando tiraron todos.
         avisarDm = r !== null;
         detalle = `iniciativa: ${d.total} (${dado(d.d20)}, ${signo(p.bono)})${r ? ` · Orden: ${r.orden.join(", ")} · Empieza ${r.primero}` : ""}`;
       } else if (p.tipo === "muerte") {
-        const r = tirarSalvacionMuerte(vidaDe(pj), rng, pj.modo_muerte, p);
+        const r = tirarSalvacionMuerte(vidaDe(pj), rng, pj.modo_muerte, { ...p, afortunado });
         if (r.natural === null) throw new ErrorHerramienta("ya no te hace falta la salvación de muerte.");
         await guardarVida(c, pj.id, r.vida);
         const v = r.vida;
         exito = r.natural === 20 || (r.natural !== 1 && r.total >= 10);
         dado20 = r.natural;
+        dados = dadosD20(r.d20, r.natural);
         const queda =
           v.estado === "consciente"
             ? "¡vuelve en sí con 1 PV y juega su turno!"
@@ -229,9 +251,10 @@ export async function tirarPedida(
                 : `lleva ${v.exitos} de 3 éxitos y ${v.fallos} de 3 fallos`;
         detalle = `salvación de muerte: ${r.total} (${dado(r.d20)}) · ${exito ? "éxito" : r.natural === 1 ? "fallo doble" : "fallo"} · ${queda}`;
       } else if (p.tipo === "salvacion") {
-        const d = tirarD20(p.bono, p.modo, rng);
+        const d = tirarD20(p.bono, p.modo, rng, afortunado);
         exito = d.total >= p.cd;
         dado20 = d.natural;
+        dados = dadosD20(d.d20, d.natural);
         const tirado = Math.max(0, tirar(p.danio, rng).total);
         const r = await daniarPersonaje(c, pj, exito ? Math.floor(tirado / 2) : tirado, p.tipoDanio);
         const { vida: v, danio } = r;
@@ -295,7 +318,7 @@ export async function tirarPedida(
     // Pedida en un turno privado: el resultado solo lo ven el jugador y el DM.
     const para = (t.datos as { para?: string }).para ?? null;
     await tx`insert into evento (campania_id, tipo, actor, datos) values (${t.campania_id}, 'tiro', ${t.personaje_id},
-      ${tx.json({ texto: `${t.nombre} tiró ${detalle}`, exito, dado: dado20, golpe, pedido: p, ...(para && { para }) } as never)})`;
+      ${tx.json({ texto: `${t.nombre} tiró ${detalle}`, exito, dado: dado20, dados, golpe, pedido: p, ...(para && { para }) } as never)})`;
     if (avisarDm)
       await tx`insert into mensaje (campania_id, autor_tipo, personaje_id, destinatario_id, contenido)
         values (${t.campania_id}, 'jugador', ${t.personaje_id}, ${para}, ${`Tiré ${detalle}`})`;

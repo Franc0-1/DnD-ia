@@ -6,6 +6,7 @@ import { useEffect, useState, useTransition } from "react";
 import type { Sala } from "@/modulos/campania";
 import { expulsarAccion, gestionarCampaniaAccion } from "../../acciones-sala";
 import { abrirCanalSala } from "./canal";
+import { Retrato } from "./mesa/retrato";
 
 type Miembro = Sala["miembros"][number];
 
@@ -138,6 +139,9 @@ export function Lobby({ sala, yo }: { sala: Sala; yo: Miembro }) {
                   aria-hidden
                   className={`size-3 rounded-full ${presente ? "bg-vida" : "border border-tinta-suave"}`}
                 />
+                {j.personaje && (
+                  <Retrato clase={j.personaje.clase} foto={j.personaje.foto} tamanio="size-10" />
+                )}
                 <span className="flex flex-col">
                   <span className="font-bold">
                     {j.nombre}

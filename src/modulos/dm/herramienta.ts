@@ -2,7 +2,14 @@ import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { TransactionSql } from "postgres";
 import { z } from "zod";
-import { ajustarCa, anotarPuesto, bonoDeTirada, fichaDesdeFila, type Tirable } from "@/modulos/personajes";
+import {
+  ajustarCa,
+  anotarPuesto,
+  bonoDeTirada,
+  fichaDesdeFila,
+  modoPorRasgos,
+  type Tirable,
+} from "@/modulos/personajes";
 import {
   estaEstable,
   ATRIBUTOS,
@@ -10,15 +17,15 @@ import {
   PRECIO_RAREZA,
   ajustarDanio,
   armaduraRuidosa,
-  puestoAjeno,
   type Golpe,
   type Puesto,
   aplicarDanio,
-  combinarModos,
   condicionesEfectivas,
   esTipoDanio,
+  esSemiorco,
+  resistenciasDeRaza,
+  type TipoDanio,
   fallaSalvacionAutomatica,
-  modoDePrueba,
   parsear,
   rangoDeDados,
   validarVida,
@@ -137,6 +144,8 @@ export type Pedido =
       cobertura?: number;
       /** Qué ataque de su turno es, para contarlos; sin el dato, no cuenta (una reacción). */
       golpe?: Golpe;
+      /** Un ataque de oportunidad: si había otra tirada sin hacer, espera su lugar. */
+      espera?: boolean;
     }
   | {
       tipo: "danio";
@@ -186,6 +195,8 @@ export type Pedido =
       contra: number;
       /** La tirada del otro, en palabras: "Goblin sacó 14 (dado 12, +2)". */
       contraTexto: string;
+      /** Esconderse: lo tapa algo que el mapa no muestra. */
+      tapado?: boolean;
       /** A quién agarra, empuja o de quién escapa (el participante del combate). */
       objetivoId?: string;
     }
@@ -202,21 +213,49 @@ const IMPRESCINDIBLES = ["muerte", "iniciativa"];
 export async function bonoDe(c: Contexto, p: Record<string, unknown>, t: Tirable) {
   const atributos = Object.fromEntries(ATRIBUTOS.map((a) => [a, p[a]])) as Record<Atributo, number>;
   const [{ m }] = (await c.tx`select magia(${p.id as string}) as m`) as unknown as [{ m: never }];
-  return bonoDeTirada(fichaDesdeFila(p.nivel as number, atributos, p.competencias as never, m), t);
+  return bonoDeTirada(
+    fichaDesdeFila(p.nivel as number, atributos, p.competencias as never, m, p as never),
+    t,
+  );
 }
 
-/** Deja pendiente una tirada del personaje. Si tenía otra sin tirar, la reemplaza (salvo las imprescindibles). */
+/** Las que no se pierden aunque llegue otra: si hay una pendiente, esperan su lugar. */
+const noSePierde = (p: Pedido) =>
+  ["concentracion", "salvacion", "danio"].includes(p.tipo) ||
+  (p.tipo === "prueba" && !!p.agota) ||
+  (p.tipo === "ataque" && !!p.espera);
+
+/**
+ * Deja pendiente una tirada del personaje. Si tenía otra sin tirar, la reemplaza; salvo las imprescindibles (hay que
+ * esperarlas) y las que no se pierden (la concentración, una trampa, el daño de un golpe), que se tiran primero y esta espera. Al
+ * resolverse la pendiente, la base pasa la siguiente (trigger tirada_en_espera).
+ */
 export async function pedirTirada(c: Contexto, personajeId: string, p: Pedido) {
   const [antes] = await c.tx`select t.datos, p.nombre from tirada t join personaje p on p.id = t.personaje_id
     where t.personaje_id = ${personajeId} and t.estado = 'pendiente' and t.tipo = any(${IMPRESCINDIBLES})`;
-  if (antes)
+  if (antes && !noSePierde(p))
     throw new ErrorHerramienta(
       `${antes.nombre} primero tiene que tirar ${textoPedido(antes.datos as Pedido)}: ya le apareció el botón, esperalo.`,
     );
-  await c.tx`update tirada set estado = 'cancelada', updated_at = now()
-    where personaje_id = ${personajeId} and estado = 'pendiente'`;
-  await c.tx`insert into tirada (campania_id, personaje_id, tipo, datos)
-    values (${c.campaniaId}, ${personajeId}, ${p.tipo}, ${c.tx.json({ ...p, ...(c.privado && { para: c.privado }) } as never)})`;
+  const suyas = await c.tx`select id, datos, estado from tirada
+    where personaje_id = ${personajeId} and estado in ('pendiente', 'espera')`;
+  // Caer a 0 PV borra todo lo demás. La iniciativa va primero: lo que no se pierde queda detrás.
+  const sobran = noSePierde(p)
+    ? []
+    : suyas.filter((t) => p.tipo === "muerte" || !noSePierde(t.datos as Pedido)).map((t) => t.id as string);
+  if (p.tipo === "iniciativa")
+    await c.tx`update tirada set estado = 'espera' where personaje_id = ${personajeId} and estado = 'pendiente'
+      and id <> all(${sobran}::uuid[])`;
+  // Primero las que esperan: si se cancela antes la pendiente, la base pasaría una de esas.
+  for (const estado of ["espera", "pendiente"])
+    await c.tx`update tirada set estado = 'cancelada', updated_at = now()
+      where id = any(${sobran}::uuid[]) and estado = ${estado}`;
+  if (p.tipo === "iniciativa")
+    await c.tx`update tirada set estado = 'espera' where personaje_id = ${personajeId} and estado = 'pendiente'`;
+  await c.tx`insert into tirada (campania_id, personaje_id, tipo, estado, datos)
+    values (${c.campaniaId}, ${personajeId}, ${p.tipo},
+      case when exists (select 1 from tirada where personaje_id = ${personajeId} and estado = 'pendiente')
+        then 'espera' else 'pendiente' end, ${c.tx.json({ ...p, ...(c.privado && { para: c.privado }) } as never)})`;
 }
 
 /** Cómo trata una facción al grupo según su reputación (de -100 a 100). */
@@ -267,7 +306,21 @@ function dadosEnPalabras(expresion: string, critico = false) {
 }
 
 /** La tirada pendiente para quien la tiene que hacer: qué dice el botón y qué está por pasar, sin jerga. */
-export function explicarPedido(p: Pedido): { boton: string; explica: string } {
+export function explicarPedido(p: Pedido): { boton: string; explica: string; caras: number } {
+  return { ...enCriollo(p), caras: carasDe(p) };
+}
+
+/** Qué dado dibujar: el primero que se tira. */
+const carasDe = (p: Pedido) =>
+  p.tipo === "danio"
+    ? (parsear(p.danio).grupos[0]?.caras ?? 6)
+    : p.tipo === "dado"
+      ? (parsear(p.dados).grupos[0]?.caras ?? 6)
+      : p.tipo === "dado_golpe"
+        ? p.caras
+        : 20;
+
+function enCriollo(p: Pedido): { boton: string; explica: string } {
   if (p.tipo === "danio") {
     const [min, max] = rangoDeDados(p.danio, p.critico);
     return {
@@ -354,39 +407,11 @@ export async function guardarEfectos(c: Contexto, id: string, e: Efectos) {
   await c.tx`update personaje set efectos = ${c.tx.json(e as never)} where id = ${id}`;
 }
 
-/** En furia tiene ventaja en las pruebas y salvaciones de Fuerza. */
 /** Las condiciones que valen para un personaje (una fila de `personaje`): las suyas y la de estar a 0 PV. */
 export const condicionesDePj = (p: Record<string, unknown>) =>
   condicionesEfectivas(p.condiciones as string[], vidaDe(p as never));
 
-/**
- * El modo de una prueba o salvación del personaje, sobre el que pidió el DM: la ventaja de sus efectos (la furia
- * en Fuerza, esquivar en las salvaciones de Destreza) y la desventaja de sus condiciones y su agotamiento.
- */
-export const modoPorRasgos = (
-  p: Record<string, unknown>,
-  atributo: Atributo,
-  pedido: Modo,
-  salvacion = false,
-): Modo => {
-  const ef = efectosDe(p);
-  const ventaja = (ef.furia && atributo === "fue") || (ef.esquiva && salvacion && atributo === "des");
-  // Con una armadura o un escudo que no sabe usar (la bestia de la forma salvaje no lo lleva).
-  const estorba =
-    (atributo === "fue" || atributo === "des") && !ef.forma && puestoAjeno(p as never, p.puesto as Puesto);
-  const porCondiciones = modoDePrueba({
-    condiciones: condicionesDePj(p),
-    tipo: salvacion ? "salvacion" : "prueba",
-    atributo,
-    agotamiento: Number(p.agotamiento ?? 0),
-  });
-  return combinarModos(
-    pedido,
-    ventaja ? "ventaja" : "normal",
-    porCondiciones,
-    estorba ? "desventaja" : "normal",
-  );
-};
+export { modoPorRasgos };
 
 /** Sigilo con una armadura que hace ruido: desventaja. */
 export const modoDeSigilo = (p: Record<string, unknown>): Modo =>
@@ -410,7 +435,7 @@ export function extrasDeTirada(p: Record<string, unknown>, pedido: Pedido): Extr
   return [...(pedido.tipo === "danio" ? (pedido.extras ?? []) : []), ...bardica];
 }
 
-const RESISTE_EN_FURIA = ["contundente", "perforante", "cortante"];
+const RESISTE_EN_FURIA: TipoDanio[] = ["contundente", "perforante", "cortante"];
 
 /**
  * Le hace daño a un personaje (una fila de `personaje`, bloqueada): en furia resiste el daño físico, en forma
@@ -423,11 +448,21 @@ export async function daniarPersonaje(
   danio: number,
   tipo: string,
   critico = false,
+  /** Otras resistencias del momento (el fuego bajo el agua). */
+  resiste: TipoDanio[] = [],
 ) {
   const ef = { ...efectosDe(p) };
-  // Petrificado resiste todo; la furia, el daño físico.
-  const ajustado = esTipoDanio(tipo) ? ajustarDanio(danio, tipo, { condiciones: condicionesDePj(p) }) : danio;
-  const recibe = ef.furia && RESISTE_EN_FURIA.includes(tipo) ? Math.floor(ajustado / 2) : ajustado;
+  // Petrificado resiste todo; la furia, el daño físico; y lo de su raza. Aunque se junten, es una sola mitad.
+  const recibe = esTipoDanio(tipo)
+    ? ajustarDanio(danio, tipo, {
+        condiciones: condicionesDePj(p),
+        resistencias: [
+          ...resiste,
+          ...(ef.furia ? RESISTE_EN_FURIA : []),
+          ...resistenciasDeRaza({ raza: (p.raza as string) ?? "", rasgos: p.rasgos as string[] | null }),
+        ],
+      })
+    : danio;
   let resto = recibe;
   let volvio: string | null = null;
   if (ef.forma && resto > 0) {
@@ -440,7 +475,26 @@ export async function daniarPersonaje(
     }
   }
   const antes = vidaDe(p as never);
-  const v = resto > 0 ? aplicarDanio(antes, resto, { modo: p.modo_muerte as ModoMuerte, critico }) : antes;
+  let v = resto > 0 ? aplicarDanio(antes, resto, { modo: p.modo_muerte as ModoMuerte, critico }) : antes;
+  // Resistencia implacable del semiorco: una vez por descanso largo, en vez de caer queda con 1 PV.
+  const aguanta =
+    antes.estado === "consciente" &&
+    v.estado === "inconsciente" &&
+    !ef.implacable &&
+    esSemiorco((p.raza as string) ?? "");
+  if (aguanta) {
+    v = { ...v, pv: 1, estado: "consciente" };
+    ef.implacable = true;
+    await c.tx`insert into evento (campania_id, tipo, actor, datos) values (${c.campaniaId}, 'rasgo',
+      ${p.id as string}, ${c.tx.json({ texto: `${p.nombre} se niega a caer: queda con 1 PV (Resistencia implacable)` })})`;
+  }
+  let condiciones = p.condiciones as string[];
+  // Al que un conjuro durmió, un golpe lo despierta. El que cae a 0 PV queda tirado en el piso.
+  if (recibe > 0) condiciones = condiciones.filter((x) => x !== "inconsciente");
+  if (condiciones.length !== (p.condiciones as string[]).length || (v.pv === 0 && antes.pv > 0))
+    condiciones = [...new Set([...condiciones, "derribado"])];
+  if (condiciones !== p.condiciones)
+    await c.tx`update personaje set condiciones = ${condiciones} where id = ${p.id as string}`;
   if (resto > 0) await guardarVida(c, p.id as string, v);
   if (v.estado !== "consciente") {
     delete ef.furia;
@@ -448,7 +502,7 @@ export async function daniarPersonaje(
   }
   if (JSON.stringify(ef) !== JSON.stringify(efectosDe(p))) await guardarEfectos(c, p.id as string, ef);
   await revisarConcentracion(c, p, recibe, v);
-  return { vida: v, danio: recibe, forma: ef.forma ?? null, volvio, efectos: ef };
+  return { vida: v, danio: recibe, forma: ef.forma ?? null, volvio, efectos: ef, condiciones };
 }
 
 /** Le baja los PV a su montura; si cae, la pierde (también de lo que lleva). */

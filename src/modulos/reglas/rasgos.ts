@@ -149,7 +149,9 @@ export const gastadosTrasDescanso = (q: Quien, gastados: Record<string, number>,
   d === "largo"
     ? {}
     : Object.fromEntries(
-        Object.entries(gastados).filter(([id]) => recursosMaximos(q)[id as IdRecurso]?.recupera === "largo"),
+        Object.entries(gastados).filter(
+          ([id]) => id.startsWith("arcano_") || recursosMaximos(q)[id as IdRecurso]?.recupera === "largo",
+        ),
       );
 
 export const bonoFuria = (nivel: number) =>
@@ -261,12 +263,15 @@ export const METAMAGIA = {
 } as const;
 
 /** Forma salvaje: el valor de desafío más alto y si puede volar o nadar, según el nivel de druida. */
-export const limiteFormaSalvaje = (nivel: number) =>
-  desde(nivel, [
+export function limiteFormaSalvaje(nivel: number, luna = false) {
+  const x = desde(nivel, [
     [2, { vd: 0.25, vuela: false, nada: false }],
     [4, { vd: 0.5, vuela: false, nada: true }],
     [8, { vd: 1, vuela: true, nada: true }],
   ]);
+  // El Círculo de la Luna: VD 1 desde el nivel 2, y un tercio de su nivel desde el 6.
+  return x && luna ? { ...x, vd: Math.max(1, Math.floor(nivel / 3)) } : x;
+}
 
 /** Recuperación arcana o natural: en un descanso corto recupera espacios que sumen hasta la mitad de su nivel, ninguno de nivel 6 o más. */
 export const topeRecuperacion = (nivel: number) => Math.ceil(nivel / 2);
@@ -285,9 +290,13 @@ export interface Efectos {
   destrabado?: string;
   /** Escondido: el total de su Sigilo, contra el que lo buscan. Se le pasa al atacar o lanzar un conjuro. */
   escondido?: number;
+  /** Se escondió detrás de algo que el mapa no muestra (niebla, follaje). */
+  tapado?: boolean;
   /** Lo que preparó para hacer con su reacción, hasta que empiece su próximo turno. */
   preparada?: string;
   forma?: Forma;
+  /** El semiorco ya usó su Resistencia implacable: vuelve con el descanso largo. */
+  implacable?: boolean;
   /** Las caras del dado de inspiración bárdica que le dieron. */
   inspiracion_bardica?: number;
   /** Lo que es una vez por turno (ataque furtivo…): en qué turno lo usó. */
@@ -339,5 +348,6 @@ export const EFECTOS_DE_COMBATE = [
   "este_turno",
   "destrabado",
   "escondido",
+  "tapado",
   "preparada",
 ] as const;

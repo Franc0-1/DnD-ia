@@ -5,6 +5,13 @@ import {
   ATRIBUTOS,
   bonoCompetencia,
   combinarModos,
+  condicionesEfectivas,
+  enClase,
+  esMediano,
+  modoDePrueba,
+  type ConClases,
+  type Efectos,
+  type Modo,
   deducirPuesto,
   esEscudo,
   piesQueQuita,
@@ -88,6 +95,12 @@ function explicarConjuro(texto: string): ConjuroExplicado {
 export interface Hoja {
   id: string;
   nombre: string;
+  /** El id de su foto; null: el dibujo de su clase. */
+  foto: string | null;
+  trasfondo: string | null;
+  alineamiento: string | null;
+  idiomas: string[];
+  historia: string | null;
   raza: string;
   clase: string;
   nivel: number;
@@ -160,6 +173,7 @@ export function fichaDesdeFila(
   atributos: Record<Atributo, number>,
   competencias: string[],
   magia: Magia = {},
+  quien?: ConClases,
 ): Ficha {
   const con = (prefijo: string) =>
     competencias.filter((c) => c.startsWith(prefijo)).map((c) => c.slice(prefijo.length));
@@ -175,7 +189,52 @@ export function fichaDesdeFila(
     salvacionesCompetentes: con("salvacion:").filter(esAtributo),
     habilidadesCompetentes: con("habilidad:").filter(esHabilidad),
     pericias: con("pericia:").filter(esHabilidad),
+    ...(quien && { aMedias: aMedias(quien) }),
   };
+}
+
+/** El bardo desde el nivel 2 suma media competencia a lo que no sabe; el campeón desde el 7, a lo físico. */
+function aMedias(q: ConClases): Ficha["aMedias"] {
+  const prof = bonoCompetencia(q.nivel);
+  const bardo = enClase(q, "bardo").nivel >= 2 ? Math.floor(prof / 2) : 0;
+  const g = enClase(q, "guerrero");
+  const campeon = g.nivel >= 7 && /campe[oó]n|champion/i.test(g.subclase ?? "") ? Math.ceil(prof / 2) : 0;
+  return Object.fromEntries(
+    ATRIBUTOS.map((a) => [a, ["fue", "des", "con"].includes(a) ? Math.max(bardo, campeon) : bardo]),
+  );
+}
+
+/**
+ * El modo de una prueba o salvación del personaje (una fila de `personaje`), sobre el que se pidió: la ventaja de sus
+ * efectos (la furia en Fuerza, esquivar en las salvaciones de Destreza) y la desventaja de sus condiciones, su
+ * agotamiento o una armadura que no sabe usar.
+ */
+export function modoPorRasgos(
+  p: Record<string, unknown>,
+  atributo: Atributo,
+  pedido: Modo,
+  salvacion = false,
+): Modo {
+  const ef = (p.efectos ?? {}) as Efectos;
+  const ventaja = (ef.furia && atributo === "fue") || (ef.esquiva && salvacion && atributo === "des");
+  // La bestia de la forma salvaje no lleva la armadura.
+  const estorba =
+    (atributo === "fue" || atributo === "des") && !ef.forma && puestoAjeno(p as never, p.puesto as Puesto);
+  const porCondiciones = modoDePrueba({
+    condiciones: condicionesEfectivas([
+      ...((p.condiciones as string[] | null) ?? []),
+      ...(p.estado === "inconsciente" ? ["inconsciente"] : []),
+    ]),
+    tipo: salvacion ? "salvacion" : "prueba",
+    atributo,
+    agotamiento: Number(p.agotamiento ?? 0),
+  });
+  return combinarModos(
+    pedido,
+    ventaja ? "ventaja" : "normal",
+    porCondiciones,
+    estorba ? "desventaja" : "normal",
+  );
 }
 
 /** Qué se tira, con qué bono y de dónde sale ese bono (para explicárselo al jugador). */
@@ -197,6 +256,8 @@ export function bonoDeTirada(f: Ficha, t: Tirable) {
   const partes = [`${NOMBRE_ATRIBUTO[atributo]} ${signo(mod)}`];
   if (veces === 1) partes.push(`competencia +${prof}`);
   if (veces === 2) partes.push(`pericia +${2 * prof}`);
+  const medio = veces || t.tipo === "salvacion" ? 0 : (f.aMedias?.[atributo] ?? 0);
+  if (medio) partes.push(`media competencia +${medio}`);
   const magia = (t.tipo === "salvacion" ? f.bonoSalvaciones : f.bonoPruebas) ?? 0;
   if (magia) partes.push(`objetos mágicos ${signo(magia)}`);
   const nombre =
@@ -205,7 +266,7 @@ export function bonoDeTirada(f: Ficha, t: Tirable) {
       : t.tipo === "salvacion"
         ? `Salvación de ${NOMBRE_ATRIBUTO[t.atributo]}`
         : NOMBRE_ATRIBUTO[t.atributo];
-  return { nombre, atributo, bono: mod + veces * prof + magia, desglose: partes.join(" + ") };
+  return { nombre, atributo, bono: mod + veces * prof + medio + magia, desglose: partes.join(" + ") };
 }
 
 async function filaPersonaje(perfilId: string, codigoSala: string) {
@@ -235,13 +296,18 @@ export async function verHoja(perfilId: string, codigoSala: string): Promise<Hoj
   const p = await filaPersonaje(perfilId, codigoSala);
   if (!p) return null;
   const atributos = Object.fromEntries(ATRIBUTOS.map((a) => [a, p[a]])) as Record<Atributo, number>;
-  const ficha = fichaDesdeFila(p.nivel, atributos, p.competencias, p.magia);
+  const ficha = fichaDesdeFila(p.nivel, atributos, p.competencias, p.magia, p as never);
   const quien = { ...(p as unknown as ConEquipo), atributos: ficha.atributos, rasgos: p.rasgos ?? [] };
   const cosas: string[] = [...p.equipo, ...p.objetos_carga.map((o: { nombre: string }) => o.nombre)];
   const puesto: Puesto | null = p.puesto ?? deducirPuesto(quien, cosas, p.ca);
   return {
     id: p.id,
     nombre: p.nombre,
+    foto: p.foto,
+    trasfondo: p.trasfondo,
+    alineamiento: p.alineamiento,
+    idiomas: p.idiomas,
+    historia: p.historia,
     raza: p.raza,
     clase: p.clase,
     nivel: p.nivel,
@@ -359,16 +425,21 @@ export async function tirarDesdeHoja(
   }
   const atributos = Object.fromEntries(ATRIBUTOS.map((a) => [a, p[a]])) as Record<Atributo, number>;
   const { nombre, bono, desglose, atributo } = bonoDeTirada(
-    fichaDesdeFila(p.nivel, atributos, p.competencias, p.magia),
+    fichaDesdeFila(p.nivel, atributos, p.competencias, p.magia, p as never),
     que,
   );
-  // Con una armadura que no sabe usar, o una ruidosa para el sigilo, va con desventaja.
-  const q = p as unknown as ConEquipo;
-  const estorba =
-    ((atributo === "fue" || atributo === "des") && !!puestoAjeno(q, p.puesto)) ||
-    (que.tipo === "habilidad" && que.habilidad === "sigilo" && armaduraRuidosa(q, p.puesto));
-  const modo = combinarModos(conInspiracion ? "ventaja" : "normal", estorba ? "desventaja" : "normal");
-  const tirada = tirarD20(bono, modo, rng);
+  // Sus condiciones, su agotamiento, la furia, una armadura que no sabe usar, o una ruidosa para el sigilo.
+  const suyo = combinarModos(
+    modoPorRasgos(p, atributo, "normal", que.tipo === "salvacion"),
+    que.tipo === "habilidad" &&
+      que.habilidad === "sigilo" &&
+      !p.efectos?.forma &&
+      armaduraRuidosa(p as unknown as ConEquipo, p.puesto)
+      ? "desventaja"
+      : "normal",
+  );
+  const modo = combinarModos(conInspiracion ? "ventaja" : "normal", suyo);
+  const tirada = tirarD20(bono, modo, rng, esMediano(p.raza ?? ""));
   await db()`insert into evento (campania_id, tipo, actor, datos) values (${p.campania_id}, 'tirada', ${p.id},
     ${db().json({ que, nombre, bono, d20: tirada.d20, natural: tirada.natural, total: tirada.total, inspiracion: conInspiracion })})`;
   // Le llega al DM como «Tiré …» (lo que solo escribe el sistema): así puede usarla aunque la haya pedido de palabra.
@@ -376,32 +447,59 @@ export async function tirarDesdeHoja(
   const despertarDm = await avisarAlDm(
     p.campania_id,
     p.id,
-    `Tiré ${nombre}: ${tirada.total} (dado ${tirada.d20.join(" y ")}, ${signo})${conInspiracion ? " · con inspiración" : ""}${estorba ? " · le molesta la armadura" : ""}`,
+    `Tiré ${nombre}: ${tirada.total} (dado ${tirada.d20.join(" y ")}, ${signo})${conInspiracion ? " · con inspiración" : ""}${suyo === "normal" ? "" : ` · con ${suyo} por su estado`}`,
   );
   return { nombre, bono, desglose, tirada, campaniaId: p.campania_id, despertarDm };
 }
 
 /** Los dados que se pueden tirar sueltos, desde el panel. */
-export const DADOS_LIBRES = [20, 12, 10, 8, 6, 4] as const;
+export const DADOS_LIBRES = [20, 12, 10, 8, 6, 4, 100] as const;
+export const MAX_DADOS_LIBRES = 10;
+
+/** Lo que queda anotado de unos dados sueltos. Los de antes eran uno solo: sin `valores` ni `suma`. */
+export interface DadoLibre {
+  caras: number;
+  total: number;
+  valores?: number[];
+  suma?: number;
+}
+
+/** "un d6: 4", "2d6+3: 11 (4 y 4)". */
+export function textoDadoLibre({ caras, total, valores = [total], suma = 0 }: DadoLibre) {
+  if (valores.length === 1 && !suma) return `un d${caras}: ${total}`;
+  const lista = new Intl.ListFormat("es").format(valores.map(String));
+  return `${valores.length}d${caras}${suma ? (suma > 0 ? `+${suma}` : suma) : ""}: ${total} (${lista})`;
+}
 
 /**
- * Un dado suelto (un d6 para el daño, un d4…), tirado en el servidor y anotado en la campaña: lo ven todos,
- * como cualquier tirada. Sin bonos: lo que salió.
+ * Dados sueltos (un d6, un d4, 2d6+3…), tirados en el servidor y anotados en la campaña: los ven todos, como
+ * cualquier tirada.
  */
 export async function tirarDadoLibre(
   perfilId: string,
   codigoSala: string,
   caras: number,
   rng: Rng = rngDelSistema,
+  cantidad = 1,
+  suma = 0,
 ): Promise<{ total: number; campaniaId: string; despertarDm: boolean }> {
   if (!(DADOS_LIBRES as readonly number[]).includes(caras)) throw new ErrorImportacion("Ese dado no existe.");
+  if (!Number.isInteger(cantidad) || cantidad < 1 || cantidad > MAX_DADOS_LIBRES)
+    throw new ErrorImportacion(`Se tiran de 1 a ${MAX_DADOS_LIBRES} dados por vez.`);
+  if (!Number.isInteger(suma) || Math.abs(suma) > 30)
+    throw new ErrorImportacion("Se puede sumar o restar hasta 30.");
   const p = await filaPersonaje(perfilId, codigoSala);
   if (!p) throw new ErrorImportacion("Todavía no tenés personaje en esta sala.");
   await exigirTurno(p.campania_id, p.id);
-  const total = entero(rng, 1, caras);
+  const valores = Array.from({ length: cantidad }, () => entero(rng, 1, caras));
+  const total = valores.reduce((a, b) => a + b, suma);
   await db()`insert into evento (campania_id, tipo, actor, datos) values (${p.campania_id}, 'tirada', ${p.id},
-    ${db().json({ libre: true, caras, total })})`;
-  const despertarDm = await avisarAlDm(p.campania_id, p.id, `Tiré un d${caras}: ${total}`);
+    ${db().json({ libre: true, caras, total, valores, suma })})`;
+  const despertarDm = await avisarAlDm(
+    p.campania_id,
+    p.id,
+    `Tiré ${textoDadoLibre({ caras, total, valores, suma })}`,
+  );
   return { total, campaniaId: p.campania_id, despertarDm };
 }
 

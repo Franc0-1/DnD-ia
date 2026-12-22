@@ -64,13 +64,12 @@ export function aLaVistaConLuz(m: Mapa, luces: string, ojos: readonly { pos: Cas
   return r;
 }
 
-/** Visión en la oscuridad de las razas del SRD 5.1, en pies (elfos, enanos, gnomos, semielfos, semiorcos y tiflin). */
-export const visionDeRaza = (raza: string) =>
-  /elf|enan|dwarf|gnom|semiorc|half-orc|tiflin|tiefling/.test(
-    raza
-      .normalize("NFD")
-      .replace(/\p{Diacritic}/gu, "")
-      .toLowerCase(),
-  )
-    ? 60
-    : 0;
+/** Visión en la oscuridad de las razas del manual, en pies (elfos, enanos, gnomos, semielfos, semiorcos y tiflin). */
+export function visionDeRaza(raza: string) {
+  const r = raza
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase();
+  if (/drow|elfo oscuro|dark elf/.test(r)) return 120;
+  return /elf|enan|dwarf|gnom|semiorc|half-orc|tiflin|tiefling/.test(r) ? 60 : 0;
+}

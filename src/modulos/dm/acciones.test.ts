@@ -107,6 +107,8 @@ describe.skipIf(!process.env.DATABASE_URL)("acciones de combate (base real)", ()
     await db()`update combate co set turno_idx = array_position(co.orden,
         (select pa.id from participante pa where pa.combate_id = co.id and pa.nombre = ${nombre})) - 1
       where co.campania_id = ${campania} and co.estado = 'activo'`;
+    // Un turno nuevo: vuelve a tener su acción.
+    await db()`update personaje set efectos = efectos - 'este_turno' where campania_id = ${campania}`;
     await db()`update participante set movido = 0 where nombre = ${nombre}
       and combate_id = (select id from combate where campania_id = ${campania} and estado = 'activo')`;
   };
@@ -238,7 +240,7 @@ describe.skipIf(!process.env.DATABASE_URL)("acciones de combate (base real)", ()
     expect(r.datos.tirada).toBe("Sigilo para esconderse (d20+2)");
     await tirarPedida(yo, codigo, fijo(0.99));
     expect(await ultimoTiro(campania)).toMatch(
-      /22 .* contra la Percepción pasiva de los enemigos \(10\) · queda escondido/,
+      /22 .* contra la Percepción pasiva de los enemigos \(9\) · queda escondido/,
     );
     expect((await quien(campania, "Ana")).efectos).toEqual(["escondido (Sigilo 22)"]);
     // El goblin no ve a nadie: busca y no la encuentra.
@@ -340,6 +342,9 @@ describe.skipIf(!process.env.DATABASE_URL)("acciones de combate (base real)", ()
     expect(salva.error).toBe(false);
     expect((await pendiente(campania))!.datos.modo).toBe("ventaja");
 
+    // Una sola acción por turno.
+    expect((await accion(campania, { accion: "correr" })).texto).toMatch(/ya usó su acción de este turno/);
+    await turnoDe(campania, "Ana");
     // Correr: una velocidad más; como acción adicional solo con la acción astuta del pícaro.
     await accion(campania, { accion: "correr" });
     expect((await verCombate(campania))!.restantes).toBe(60);
@@ -359,6 +364,8 @@ describe.skipIf(!process.env.DATABASE_URL)("acciones de combate (base real)", ()
     expect((await quien(campania, "Ana")).efectos).not.toContain("preparó: le pega al goblin si se mueve");
     expect((await usar(campania, "atacar", reaccion)).texto).toMatch(/ya usó su reacción/);
 
+    await turnoDe(campania, "Ana");
+    await db()`update personaje set rasgos = '["Dote: Combatiente con dos armas"]' where campania_id = ${campania}`;
     // La otra mano: después de atacar con la primera, y sin el modificador al daño.
     await usar(campania, "atacar", { ...reaccion, reaccion: false });
     await tirarPedida(yo, codigo, fijo(0));

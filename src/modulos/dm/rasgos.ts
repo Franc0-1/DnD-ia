@@ -25,6 +25,7 @@ import {
 import {
   activo,
   anotarEnElTurno,
+  gastarAccion,
   buscar,
   claveTurno,
   combateActivo,
@@ -86,10 +87,29 @@ const ACCIONES = [
 ] as const;
 type Accion = (typeof ACCIONES)[number];
 
+/** Lo que gasta su acción y lo que gasta la adicional (la ráfaga se cuenta aparte). */
+const CON_ACCION: Accion[] = [
+  "expulsar",
+  "preservar_la_vida",
+  "arma_sagrada",
+  "imposicion_de_manos",
+  "sentido_divino",
+  "forma_salvaje",
+];
+const CON_ADICIONAL: Accion[] = [
+  "furia",
+  "segundo_aliento",
+  "inspiracion_bardica",
+  "terminar_forma",
+  "crear_espacio",
+  "convertir_espacio",
+  "defensa_paciente",
+  "paso_del_viento",
+];
+
 /** Lo que se usa cuando pasa algo (una tirada, un golpe), no en el turno propio. */
 const FUERA_DE_TURNO: Accion[] = [
   "terminar_furia",
-  "terminar_forma",
   "indomable",
   "palabras_cortantes",
   "golpe_aturdidor",
@@ -221,7 +241,11 @@ export const HERRAMIENTAS_RASGOS = [
       const p = await personaje(c, e.personaje);
       const q = quienDe(p);
       const en = (k: Clase) => enClase(q, k);
-      if (!FUERA_DE_TURNO.includes(e.rasgo)) await verTurno(c, p, `usar ${e.rasgo.replaceAll("_", " ")}`);
+      const luna = /luna|moon/i.test(en("druida").subclase ?? "");
+      const adicional = CON_ADICIONAL.includes(e.rasgo) || (e.rasgo === "forma_salvaje" && luna);
+      const usarlo = `usar ${e.rasgo.replaceAll("_", " ")}`;
+      if (adicional || CON_ACCION.includes(e.rasgo)) await gastarAccion(c, p, usarlo, adicional);
+      else if (!FUERA_DE_TURNO.includes(e.rasgo)) await verTurno(c, p, usarlo);
       const ef: Efectos = { ...efectosDe(p) };
       const recursos = recursosDe(q, p.recursos);
       const gastados: Record<string, number> = { ...p.recursos };
@@ -403,7 +427,7 @@ export const HERRAMIENTAS_RASGOS = [
         case "forma_salvaje": {
           if (ef.forma) no(`ya está en forma de ${ef.forma.nombre}`);
           if (ef.montura?.montado) no("está montado: primero se baja (montura, desmontar)");
-          const lim = limiteFormaSalvaje(en("druida").nivel) ?? no("es del druida de nivel 2 o más");
+          const lim = limiteFormaSalvaje(en("druida").nivel, luna) ?? no("es del druida de nivel 2 o más");
           const bestias = (
             await c.tx`select nombre, slug, vd, datos from monstruo where tipo = 'bestia' order by vd, nombre`
           )

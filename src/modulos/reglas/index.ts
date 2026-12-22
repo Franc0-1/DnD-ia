@@ -1,6 +1,7 @@
 // Motor de reglas de D&D 5e: funciones puras, sin IO. La IA narra; acá se deciden los números.
 export { crearRng, entero, ErrorReglas, rngDelSistema, type Rng } from "./azar";
 export * from "./dados";
+export * from "./razas";
 export * from "./ficha";
 export * from "./tiradas";
 export * from "./vida";

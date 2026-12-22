@@ -65,6 +65,23 @@ describe("cuántas veces pega en un turno", () => {
   });
 });
 
+describe("lo demás que gasta la acción", () => {
+  it("esquivar gasta la acción; con un conjuro adicional solo entra un truco", () => {
+    const otras = [{ que: "esquivar", adicional: false }];
+    expect(porQueNoPega(de("guerrero", 1), t({ otras }), [])).toBeNull();
+    expect(porQueNoPega(de("guerrero", 1), t({ otras }), [g("arma")])).toMatch(/ya usó su acción/);
+    expect(porQueNoPega(de("guerrero", 2), t({ otras, oleada: true }), [g("arma")])).toBeNull();
+    const cj = (nivel: number, adicional: boolean) => ({
+      nombre: `${nivel} ${adicional}`,
+      rayos: 0,
+      adicional,
+      nivel,
+    });
+    expect(porQueNoPega(de("clérigo", 5), t({ conjuros: [cj(1, true), cj(0, false)] }), [])).toBeNull();
+    expect(porQueNoPega(de("clérigo", 5), t({ conjuros: [cj(1, true), cj(3, false)] }), [])).toMatch(/truco/);
+  });
+});
+
 describe("monturas y agua", () => {
   it("reconoce el animal, no sus cosas", () => {
     expect(reconocerMontura("Mi caballo Trueno")?.nombre).toBe("Caballo de monta");

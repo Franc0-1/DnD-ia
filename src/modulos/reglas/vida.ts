@@ -99,7 +99,7 @@ export function darPvTemporales(v: Vida, cantidad: number): Vida {
   return { ...v, pvTemp: Math.max(v.pvTemp, cantidad) };
 }
 
-/** Primeros auxilios (Medicina CD 10) o el truco Piedad con los moribundos. */
+/** Primeros auxilios (Medicina CD 10) o el truco Perdonar la vida. */
 export function estabilizar(v: Vida): Vida {
   validarVida(v);
   return v.estado === "inconsciente" ? { ...v, exitos: 3, fallos: 0 } : v;
@@ -116,11 +116,11 @@ export function tirarSalvacionMuerte(
   v: Vida,
   rng: Rng,
   modo: ModoMuerte,
-  d: { modo: Modo; bono: number } = { modo: "normal", bono: 0 },
+  d: { modo: Modo; bono: number; afortunado?: boolean } = { modo: "normal", bono: 0 },
 ): { vida: Vida; natural: null } | { vida: Vida; natural: number; d20: number[]; total: number } {
   validarVida(v);
   if (v.estado !== "inconsciente" || estaEstable(v) || modo === "monstruo") return { vida: v, natural: null };
-  const { natural, d20, total } = tirarD20(d.bono, d.modo, rng);
+  const { natural, d20, total } = tirarD20(d.bono, d.modo, rng, d.afortunado);
   const tirada = { natural, d20, total };
   if (natural === 20) return { vida: { ...v, pv: 1, estado: "consciente", exitos: 0, fallos: 0 }, ...tirada };
   const pasa = natural !== 1 && total >= 10;

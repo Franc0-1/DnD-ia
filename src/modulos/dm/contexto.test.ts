@@ -105,6 +105,7 @@ describe.skipIf(!process.env.DATABASE_URL)("contexto del DM (base real)", () => 
     expect(ctx.estado).toContain(
       [
         "Ana (Humana, guerrero nivel 1): PV 12/12, CA 16, consciente",
+        "  Percepción pasiva 10",
         "  Ataques: Espada larga: +4, 1d8+2 cortante",
         "  Rasgos con usos: Segundo aliento 1/1",
         "  Tiene puesto: Cota de malla",

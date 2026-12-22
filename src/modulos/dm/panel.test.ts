@@ -27,7 +27,7 @@ describe("registro de tiradas", () => {
     ).toEqual({
       texto: "Ana tiró Sigilo: 9 contra 12 · fallo",
       exito: false,
-      dado: 7, // el d20, para animarlo en la mesa
+      dados: [{ caras: 20, valor: 7 }], // el d20, para animarlo en la mesa
     });
     expect(
       describirEvento("pedir_tirada", null, { resultado: { pendiente: true, personaje: "Ana" } }),
@@ -53,7 +53,7 @@ describe("registro de tiradas", () => {
     ).toEqual({
       texto: "Beto tiró Sigilo: 11 (dado 12, -1)",
       exito: null,
-      dado: 12,
+      dados: [{ caras: 20, valor: 12 }],
     });
     expect(
       describirEvento("aplicar_danio", null, {
@@ -203,6 +203,7 @@ describe.skipIf(!process.env.DATABASE_URL)("panel de la mesa (base real)", () =>
       texto: expect.stringMatching(/^Atletismo \(d20[+-]\d+\)$/),
       boton: "Tirar Atletismo",
       explica: expect.stringMatching(/^Tirás un dado de 20/),
+      caras: 20,
     };
     expect((await verMesa(ana, codigo))!.pendientes).toEqual([
       { ...pedida, mia: true, conInspiracion: false, extras: [] },
@@ -222,7 +223,7 @@ describe.skipIf(!process.env.DATABASE_URL)("panel de la mesa (base real)", () =>
     expect(deAna.tiradas[0]!.texto).toMatch(/^Ana tiró Atletismo: \d+ contra 10/);
     const deBeto = (await verMesa(beto, codigo))!;
     expect(deBeto.mensajes.at(-1)!.contenido).toMatch(/^Tiré Atletismo: \d+ contra 10/);
-    expect(deBeto.tiradas[0]).toEqual(deAna.tiradas[0]);
+    expect(deBeto.tiradas[0]).toEqual({ ...deAna.tiradas[0], mia: false });
   });
 
   it("secretos de ida y vuelta, misión personal e inspiración: cada uno ve solo lo suyo", async () => {

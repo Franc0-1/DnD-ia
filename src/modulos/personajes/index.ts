@@ -2,15 +2,20 @@
 import { importarHoja } from "./importar";
 import { leerCamposPdf } from "./pdf";
 
+export { cambiarFoto, guardarHistoria, leerFoto, MAX_BYTES_FOTO } from "./foto";
 export { guardarPersonaje } from "./guardar";
 export {
   bonoDeTirada,
+  modoPorRasgos,
   fichaDesdeFila,
   DADOS_LIBRES,
+  MAX_DADOS_LIBRES,
+  textoDadoLibre,
   tirarDadoLibre,
   tirarDesdeHoja,
   verHoja,
   type ConjuroExplicado,
+  type DadoLibre,
   type Hoja,
   type Magia,
   type ResultadoTirada,

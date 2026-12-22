@@ -214,17 +214,27 @@ export async function saltearAccion(codigo: string): Promise<RespuestaHablar> {
   }
 }
 
-/** Un dado suelto (d4 a d20): lo tira el servidor y lo ven todos en la mesa. */
+/** Dados sueltos (d4 a d100, varios y con una suma): los tira el servidor y lo ven todos en la mesa. */
 export async function tirarDadoAccion(
   codigo: string,
   caras: unknown,
+  cantidad: unknown = 1,
+  suma: unknown = 0,
 ): Promise<{ ok: true; total: number } | { ok: false; error: string }> {
   const sala = codigoSala.safeParse(codigo);
-  if (!sala.success || typeof caras !== "number") return { ok: false, error: "Ese dado no existe." };
+  if (!sala.success || typeof caras !== "number" || typeof cantidad !== "number" || typeof suma !== "number")
+    return { ok: false, error: "Ese dado no existe." };
   const id = await idJugador();
   if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
   try {
-    const { total, campaniaId, despertarDm } = await tirarDadoLibre(id, sala.data, caras);
+    const { total, campaniaId, despertarDm } = await tirarDadoLibre(
+      id,
+      sala.data,
+      caras,
+      undefined,
+      cantidad,
+      suma,
+    );
     if (despertarDm)
       after(() =>
         procesarMesa(llmDelDm(), campaniaId).catch((e) => console.error("Falló la mesa del DM", e)),
