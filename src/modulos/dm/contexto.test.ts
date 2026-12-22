@@ -107,6 +107,7 @@ describe.skipIf(!process.env.DATABASE_URL)("contexto del DM (base real)", () => 
         "Ana (Humana, guerrero nivel 1): PV 12/12, CA 16, consciente",
         "  Ataques: Espada larga: +4, 1d8+2 cortante",
         "  Rasgos con usos: Segundo aliento 1/1",
+        "  Tiene puesto: Cota de malla",
         "  Lleva: Espada larga; Cota de malla",
       ].join("\n"),
     );
@@ -148,7 +149,9 @@ describe.skipIf(!process.env.DATABASE_URL)("contexto del DM (base real)", () => 
       values (${campania}, 'dm', ${pj!.id}, 'La gema late en tu bolsillo')`;
     const ctx = await armarContexto(crearLlmFalso([]).llm, campania);
     expect(ctx.estado).toContain("CA 16, consciente, con inspiración");
-    expect(ctx.estado).toContain("  Historia: Busca a su hermana perdida.");
+    expect(ctx.estado).toContain(
+      "  Historia (su pasado: no le da poderes ni objetos): Busca a su hermana perdida.",
+    );
     expect(ctx.estado).toContain("  Misiones personales: Encontrar a Ilse: La vieron en el faro");
     expect(ctx.estado).toContain("- Ana a vos: Me guardo la gema\n- Vos a Ana: La gema late en tu bolsillo");
     await db()`delete from mensaje where campania_id = ${campania} and destinatario_id is not null`;

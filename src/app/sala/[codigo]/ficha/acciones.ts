@@ -6,13 +6,14 @@ import { codigoSala, ErrorSala } from "@/modulos/campania";
 import { llmDelDm, procesarMesa, tomarPocion } from "@/modulos/dm";
 import { idJugador } from "@/modulos/db";
 import {
+  cambiarPuesto,
   ErrorImportacion,
   prepararConjuros,
   subirDeNivel,
   tirarDesdeHoja,
   type ResultadoTirada,
 } from "@/modulos/personajes";
-import { ATRIBUTOS, esHabilidad } from "@/modulos/reglas";
+import { ATRIBUTOS, esHabilidad, NOMBRE_CLASE, type Clase } from "@/modulos/reglas";
 
 const atributo = z.enum(ATRIBUTOS);
 const tirable = z.discriminatedUnion("tipo", [
@@ -42,10 +43,11 @@ export async function tirarAccion(
       undefined,
       conInspiracion === true,
     );
-    // El resultado ya le llegó al DM como mensaje: que lo responda.
-    after(() =>
-      procesarMesa(llmDelDm(), resultado.campaniaId).catch((e) => console.error("Falló la mesa del DM", e)),
-    );
+    // Si el DM la había pedido, que la responda; si no, la lee cuando vuelva a narrar.
+    if (resultado.despertarDm)
+      after(() =>
+        procesarMesa(llmDelDm(), resultado.campaniaId).catch((e) => console.error("Falló la mesa del DM", e)),
+      );
     return { ok: true, resultado };
   } catch (e) {
     if (e instanceof ErrorImportacion) return { ok: false, error: e.message };
@@ -71,7 +73,9 @@ export async function tomarPocionAccion(
   }
 }
 
+const clase = z.enum(Object.keys(NOMBRE_CLASE) as Clase[]);
 const eleccionNivel = z.object({
+  clase: clase.optional(),
   pv: z.enum(["promedio", "tirar"]),
   mejora: z
     .discriminatedUnion("tipo", [
@@ -105,18 +109,40 @@ export async function subirNivelAccion(
   }
 }
 
-/** Clérigo, druida o paladín cambia sus conjuros preparados. */
-export async function prepararAccion(
+/** Se pone o se saca la armadura y el escudo: la CA se calcula sola. */
+export async function ponerseAccion(
   codigo: string,
-  nombres: unknown,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+  puesto: unknown,
+): Promise<{ ok: true; ca: number } | { ok: false; error: string }> {
   const sala = codigoSala.safeParse(codigo);
-  const lista = z.array(z.string().max(60)).max(40).safeParse(nombres);
-  if (!sala.success || !lista.success) return { ok: false, error: "Esos conjuros no existen." };
+  const cosa = z.string().max(300).nullable();
+  const que = z.object({ armadura: cosa, escudo: cosa }).safeParse(puesto);
+  if (!sala.success || !que.success) return { ok: false, error: "Eso no se puede poner." };
   const id = await idJugador();
   if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
   try {
-    await prepararConjuros(id, sala.data, lista.data);
+    return { ok: true, ca: (await cambiarPuesto(id, sala.data, que.data)).ca };
+  } catch (e) {
+    if (e instanceof ErrorImportacion) return { ok: false, error: e.message };
+    throw e;
+  }
+}
+
+/** Clérigo, druida o paladín cambia sus conjuros preparados (con multiclase, los de esa clase). */
+export async function prepararAccion(
+  codigo: string,
+  nombres: unknown,
+  deClase: unknown,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const sala = codigoSala.safeParse(codigo);
+  const lista = z.array(z.string().max(60)).max(40).safeParse(nombres);
+  const cual = clase.safeParse(deClase);
+  if (!sala.success || !lista.success || !cual.success)
+    return { ok: false, error: "Esos conjuros no existen." };
+  const id = await idJugador();
+  if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
+  try {
+    await prepararConjuros(id, sala.data, lista.data, cual.data);
     return { ok: true };
   } catch (e) {
     if (e instanceof ErrorImportacion) return { ok: false, error: e.message };

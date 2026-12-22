@@ -68,6 +68,18 @@ export function tirar(expresion: string, rng: Rng, { critico = false } = {}): Ti
   return { total, dados, modificador: expr.modificador };
 }
 
+/** Lo menos y lo más que puede dar una expresión (con `critico`, el doble de dados). Nunca menos de 0. */
+export function rangoDeDados(expresion: string, critico = false): [number, number] {
+  const { grupos, modificador } = parsear(expresion);
+  const veces = critico ? 2 : 1;
+  const suma = (f: (g: Expresion["grupos"][number]) => number) =>
+    Math.max(
+      0,
+      grupos.reduce((n, g) => n + veces * f(g), modificador),
+    );
+  return [suma((g) => g.cantidad), suma((g) => g.cantidad * g.caras)];
+}
+
 /** Tira un d20 con modificador, aplicando ventaja o desventaja. */
 export function tirarD20(modificador: number, modo: Modo, rng: Rng): TiradaD20 {
   if (!Number.isInteger(modificador)) throw new ErrorReglas(`Modificador inválido: ${modificador}`);

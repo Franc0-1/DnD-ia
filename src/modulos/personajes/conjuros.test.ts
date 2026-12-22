@@ -1,10 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { buscarConjuro, CONJUROS, conjurosDe } from "./conjuros";
+import { DE_SUBCLASE } from "./permitido";
+import { QUE_HACE } from "./que-hacen";
 
 describe("catálogo de conjuros", () => {
   it("tiene los 361 del manual, cada uno con clase", () => {
     expect(CONJUROS).toHaveLength(361);
     expect(CONJUROS.filter((c) => c.clases.length === 0)).toEqual([]);
+  });
+
+  it("cada uno dice qué hace, y los de las subclases existen", () => {
+    expect(CONJUROS.filter((c) => !QUE_HACE.get(c.nombre)).map((c) => c.nombre)).toEqual([]);
+    expect(QUE_HACE.size).toBe(361);
+    const deSubclase = Object.values(DE_SUBCLASE).flat();
+    expect(deSubclase.filter((n) => buscarConjuro(n)?.nombre !== n)).toEqual([]);
   });
 
   it("busca en castellano o inglés, sin tildes, y filtra por clase y nivel", () => {

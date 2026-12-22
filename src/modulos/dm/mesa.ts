@@ -2,6 +2,7 @@ import "server-only";
 import { ErrorSala } from "@/modulos/campania";
 import { db } from "@/modulos/db";
 import type { Llm } from "@/modulos/ia";
+import { MINUTOS_SIN_JUGAR, PREFIJO_REACCION, turnoDeOtro, ultimaJugada } from "@/modulos/personajes";
 import { rngDelSistema, type Rng } from "@/modulos/reglas";
 import { resumirEscenas } from "./contexto";
 import { abrirSesionSiVolvieron, asegurarEscena } from "./sesiones";
@@ -13,12 +14,14 @@ const MAX_MENSAJE = 2000;
  * Deja el mensaje de un jugador en la mesa, sin procesar (turno_id null). Habla su personaje.
  * Devuelve la campaña, para llamar a procesarMesa después.
  * `secreto`: solo lo ven su jugador y el DM (destinatario = su propio personaje).
+ * En combate habla solo quien tiene el turno; `reaccion`: se mete con su reacción, si la tiene.
  */
 export async function enviarMensaje(
   perfilId: string,
   codigoSala: string,
   texto: string,
   secreto = false,
+  reaccion = false,
 ): Promise<string> {
   const contenido = texto.trim();
   if (!contenido || contenido.length > MAX_MENSAJE) {
@@ -36,9 +39,42 @@ export async function enviarMensaje(
   if (!p) throw new ErrorSala("Para hablarle al DM necesitás un personaje en esta sala.");
   if (p.estado !== "activa")
     throw new ErrorSala("Esta campaña está archivada: quien la creó la puede reactivar desde el inicio.");
+  const otro = await turnoDeOtro(p.campania_id, p.id);
+  if (otro && !(reaccion && otro.reaccion))
+    throw new ErrorSala(
+      `Es el turno de ${otro.de}: esperá el tuyo.${reaccion ? " No tenés una reacción para usar ahora." : ""}`,
+    );
   await db()`insert into mensaje (campania_id, autor_tipo, personaje_id, destinatario_id, contenido)
-    values (${p.campania_id}, 'jugador', ${p.id}, ${secreto ? p.id : null}, ${contenido})`;
+    values (${p.campania_id}, 'jugador', ${p.id}, ${secreto ? p.id : null}, ${(otro ? PREFIJO_REACCION : "") + contenido})`;
   return p.campania_id;
+}
+
+/**
+ * Para que un ausente no trabe la pelea: si hace rato que no pasa nada, cualquiera del grupo le pide al DM que
+ * pase el turno de quien lo tiene. Devuelve la campaña, para correr el DM.
+ */
+export async function saltearTurno(perfilId: string, codigoSala: string): Promise<string> {
+  return db().begin(async (tx) => {
+    // El candado sobre el combate: si dos lo piden a la vez, el segundo ve el aviso del primero.
+    const [t] = await tx`select co.campania_id, tp.nombre,
+        ${ultimaJugada(tx)}
+          > now() - make_interval(mins => ${MINUTOS_SIN_JUGAR}) as reciente,
+        exists (select 1 from turno where campania_id = co.campania_id and estado = 'en_curso') as pensando
+      from combate co
+      join campania c on c.id = co.campania_id and c.deleted_at is null and c.estado = 'activa'
+      join personaje p on p.campania_id = c.id and p.perfil_id = ${perfilId} and p.estado <> 'muerto'
+      join participante a on a.id = co.orden[co.turno_idx + 1]
+      join personaje tp on tp.id = a.personaje_id
+      where c.codigo_sala = ${codigoSala} and co.estado = 'activo' for update of co`;
+    if (!t) throw new ErrorSala("No hay ningún turno para saltear.");
+    if (t.reciente || t.pensando)
+      throw new ErrorSala(
+        `Todavía no: se puede saltear a ${t.nombre} cuando pasen ${MINUTOS_SIN_JUGAR} minutos sin que haga nada.`,
+      );
+    await tx`insert into mensaje (campania_id, autor_tipo, contenido) values (${t.campania_id}, 'sistema',
+      ${`${t.nombre} no contesta: el grupo pide saltear su turno. Esta ronda se queda en guardia.`})`;
+    return t.campania_id as string;
+  });
 }
 
 /**
@@ -82,9 +118,10 @@ export async function procesarMesa(
     // Un proceso que murió deja su turno sin latido: pasados 2 minutos se da por perdido y la mesa sigue.
     await sql`update turno set estado = 'fallido', error = 'Sin latido por más de 2 minutos'
       where campania_id = ${campaniaId} and estado = 'en_curso' and updated_at < now() - interval '2 minutes'`;
-    // Sin procesar: lo que dicen los jugadores y los avisos para el DM (el resultado de una votación).
+    // Sin procesar: lo que dicen los jugadores y los avisos para el DM (el resultado de una votación). Los dados que
+    // tiraron por las suyas no piden un turno: van con el próximo.
     const [pendiente] = await sql`select 1 from mensaje
-      where campania_id = ${campaniaId} and turno_id is null and autor_tipo <> 'dm' limit 1`;
+      where campania_id = ${campaniaId} and turno_id is null and autor_tipo <> 'dm' and not suelto limit 1`;
     if (!pendiente) return turnos;
     const [t] = await sql`insert into turno (campania_id) values (${campaniaId})
       on conflict (campania_id) where estado = 'en_curso' do nothing returning id`;
@@ -97,10 +134,12 @@ export async function procesarMesa(
       .catch((e) => console.error("No se pudo abrir la sesión", e));
 
     await new Promise((r) => setTimeout(r, o.ventanaMs ?? 3000));
-    const mensajes = await sql<{ nombre: string; contenido: string; secreto: boolean }[]>`
+    const mensajes = await sql<
+      { nombre: string; contenido: string; secreto: boolean; personaje_id: string | null }[]
+    >`
       with primero as (
         select destinatario_id from mensaje
-        where campania_id = ${campaniaId} and turno_id is null and autor_tipo <> 'dm'
+        where campania_id = ${campaniaId} and turno_id is null and autor_tipo <> 'dm' and not suelto
         order by created_at limit 1
       ), tomados as (
         -- Los públicos van juntos; los secretos de cada jugador, en su propio turno privado.
@@ -109,11 +148,24 @@ export async function procesarMesa(
           and destinatario_id is not distinct from (select destinatario_id from primero)
         returning personaje_id, contenido, created_at, destinatario_id
       )
-      select coalesce(p.nombre, 'Mesa') as nombre, tomados.contenido, tomados.destinatario_id is not null as secreto
+      select coalesce(p.nombre, 'Mesa') as nombre, tomados.contenido, tomados.personaje_id,
+        tomados.destinatario_id is not null as secreto
       from tomados left join personaje p on p.id = tomados.personaje_id
       order by tomados.created_at`;
+    // Mandado en su turno, pero le llega al DM cuando ya le toca a otro: se marca para que no lo resuelva.
+    const tarde = new Set<string>();
+    for (const id of new Set(mensajes.map((m) => m.personaje_id)))
+      if (id && (await turnoDeOtro(campaniaId, id))) tarde.add(id);
     const pedido = mensajes
-      .map((m) => `${m.nombre}${m.secreto ? " (en secreto, solo a vos)" : ""}: ${m.contenido}`)
+      .map((m) => {
+        const aparte =
+          m.personaje_id && tarde.has(m.personaje_id) && !/^(Tiré |Con mi reacción: )/.test(m.contenido)
+            ? " (fuera de su turno: no lo resuelvas)"
+            : "";
+        // En una sola línea: con un salto, un jugador podría hacerse pasar por otro o por una tirada.
+        const texto = m.contenido.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " / ");
+        return `${m.nombre}${m.secreto ? " (en secreto, solo a vos)" : ""}${aparte}: ${texto}`;
+      })
       .join("\n");
     await sql`update turno set mensajes_ia = ${sql.json([{ role: "user", content: pedido }])}, updated_at = now()
       where id = ${t.id}`;

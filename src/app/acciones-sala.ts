@@ -16,6 +16,7 @@ import {
 import { entrarComoJugador, idJugador } from "@/modulos/db";
 import { revalidatePath } from "next/cache";
 import { expulsarJugador, llmDelDm, prepararMundo, procesarMesa } from "@/modulos/dm";
+import { decidirRaro } from "@/modulos/personajes";
 
 export type EstadoFormulario = { error: string } | null;
 
@@ -81,6 +82,29 @@ export async function gestionarCampaniaAccion(codigo: unknown, accion: unknown):
   }
   revalidatePath("/");
   revalidatePath(`/sala/${sala.data}`);
+  return null;
+}
+
+/** Quien creó la sala decide qué pasa con algo de un personaje que no sale del Manual. */
+export async function decidirRaroAccion(
+  codigo: unknown,
+  personajeId: unknown,
+  raro: unknown,
+  queda: unknown,
+): Promise<EstadoFormulario> {
+  const datos = z
+    .tuple([codigoSala, z.uuid(), z.string().max(1000), z.boolean()])
+    .safeParse([codigo, personajeId, raro, queda]);
+  if (!datos.success) return { error: "No se pudo guardar la decisión." };
+  const id = await idJugador();
+  if (!id) return { error: "Tu sesión se cerró: volvé a entrar." };
+  try {
+    await decidirRaro(id, ...datos.data);
+  } catch (e) {
+    if (e instanceof ErrorSala) return { error: e.message };
+    throw e;
+  }
+  revalidatePath(`/sala/${datos.data[0]}`);
   return null;
 }
 

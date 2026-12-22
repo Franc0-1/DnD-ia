@@ -1,9 +1,12 @@
 import {
   ATRIBUTOS,
-  bonoAtaque,
   bonoCompetencia,
   calcularFicha,
-  claseArmadura,
+  armaduraEn,
+  caDe,
+  esEscudo,
+  nombreArmadura,
+  type Puesto,
   dadoDeGolpe,
   HABILIDADES,
   modificador,
@@ -13,8 +16,28 @@ import {
   reconocerClase,
   type Atributo,
   type Ficha,
+  leerLineaDeAtaque,
+  CLASES_INICIALES,
+  enClase,
+  xpParaNivel,
   type Habilidad,
+  clasesDe,
+  type ConClases,
+  type OtraClase,
 } from "@/modulos/reglas";
+import { buscarConjuro } from "./conjuros";
+import {
+  ataqueDelManual,
+  esPoderInventado,
+  esRazaDelManual,
+  motivoProhibido,
+  pareceAtaque,
+  puedeSaber,
+  topeDeConjuros,
+  topeDeHabilidades,
+  topeDeOro,
+} from "./permitido";
+import { anotarConjuro, nombreDeConjuro } from "./nivel";
 import { ErrorImportacion, type CamposPdf } from "./pdf";
 
 // Nombres de campo de la hoja oficial rellenable de 5e (la que usan D&D Beyond y sus traducciones).
@@ -68,7 +91,10 @@ export interface Borrador {
   nombre: string;
   raza: string;
   clase: string;
+  /** El total, con multiclase. */
   nivel: number;
+  /** Las que suma a `clase` ("Guerrero 3 / Mago 2"). */
+  otrasClases?: OtraClase[];
   xp: number;
   trasfondo: string;
   alineamiento: string;
@@ -77,6 +103,8 @@ export interface Borrador {
   pvActual: number;
   pvTemp: number;
   ca: number;
+  /** La armadura y el escudo que lleva puestos, como figuran en su equipo. Sin el dato, se deduce de la CA. */
+  puesto?: Puesto;
   velocidad: number;
   /** Con el formato de la columna `personaje.competencias` (salvacion:, habilidad:, pericia:). */
   competencias: string[];
@@ -106,6 +134,14 @@ const lineas = (texto: string | undefined) =>
     .map((l) => l.trim())
     .filter(Boolean);
 
+/** Con multiclase, un conjuro que no es de la lista de la primera clase se anota con la suya: "Escudo (mago)". */
+function deSuClase(p: ConClases, conjuro: string) {
+  const c = buscarConjuro(nombreDeConjuro(conjuro));
+  const lanzan = clasesDe(p).flatMap((x) => x.id ?? []);
+  const suya = c && !c.clases.includes(lanzan[0]!) && lanzan.find((x) => c.clases.includes(x));
+  return suya ? anotarConjuro(p, suya, c.nombre, c.nivel === 0 ? "truco" : undefined) : conjuro;
+}
+
 /** Arma el borrador del personaje a partir de los campos del PDF y anota cada número que no cuadra. */
 export function importarHoja({ textos: t, marcados }: CamposPdf): Importacion {
   const avisos: Aviso[] = [];
@@ -129,21 +165,46 @@ export function importarHoja({ textos: t, marcados }: CamposPdf): Importacion {
   const faltan: string[] = [];
   const nombre = t.CharacterName ?? "";
   if (!nombre) faltan.push("nombre");
-  const claseNivel = (t.ClassLevel ?? "").match(/^(.*?)\s*(?:lvl|nivel|niv\.?|level)?\s*(\d+)\s*$/i);
-  const clase = claseNivel?.[1]?.trim() ?? "";
-  const nivel = Number(claseNivel?.[2]);
-  if (!clase || !Number.isInteger(nivel) || nivel < 1 || nivel > 20)
-    faltan.push("clase y nivel (ej.: Guerrero 1)");
-  if (clase.includes("/")) faltan.push("una sola clase (todavía no hay multiclase)");
+  // Con multiclase, "Guerrero 3 / Mago 2": la primera es con la que empezó.
+  const partes = (t.ClassLevel ?? "").split(/[/,+]/).map((parte) => {
+    const m = parte.trim().match(/^(.*?)\s*(?:lvl|nivel|niv\.?|level)?\s*(\d+)\s*$/i);
+    return { clase: m?.[1]?.trim() ?? "", nivel: Number(m?.[2]) };
+  });
+  const clase = partes[0]!.clase;
+  const nivel = partes.reduce((n, p) => n + p.nivel, 0);
+  if (partes.some((p) => !p.clase || !(p.nivel >= 1)) || nivel > 20)
+    faltan.push("clase y nivel (ej.: Guerrero 1, o Guerrero 3 / Mago 2)");
+  const ids = partes.map((p) => reconocerClase(p.clase));
+  if (partes.length > 1 && (ids.includes(null) || new Set(ids).size < ids.length))
+    faltan.push("clases del manual, sin repetir (ej.: Guerrero 3 / Mago 2)");
+  const otrasClases: OtraClase[] = partes
+    .slice(1)
+    .map((p, i) => ({ clase: ids[i + 1]!, subclase: null, nivel: p.nivel }));
   const atributos = {} as Record<Atributo, number>;
   for (const a of ATRIBUTOS) {
     const v = numero(t[`${ATRIBUTO_PDF[a]}score`]);
     if (v === null || v < 1 || v > 30) faltan.push(NOMBRE_ATRIBUTO[a]);
     else atributos[a] = v;
   }
+  if (clase && !ids[0]) faltan.push(`una clase del manual ("${clase}" no es ninguna)`);
   if (faltan.length > 0) {
     throw new ErrorImportacion(`A la hoja le falta o tiene mal: ${faltan.join(", ")}.`);
   }
+  const claseSrd = ids[0]!;
+  const quien = { clase, subclase: null, nivel, otras_clases: otrasClases };
+  // Nadie pasa de 20 (el bárbaro de nivel 20 llega a 24), y ni la mejor suerte con los dados da todo tan alto.
+  const topeAtributo = enClase(quien, "barbaro").nivel >= 20 ? 24 : 20;
+  const altos = ATRIBUTOS.filter((a) => atributos[a] > topeAtributo);
+  if (altos.length)
+    throw new ErrorImportacion(
+      `Ningún atributo puede pasar de ${topeAtributo}: revisá ${altos.map((a) => NOMBRE_ATRIBUTO[a]).join(", ")}.`,
+    );
+  const suma = ATRIBUTOS.reduce((n, a) => n + atributos[a], 0);
+  const topeSuma = 90 + 2 * Math.floor(nivel / 4);
+  if (suma > topeSuma)
+    throw new ErrorImportacion(
+      `Tus atributos suman ${suma} y en el nivel ${nivel} no pueden pasar de ${topeSuma}: revisalos con tu grupo.`,
+    );
 
   const prof = bonoCompetencia(nivel);
   const ficha: Ficha = {
@@ -154,10 +215,32 @@ export function importarHoja({ textos: t, marcados }: CamposPdf): Importacion {
       marcados.has(HABILIDAD_PDF[h][1]),
     ),
   };
-  // La hoja no tiene casilla de pericia: si el total es competencia doble, es pericia.
-  ficha.pericias = ficha.habilidadesCompetentes.filter(
-    (h) => numero(t[HABILIDAD_PDF[h][0]]) === modificador(atributos[HABILIDADES[h]]) + 2 * prof,
-  );
+  // Las salvaciones las da la clase con la que empezó; desde el nivel 4 una dote puede sumar otra, y el monje de
+  // nivel 14 las tiene todas.
+  const salvaciones = CLASES_INICIALES[claseSrd].salvaciones;
+  const deMas = ficha.salvacionesCompetentes.filter((a) => !salvaciones.includes(a));
+  if (enClase(quien, "monje").nivel < 14 && deMas.length > (nivel >= 4 ? 1 : 0)) {
+    avisar(
+      "Salvaciones",
+      ficha.salvacionesCompetentes.map((a) => NOMBRE_ATRIBUTO[a]).join(", "),
+      salvaciones.map((a) => NOMBRE_ATRIBUTO[a]).join(" y "),
+      `Son las dos en las que es competente un ${claseSrd}.`,
+    );
+    ficha.salvacionesCompetentes = [...salvaciones];
+  }
+  const topeHabilidades = topeDeHabilidades(quien);
+  if (ficha.habilidadesCompetentes.length > topeHabilidades)
+    throw new ErrorImportacion(
+      `Marcaste ${ficha.habilidadesCompetentes.length} habilidades con competencia y a tu personaje le tocan como mucho ${topeHabilidades}: desmarcá algunas en el PDF.`,
+    );
+  // La hoja no tiene casilla de pericia: si el total es competencia doble y su clase la da, es pericia.
+  const topePericias =
+    (enClase(quien, "picaro").nivel >= 6 ? 4 : enClase(quien, "picaro").nivel ? 2 : 0) +
+    (enClase(quien, "bardo").nivel >= 10 ? 4 : enClase(quien, "bardo").nivel >= 3 ? 2 : 0) +
+    (enClase(quien, "clerigo").nivel ? 2 : 0);
+  ficha.pericias = ficha.habilidadesCompetentes
+    .filter((h) => numero(t[HABILIDAD_PDF[h][0]]) === modificador(atributos[HABILIDADES[h]]) + 2 * prof)
+    .slice(0, topePericias);
   const calc = calcularFicha(ficha);
 
   comparar("ProfBonus", "Bono de competencia", calc.bonoCompetencia);
@@ -173,30 +256,26 @@ export function importarHoja({ textos: t, marcados }: CamposPdf): Importacion {
 
   // Puntos de golpe: en nivel 1 son fijos; después pueden haberse tirado, así que solo se revisa el rango posible.
   const modCon = calc.modificadores.con;
-  const claseSrd = reconocerClase(clase);
   let pvMax = numero(t.HPMax);
-  if (claseSrd) {
-    const caras = dadoDeGolpe(claseSrd);
-    const minimo = Math.max(1, caras + modCon) + (nivel - 1) * Math.max(1, 1 + modCon);
-    const maximo = Math.max(1, caras + modCon) + (nivel - 1) * Math.max(1, caras + modCon);
-    const promedio = Math.max(1, caras + modCon) + (nivel - 1) * Math.max(1, caras / 2 + 1 + modCon);
-    if (pvMax === null || pvMax < minimo || pvMax > maximo) {
-      const rango = minimo === maximo ? String(minimo) : `entre ${minimo} y ${maximo}`;
-      avisar(
-        "PV máximos",
-        String(pvMax ?? "vacío"),
-        String(promedio),
-        `Con tu clase y Constitución tienen que ser ${rango}.`,
-      );
-      pvMax = promedio;
-    }
-  } else {
-    avisar(
-      "Clase",
-      clase,
-      "—",
-      `No reconozco la clase "${clase}": los PV y el dado de golpe no se pudieron revisar.`,
+  const caras = dadoDeGolpe(claseSrd);
+  // El nivel 1 es el máximo del dado de la primera clase; cada uno de los demás, el dado de la suya.
+  const pvCon = (porNivel: (caras: number) => number) =>
+    partes.reduce(
+      (n, p, i) => n + (p.nivel - (i === 0 ? 1 : 0)) * Math.max(1, porNivel(dadoDeGolpe(p.clase)) + modCon),
+      Math.max(1, caras + modCon),
     );
+  const minimo = pvCon(() => 1);
+  const maximo = pvCon((d) => d);
+  const promedio = pvCon((d) => d / 2 + 1);
+  if (pvMax === null || pvMax < minimo || pvMax > maximo) {
+    const rango = minimo === maximo ? String(minimo) : `entre ${minimo} y ${maximo}`;
+    avisar(
+      "PV máximos",
+      String(pvMax ?? "vacío"),
+      String(promedio),
+      `Con tu clase y Constitución tienen que ser ${rango}.`,
+    );
+    pvMax = promedio;
   }
   if (pvMax === null || pvMax < 1) throw new ErrorImportacion("A la hoja le faltan los PV máximos.");
 
@@ -205,90 +284,172 @@ export function importarHoja({ textos: t, marcados }: CamposPdf): Importacion {
   const armadura = reconocerArmadura(textoArmadura);
   const escudo = marcados.has("shieldyes") || /escudo|shield/i.test(textoArmadura);
   const caHoja = numero(t.AC) ?? numero(t.ACworn);
-  let ca = caHoja;
-  if (textoArmadura && !armadura) {
+  // Una armadura que no es del manual no protege: cuenta como si no llevara.
+  if (textoArmadura && !armadura && !/escudo|shield|ningun|sin armadura|ropa|t[uú]nica/i.test(textoArmadura))
     avisar(
       "Armadura",
       textoArmadura,
-      "—",
-      `No reconozco la armadura "${textoArmadura}": revisá la CA a mano.`,
+      "sin armadura",
+      `"${textoArmadura}" no es una armadura del manual: tu CA se cuenta sin ella.`,
     );
-  } else if (!(armadura === null && (claseSrd === "barbaro" || claseSrd === "monje"))) {
-    // shortcut: bárbaros y monjes sin armadura usan Defensa sin armadura; se agrega con los rasgos de clase.
-    const caCalculada = claseArmadura({ armadura, modDes: calc.modificadores.des, escudo });
-    if (caHoja !== caCalculada) {
-      const detalle = armadura ? `${textoArmadura}${escudo ? " con escudo" : ""}` : "sin armadura";
-      avisar(
-        "Clase de armadura",
-        String(caHoja ?? "vacía"),
-        String(caCalculada),
-        `${detalle} y tu Destreza dan ${caCalculada}.`,
-      );
-    }
-    ca = caCalculada;
-  }
-  if (ca === null) throw new ErrorImportacion("A la hoja le falta la clase de armadura (CA).");
+  const raza = t.Race ?? "";
+  const razaValida = numero(raza) === null && esRazaDelManual(raza);
+  if (!razaValida)
+    avisar(
+      "Raza",
+      raza || "vacía",
+      "—",
+      raza && numero(raza) === null
+        ? `"${raza}" no es una raza del manual: contale al DM cuál es la tuya.`
+        : "No entendí la raza: completala a mano.",
+    );
 
-  // Ataques: se guardan como texto para el DM y, si el bono no cuadra, se avisa.
+  const rasgos = [...new Set([...lineas(t.FeaturesTraits), ...lineas(t.ProfsLangs)])].filter((r) => {
+    if (!esPoderInventado(r)) return true;
+    avisar(`Rasgo: ${r}`, r, "no se guarda", "Es un poder que no existe en las reglas.");
+    return false;
+  });
+  const deQuien = { ...quien, atributos, rasgos, raza };
+
+  // Lo que lleva puesto queda también en su equipo: si lo vende o lo pierde, la CA cambia sola.
+  const suArmadura =
+    armadura && (armaduraEn(textoArmadura) ? textoArmadura.trim() : nombreArmadura(armadura));
+  const puesto: Puesto = { armadura: suArmadura, escudo: escudo ? "Escudo" : null };
+  const ca = caDe(deQuien, puesto);
+  if (caHoja !== ca) {
+    const detalle = armadura ? `${textoArmadura}${escudo ? " con escudo" : ""}` : "sin armadura";
+    avisar("Clase de armadura", String(caHoja ?? "vacía"), String(ca), `${detalle} y tu Destreza dan ${ca}.`);
+  }
+
+  // Ataques: las armas del manual, con el dado, el atributo y la competencia que les tocan. Lo demás no se guarda.
   const ataques: string[] = [];
-  for (const n of [1, 2, 3]) {
-    const arma = t[`Attack${n}`] ?? "";
-    if (!arma) continue;
-    const detalle = [t[`AtkBonus${n}`], t[`Damage${n}`]].filter(Boolean).join(", ");
-    ataques.push(detalle ? `${arma}: ${detalle}` : arma);
-    const opciones = { fue: bonoAtaque(ficha, "fue"), des: bonoAtaque(ficha, "des") };
-    const bono = numero(t[`AtkBonus${n}`]);
-    const usa = (Object.keys(opciones) as ("fue" | "des")[]).filter((a) => opciones[a] === bono);
-    if (bono !== null && usa.length === 0) {
+  const revisarAtaque = (arma: string, bonoTexto: string, danioTexto: string) => {
+    const r = ataqueDelManual(arma, danioTexto, deQuien);
+    const enHoja = [bonoTexto, danioTexto].filter(Boolean).join(", ") || "sin números";
+    if (!r)
+      return avisar(
+        `Ataque: ${arma}`,
+        enHoja,
+        "no se guarda",
+        buscarConjuro(nombreDeConjuro(arma))
+          ? "Es un conjuro: va en tu lista de conjuros, no en los ataques."
+          : "No es un arma del manual. Si es algo especial, conseguilo jugando.",
+      );
+    if (numero(bonoTexto) !== r.bono || motivoProhibido(arma))
       avisar(
         `Ataque: ${arma}`,
-        conSigno(bono),
-        opciones.fue === opciones.des
-          ? conSigno(opciones.fue)
-          : `${conSigno(opciones.fue)} (Fuerza) o ${conSigno(opciones.des)} (Destreza)`,
-        "No coincide con tu atributo más competencia. Si tenés un estilo de combate como Arquería (+2 a distancia), puede estar bien.",
+        bonoTexto || "vacío",
+        conSigno(r.bono),
+        "Al dado se le suma tu atributo más la competencia (y el estilo de combate, si lo tenés).",
       );
-    }
-    const danio = (t[`Damage${n}`] ?? "").replace(/\s+/g, "").match(/\d*d\d+([+-]\d+)?/i);
-    if (danio) {
-      const mod = Number(danio[1] ?? 0);
-      const validos = (usa.length > 0 ? usa : (["fue", "des"] as const)).map((a) => calc.modificadores[a]);
-      if (!validos.includes(mod)) {
-        avisar(
-          `Daño: ${arma}`,
-          danio[0],
-          [...new Set(validos)].map(conSigno).join(" o "),
-          "Al daño se le suma el mismo atributo que al ataque. Si tenés el estilo Duelo (+2), puede estar bien.",
-        );
-      }
-    }
+    const danio = danioTexto.replace(/\s+/g, "").match(/^\d*d?\d+([+-]\d+)?/i)?.[0];
+    if (danio !== r.danio)
+      avisar(
+        `Daño: ${arma}`,
+        danioTexto || "vacío",
+        r.danio,
+        "Es el dado de esa arma en el manual más el atributo con el que pega.",
+      );
+    ataques.push(r.linea);
+  };
+  for (const n of [1, 2, 3])
+    if (t[`Attack${n}`]) revisarAtaque(t[`Attack${n}`]!, t[`AtkBonus${n}`] ?? "", t[`Damage${n}`] ?? "");
+  for (const l of lineas(t.AttacksSpellsMisc)) {
+    const a = leerLineaDeAtaque(l);
+    if (a) revisarAtaque(a.nombre, conSigno(a.bono), a.danio);
+    // Una nota ("Ataque furtivo 1d6") se guarda tal cual solo si no es un ataque con dados propios.
+    else if (!pareceAtaque(l) && !esPoderInventado(l)) ataques.push(l);
+    else avisar(`Ataque: ${l}`, l, "no se guarda", "No es un arma del manual con sus números.");
   }
 
-  const xp = numero(t.ExperiencePoints) ?? 0;
-  if (xp > 0 && nivelPorXp(Math.max(0, xp)) !== nivel) {
-    avisar(
-      "Experiencia",
-      String(xp),
-      `nivel ${nivelPorXp(Math.max(0, xp))}`,
-      `Con ${xp} XP corresponde otro nivel que ${nivel}.`,
-    );
+  // Conjuros: del manual, de su clase (o su raza) y que ya pueda lanzar en su nivel.
+  const conjuros: string[] = [];
+  const anotados = Object.keys(t)
+    // La hoja numera un campo por conjuro ("Spells1014", "Spells 3"…); se juntan los que tienen algo.
+    .filter((k) => /^spells? ?\d+$/i.test(k))
+    .flatMap((k) => lineas(t[k]))
+    .flatMap((l) => (buscarConjuro(nombreDeConjuro(l)) ? [l] : l.split(/[,;]/).map((x) => x.trim())))
+    .filter(Boolean);
+  for (const x of new Set(anotados)) {
+    const c = buscarConjuro(nombreDeConjuro(x));
+    if (c && puedeSaber(deQuien, c)) conjuros.push(deSuClase(quien, x));
+    else
+      avisar(
+        `Conjuro: ${x}`,
+        x,
+        "no se guarda",
+        c
+          ? `${c.nombre} (${c.nivel === 0 ? "truco" : `nivel ${c.nivel}`}) no lo puede saber ${clase} de nivel ${nivel}.`
+          : "No está en el Manual del Jugador.",
+      );
   }
-  const raza = t.Race ?? "";
-  if (!raza || numero(raza) !== null)
-    avisar("Raza", raza || "vacía", "—", "No entendí la raza: completala a mano.");
+  const tope = topeDeConjuros(quien, calc.modificadores);
+  const trucos = conjuros.filter((x) => buscarConjuro(nombreDeConjuro(x))!.nivel === 0).length;
+  if (trucos > tope.trucos || conjuros.length - trucos > tope.conjuros)
+    throw new ErrorImportacion(
+      `Anotaste ${trucos} trucos y ${conjuros.length - trucos} conjuros, y a tu personaje le tocan como mucho ${tope.trucos} y ${tope.conjuros}: sacá los que sobran del PDF.`,
+    );
+
+  const equipo = lineas(t.Equipment).filter((x) => {
+    const motivo = motivoProhibido(x);
+    if (motivo) avisar(`Equipo: ${x}`, x, "no se guarda", `No podés empezar con eso: ${motivo}.`);
+    return !motivo;
+  });
+  // La que ya figura en su equipo no se repite.
+  puesto.armadura = armadura && (equipo.find((x) => armaduraEn(x) === armadura) ?? puesto.armadura);
+  puesto.escudo = escudo ? (equipo.find(esEscudo) ?? puesto.escudo) : null;
+  for (const x of [puesto.armadura, puesto.escudo]) if (x && !equipo.includes(x)) equipo.push(x);
+
+  let xp = Math.max(0, numero(t.ExperiencePoints) ?? 0);
+  if (nivelPorXp(xp) !== nivel) {
+    if (xp > 0)
+      avisar(
+        "Experiencia",
+        String(xp),
+        String(xpParaNivel(nivel)),
+        `Con ${xp} XP corresponde el nivel ${nivelPorXp(xp)}, no el ${nivel}.`,
+      );
+    xp = xpParaNivel(nivel);
+  }
 
   const monedas = {} as Borrador["monedas"];
   for (const [clave, campo] of Object.entries(MONEDAS) as [keyof typeof MONEDAS, string][]) {
     monedas[clave] = Math.max(0, numero(t[campo]) ?? 0);
   }
+  const enOro =
+    monedas.cobre / 100 + monedas.plata / 10 + monedas.electro / 2 + monedas.oro + monedas.platino * 10;
+  const topeOro = topeDeOro(nivel);
+  if (enOro > topeOro) {
+    avisar(
+      "Monedas",
+      `${Math.round(enOro)} de oro`,
+      `${topeOro} de oro`,
+      `Es lo más que puede tener al empezar un personaje de nivel ${nivel}: el resto se gana jugando.`,
+    );
+    Object.assign(monedas, { cobre: 0, plata: 0, electro: 0, oro: topeOro, platino: 0 });
+  }
+
+  // La raza más veloz anda a 35 pies; el monje y el bárbaro ganan velocidad con los niveles.
+  const nivelMonje = enClase(quien, "monje").nivel;
+  const topeVelocidad =
+    35 +
+    (nivelMonje >= 2 ? 10 + 5 * Math.floor((nivelMonje - 2) / 4) : 0) +
+    (enClase(quien, "barbaro").nivel >= 5 ? 10 : 0) +
+    (nivel >= 4 ? 10 : 0);
+  let velocidad = numero(t.Speed) ?? 30;
+  if (velocidad < 5 || velocidad > topeVelocidad) {
+    avisar("Velocidad", String(velocidad), "30", `En tu nivel no puede pasar de ${topeVelocidad} pies.`);
+    velocidad = 30;
+  }
 
   return {
     borrador: {
       nombre,
-      raza: numero(raza) === null ? raza : "",
-      clase: claseSrd ?? clase,
+      raza: razaValida ? raza : "",
+      clase: claseSrd,
       nivel,
-      xp: Math.max(0, xp),
+      ...(otrasClases.length && { otrasClases }),
+      xp,
       trasfondo: t.Background ?? "",
       alineamiento: t.Alignment ?? "",
       atributos,
@@ -296,19 +457,17 @@ export function importarHoja({ textos: t, marcados }: CamposPdf): Importacion {
       pvActual: Math.min(pvMax, Math.max(0, numero(t.CurrentHP) ?? pvMax)),
       pvTemp: Math.max(0, numero(t.TempHP) ?? 0),
       ca,
-      velocidad: numero(t.Speed) ?? 30,
+      puesto,
+      velocidad,
       competencias: [
         ...ficha.salvacionesCompetentes.map((a) => `salvacion:${a}`),
         ...ficha.habilidadesCompetentes.map((h) => `habilidad:${h}`),
         ...ficha.pericias.map((h) => `pericia:${h}`),
       ],
-      rasgos: [...new Set([...lineas(t.FeaturesTraits), ...lineas(t.ProfsLangs)])],
-      equipo: lineas(t.Equipment),
-      ataques: [...ataques, ...lineas(t.AttacksSpellsMisc)],
-      // La hoja numera un campo por conjuro ("Spells1014", "Spells 3"…); se juntan los que tienen algo.
-      conjuros: Object.keys(t)
-        .filter((k) => /^spells? ?\d+$/i.test(k))
-        .flatMap((k) => lineas(t[k])),
+      rasgos,
+      equipo,
+      ataques,
+      conjuros,
       monedas,
       historia: t.Backstory ?? "",
       inspiracion: marcados.has("InspYes"),

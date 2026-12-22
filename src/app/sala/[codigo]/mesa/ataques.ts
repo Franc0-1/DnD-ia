@@ -1,17 +1,4 @@
-/** Alcance en pies de las armas a distancia del SRD 5.1 (normal/máximo). */
-const DISTANCIA: [string, string][] = [
-  ["arco corto", "80/320"],
-  ["arco largo", "150/600"],
-  ["ballesta de mano", "30/120"],
-  ["ballesta ligera", "80/320"],
-  ["ballesta pesada", "100/400"],
-  ["honda", "30/120"],
-  ["dardo", "20/60"],
-  ["cerbatana", "25/100"],
-  ["red", "5/15"],
-];
-/** Las armas cuerpo a cuerpo con alcance de 10 pies. */
-const LARGAS = ["alabarda", "guja", "pica", "látigo", "lanza de caballería"];
+import { leerLineaDeAtaque, queHaceArma, rangoDeDados, reconocerArma } from "@/modulos/reglas";
 
 export interface Ataque {
   nombre: string;
@@ -19,6 +6,8 @@ export interface Ataque {
   ataque: string;
   danio: string;
   alcance: string;
+  /** Cómo se usa y cuánto daño hace, para quien no conoce las reglas. */
+  queHace: string;
 }
 
 /**
@@ -26,16 +15,18 @@ export interface Ataque {
  * Si no tiene esa forma (las hojas importadas traen cualquier texto), null: se muestra tal cual.
  */
 export function leerAtaque(linea: string): Ataque | null {
-  const m = /^(.+?):\s*([+-]\d+),\s*(.+)$/.exec(linea.trim());
-  if (!m) return null;
-  const nombre = m[1]!.trim();
-  const clave = nombre.toLowerCase();
-  const lejos = DISTANCIA.find(([arma]) => clave.includes(arma));
+  const a = leerLineaDeAtaque(linea);
+  if (!a) return null;
+  const arma = reconocerArma(a.nombre);
+  const [min, max] = rangoDeDados(a.danio);
   return {
-    nombre,
-    tipo: lejos ? "Distancia" : "Cuerpo a cuerpo",
-    ataque: m[2]!,
-    danio: m[3]!.trim(),
-    alcance: lejos ? `${lejos[1]} pies` : LARGAS.some((a) => clave.includes(a)) ? "10 pies" : "5 pies",
+    nombre: a.nombre,
+    tipo: arma?.largo ? "Distancia" : "Cuerpo a cuerpo",
+    ataque: a.bono >= 0 ? `+${a.bono}` : `${a.bono}`,
+    danio: `${a.danio} ${a.tipo}`.trim(),
+    alcance: arma?.largo ? `${arma.alcance}/${arma.largo} pies` : `${arma?.alcance ?? 5} pies`,
+    queHace: `${min === max ? `Hace ${min} de daño.` : `Hace de ${min} a ${max} de daño.`} ${
+      arma ? queHaceArma(arma) : "Pega de cerca: tenés que estar al lado del enemigo."
+    }`,
   };
 }

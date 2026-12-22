@@ -29,7 +29,7 @@ async function Contenido({ params }: { params: Promise<{ codigo: string }> }) {
   return (
     <>
       <header className="flex flex-col gap-2">
-        <Link href={`/sala/${sala.codigo}`} className="text-tinta-suave underline">
+        <Link href={`/sala/${sala.codigo}`} className="flex min-h-11 items-center text-tinta-suave underline">
           ← Volver a {sala.nombre}
         </Link>
         <h1 className="font-titulo text-4xl font-bold text-lacre">Tu personaje</h1>

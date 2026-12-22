@@ -4,26 +4,31 @@ import {
   cdDe,
   COSTO_ESPACIO,
   curar,
+  deEsteTurno,
   dadoArtesMarciales,
   dadoInspiracionBardica,
   distanciaPies,
   espaciosDe,
-  esSubclaseSrd,
   limiteFormaSalvaje,
   METAMAGIA,
   modificador,
-  reconocerClase,
   recursosDe,
   tirarD20,
   topeRecuperacion,
   vdDestruirMuertos,
   type IdRecurso,
+  devolverEspacio,
+  enClase,
+  gastarEspacio,
+  type Clase,
 } from "@/modulos/reglas";
 import {
   activo,
+  anotarEnElTurno,
   buscar,
   claveTurno,
   combateActivo,
+  verTurno,
   daniar,
   enPie,
   esEnemigo,
@@ -80,6 +85,17 @@ const ACCIONES = [
   "suerte_del_oscuro",
 ] as const;
 type Accion = (typeof ACCIONES)[number];
+
+/** Lo que se usa cuando pasa algo (una tirada, un golpe), no en el turno propio. */
+const FUERA_DE_TURNO: Accion[] = [
+  "terminar_furia",
+  "terminar_forma",
+  "indomable",
+  "palabras_cortantes",
+  "golpe_aturdidor",
+  "golpe_de_suerte",
+  "suerte_del_oscuro",
+];
 
 /** Qué recurso gasta cada acción (las que no gastan nada, no están). */
 const RECURSO: Partial<Record<Accion, IdRecurso>> = {
@@ -204,7 +220,8 @@ export const HERRAMIENTAS_RASGOS = [
     async (c, e) => {
       const p = await personaje(c, e.personaje);
       const q = quienDe(p);
-      const clase = reconocerClase(p.clase);
+      const en = (k: Clase) => enClase(q, k);
+      if (!FUERA_DE_TURNO.includes(e.rasgo)) await verTurno(c, p, `usar ${e.rasgo.replaceAll("_", " ")}`);
       const ef: Efectos = { ...efectosDe(p) };
       const recursos = recursosDe(q, p.recursos);
       const gastados: Record<string, number> = { ...p.recursos };
@@ -215,8 +232,7 @@ export const HERRAMIENTAS_RASGOS = [
       const no: (por: string) => never = (por) => {
         throw new ErrorHerramienta(`${p.nombre} no puede usar ${e.rasgo.replaceAll("_", " ")}: ${por}.`);
       };
-      const sub = (k: Parameters<typeof esSubclaseSrd>[0]) => clase === k && esSubclaseSrd(k, p.subclase);
-
+      const sub = (k: Clase) => en(k).srd;
       switch (e.rasgo) {
         case "furia": {
           if (ef.furia) no("ya está en furia");
@@ -241,32 +257,36 @@ export const HERRAMIENTAS_RASGOS = [
           await pedirTirada(c, p.id, {
             tipo: "dado",
             motivo: "Segundo aliento",
-            dados: `1d10+${p.nivel}`,
+            dados: `1d10+${en("guerrero").nivel}`,
             cura: p.id,
           });
           r.pendiente = "Lo tira el jugador desde su panel: se cura lo que sale.";
           texto = `${p.nombre} recupera el aliento`;
           break;
-        case "oleada_de_accion":
+        case "oleada_de_accion": {
+          const co = await combateActivo(c);
+          if (co) ef.este_turno = { ...deEsteTurno(ef.este_turno, claveTurno(co)), oleada: true };
           r.efecto = "Tiene una acción más en este turno.";
           texto = `${p.nombre} saca fuerzas de donde no tiene: una acción más`;
           break;
+        }
         case "indomable":
           r.efecto = "Repite la salvación que falló: pedísela de nuevo con pedir_tirada y vale la nueva.";
           texto = `${p.nombre} se niega a ceder`;
           break;
         case "inspiracion_bardica": {
           const o = await personaje(c, e.objetivo ?? no("falta el objetivo"));
-          if (o.id === p.id && !(sub("bardo") && p.nivel >= 14)) no("se la da a otro, no a sí mismo");
+          if (o.id === p.id && !(sub("bardo") && en("bardo").nivel >= 14))
+            no("se la da a otro, no a sí mismo");
           if (efectosDe(o).inspiracion_bardica) no(`${o.nombre} ya tiene un dado de inspiración bárdica`);
-          const caras = dadoInspiracionBardica(p.nivel);
+          const caras = dadoInspiracionBardica(en("bardo").nivel);
           await guardarEfectos(c, o.id, { ...efectosDe(o), inspiracion_bardica: caras });
           r.efecto = `${o.nombre} tiene un d${caras} para sumar a una prueba, ataque o salvación: lo elige él al tirar (dura 10 minutos).`;
           texto = `${p.nombre} inspira a ${o.nombre} (d${caras})`;
           break;
         }
         case "palabras_cortantes": {
-          if (!sub("bardo") || p.nivel < 3) no("es del Colegio del Conocimiento, desde el nivel 3");
+          if (!sub("bardo") || en("bardo").nivel < 3) no("es del Colegio del Conocimiento, desde el nivel 3");
           // Es su reacción: en combate, una por ronda.
           const co = await combateActivo(c);
           const yo = co && [...co.participantes.values()].find((x) => x.personajeId === p.id);
@@ -274,7 +294,7 @@ export const HERRAMIENTAS_RASGOS = [
             if (yo.reaccion) no("ya usó su reacción en esta ronda");
             await gastarReaccion(c, yo);
           }
-          const caras = dadoInspiracionBardica(p.nivel);
+          const caras = dadoInspiracionBardica(en("bardo").nivel);
           const contra = e.objetivo ? ` contra ${e.objetivo}` : "";
           await pedirTirada(c, p.id, {
             tipo: "dado",
@@ -286,13 +306,14 @@ export const HERRAMIENTAS_RASGOS = [
           break;
         }
         case "expulsar": {
-          const paladin = clase === "paladin";
-          if (paladin ? !sub("paladin") : clase !== "clerigo")
+          // Con las dos clases, el del clérigo: es el que además destruye.
+          const paladin = en("clerigo").nivel < 2;
+          if (paladin && !sub("paladin"))
             no("es del clérigo o del paladín de la Devoción (Expulsar a los impíos)");
           const co = await activo(c);
           const yo = yoEn(co, p.id);
           const cd = cdDe(q, paladin ? "car" : "sab");
-          const destruye = paladin ? null : vdDestruirMuertos(p.nivel);
+          const destruye = paladin ? null : vdDestruirMuertos(en("clerigo").nivel);
           const afectados = [...co.participantes.values()].filter(
             (x) =>
               esEnemigo(x) &&
@@ -332,7 +353,8 @@ export const HERRAMIENTAS_RASGOS = [
           if (!sub("clerigo")) no("es del clérigo del Dominio de la Vida");
           if (!e.reparto?.length) no("falta el reparto: a quién y cuántos PV");
           const total = e.reparto.reduce((s, x) => s + x.pv, 0);
-          if (total > 5 * p.nivel) no(`reparte hasta ${5 * p.nivel} PV y pediste ${total}`);
+          const maximo = 5 * en("clerigo").nivel;
+          if (total > maximo) no(`reparte hasta ${maximo} PV y pediste ${total}`);
           const curados = [];
           for (const x of e.reparto) {
             const o = await personaje(c, x.personaje);
@@ -380,7 +402,8 @@ export const HERRAMIENTAS_RASGOS = [
           break;
         case "forma_salvaje": {
           if (ef.forma) no(`ya está en forma de ${ef.forma.nombre}`);
-          const lim = limiteFormaSalvaje(p.nivel) ?? no("es del druida de nivel 2 o más");
+          if (ef.montura?.montado) no("está montado: primero se baja (montura, desmontar)");
+          const lim = limiteFormaSalvaje(en("druida").nivel) ?? no("es del druida de nivel 2 o más");
           const bestias = (
             await c.tx`select nombre, slug, vd, datos from monstruo where tipo = 'bestia' order by vd, nombre`
           )
@@ -407,10 +430,11 @@ export const HERRAMIENTAS_RASGOS = [
             pvMax: d.pv,
             ca: d.ca,
             velocidad: d.velocidad ?? 30,
+            ...(d.velocidad_nado && { nado: d.velocidad_nado }),
             ataque: d.ataque,
           };
           r.forma = ef.forma;
-          r.efecto = `Hasta ${Math.floor(p.nivel / 2)} horas. Usa los PV, la CA, la velocidad y el ataque de la bestia (atacar con ${d.ataque.nombre}: +${d.ataque.bono}, ${d.ataque.danio}); si la bestia cae, vuelve a su forma con el daño que sobra. No puede lanzar conjuros.`;
+          r.efecto = `Hasta ${Math.floor(en("druida").nivel / 2)} horas. Usa los PV, la CA, la velocidad y el ataque de la bestia (atacar con ${d.ataque.nombre}: +${d.ataque.bono}, ${d.ataque.danio}); si la bestia cae, vuelve a su forma con el daño que sobra. No puede lanzar conjuros.`;
           texto = `${p.nombre} se transforma en ${b.nombre}`;
           break;
         }
@@ -423,24 +447,24 @@ export const HERRAMIENTAS_RASGOS = [
           const nivel = e.nivel ?? no("falta el nivel del espacio");
           if (!COSTO_ESPACIO[nivel]) no("crea espacios de nivel 1 a 5");
           costo = COSTO_ESPACIO[nivel]!;
-          const espacios = espaciosDe(p.clase, p.subclase, p.nivel, p.espacios_conjuro);
+          const espacios = espaciosDe(q, p.espacios_conjuro);
           const x = espacios[nivel] ?? { max: 0, usados: 0 };
-          espacios[nivel] = { max: x.max + 1, usados: x.usados, extra: (x.extra ?? 0) + 1 };
+          espacios[nivel] = { ...x, max: x.max + 1, extra: (x.extra ?? 0) + 1 };
           await c.tx`update personaje set espacios_conjuro = ${c.tx.json(espacios)} where id = ${p.id}`;
           r.efecto = `Un espacio de nivel ${nivel} más hasta el próximo descanso largo (${costo} puntos).`;
           texto = `${p.nombre} convierte su hechicería en un espacio de nivel ${nivel}`;
           break;
         }
         case "convertir_espacio": {
-          if (clase !== "hechicero" || p.nivel < 2) no("es del hechicero de nivel 2 o más");
+          if (en("hechicero").nivel < 2) no("es del hechicero de nivel 2 o más");
           const nivel = e.nivel ?? no("falta el nivel del espacio");
-          const espacios = espaciosDe(p.clase, p.subclase, p.nivel, p.espacios_conjuro);
+          const espacios = espaciosDe(q, p.espacios_conjuro);
           const x = espacios[nivel];
           if (!x || x.usados >= x.max) no(`no le quedan espacios de nivel ${nivel}`);
           const puntos = recursos.puntos_de_hechiceria!;
           const gana = Math.min(nivel, puntos.usados);
           if (!gana) no("ya tiene todos sus puntos de hechicería");
-          x.usados++;
+          gastarEspacio(x);
           await c.tx`update personaje set espacios_conjuro = ${c.tx.json(espacios)} where id = ${p.id}`;
           gastados.puntos_de_hechiceria = puntos.usados - gana;
           costo = 0;
@@ -449,7 +473,7 @@ export const HERRAMIENTAS_RASGOS = [
           break;
         }
         case "metamagia": {
-          if (clase !== "hechicero" || p.nivel < 3) no("es del hechicero de nivel 3 o más");
+          if (en("hechicero").nivel < 3) no("es del hechicero de nivel 3 o más");
           const m = e.metamagia ?? no("falta cuál metamagia");
           const elegidas = ((p.rasgos ?? []) as unknown[]).filter(
             (x): x is string => typeof x === "string" && normalizar(x).startsWith("metamagia:"),
@@ -458,13 +482,21 @@ export const HERRAMIENTAS_RASGOS = [
             no(`no aprendió esa; tiene ${elegidas.join(", ")}`);
           costo = m === "duplicado" ? Math.max(1, e.nivel ?? 1) : METAMAGIA[m];
           r.efecto = `Conjuro ${m} (${costo} ${costo === 1 ? "punto" : "puntos"}). Lanzá el conjuro con lanzar_conjuro si gasta espacio.`;
+          const co = m === "acelerado" ? await combateActivo(c) : null;
+          if (co) ef.este_turno = { ...deEsteTurno(ef.este_turno, claveTurno(co)), acelerado: true };
           texto = `${p.nombre} retuerce su conjuro: conjuro ${m}`;
           break;
         }
-        case "rafaga_de_golpes":
-          r.efecto = `Dos golpes desarmados como acción adicional: usá atacar dos veces (1d${dadoArtesMarciales(p.nivel)} + Destreza o Fuerza).`;
+        case "rafaga_de_golpes": {
+          const co = await combateActivo(c);
+          if (co) {
+            await anotarEnElTurno(c, co, p, () => ({ rafaga: true }));
+            ef.este_turno = efectosDe(p).este_turno;
+          }
+          r.efecto = `Dos golpes desarmados como acción adicional: usá atacar dos veces (1d${dadoArtesMarciales(en("monje").nivel)} + Destreza o Fuerza).`;
           texto = `${p.nombre} desata una ráfaga de golpes`;
           break;
+        }
         case "defensa_paciente":
           ef.esquiva = true;
           r.efecto =
@@ -487,7 +519,7 @@ export const HERRAMIENTAS_RASGOS = [
           break;
         }
         case "golpe_aturdidor": {
-          if (clase !== "monje" || p.nivel < 5) no("es del monje de nivel 5 o más");
+          if (en("monje").nivel < 5) no("es del monje de nivel 5 o más");
           const co = await activo(c);
           const yo = yoEn(co, p.id);
           const o = buscar(co, e.objetivo ?? no("falta el objetivo"));
@@ -513,13 +545,13 @@ export const HERRAMIENTAS_RASGOS = [
           await sinCombate(c, "recuperar espacios");
           const niveles = e.niveles?.length ? e.niveles : no("faltan los niveles de los espacios");
           const suma = niveles.reduce((s, n) => s + n, 0);
-          const tope = topeRecuperacion(p.nivel);
+          const tope = topeRecuperacion(en(e.rasgo === "recuperacion_arcana" ? "mago" : "druida").nivel);
           if (suma > tope) no(`recupera espacios que sumen hasta ${tope} niveles y pediste ${suma}`);
-          const espacios = espaciosDe(p.clase, p.subclase, p.nivel, p.espacios_conjuro);
+          const espacios = espaciosDe(q, p.espacios_conjuro);
           for (const n of niveles) {
             const x = espacios[n];
             if (!x || x.usados === 0) no(`no tiene espacios de nivel ${n} gastados`);
-            x.usados--;
+            devolverEspacio(x);
           }
           await c.tx`update personaje set espacios_conjuro = ${c.tx.json(espacios)} where id = ${p.id}`;
           r.efecto = `Recupera espacios de nivel ${niveles.join(", ")}.`;

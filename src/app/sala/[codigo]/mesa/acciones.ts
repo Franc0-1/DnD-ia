@@ -14,6 +14,7 @@ import {
   procesarMesa,
   proponerVotacion,
   reintentarTurno,
+  saltearTurno,
   tirarPedida,
   vender,
   votar,
@@ -26,6 +27,7 @@ export async function hablarAccion(
   codigo: string,
   texto: unknown,
   secreto: unknown = false,
+  reaccion: unknown = false,
 ): Promise<RespuestaHablar> {
   const sala = codigoSala.safeParse(codigo);
   if (!sala.success || typeof texto !== "string")
@@ -33,7 +35,7 @@ export async function hablarAccion(
   const id = await idJugador();
   if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
   try {
-    const campania = await enviarMensaje(id, sala.data, texto, secreto === true);
+    const campania = await enviarMensaje(id, sala.data, texto, secreto === true, reaccion === true);
     // El DM responde después de contestar: los demás ven el mensaje y la narración por Realtime.
     after(() => procesarMesa(llmDelDm(), campania).catch((e) => console.error("Falló la mesa del DM", e)));
     return { ok: true };
@@ -196,6 +198,22 @@ export async function reintentarAccion(codigo: string): Promise<RespuestaHablar>
   }
 }
 
+/** Quien tiene el turno no contesta: le pide al DM que siga con el próximo. */
+export async function saltearAccion(codigo: string): Promise<RespuestaHablar> {
+  const sala = codigoSala.safeParse(codigo);
+  if (!sala.success) return { ok: false, error: "No se pudo saltear el turno." };
+  const id = await idJugador();
+  if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
+  try {
+    const campania = await saltearTurno(id, sala.data);
+    after(() => procesarMesa(llmDelDm(), campania).catch((e) => console.error("Falló la mesa del DM", e)));
+    return { ok: true };
+  } catch (e) {
+    if (e instanceof ErrorSala) return { ok: false, error: e.message };
+    throw e;
+  }
+}
+
 /** Un dado suelto (d4 a d20): lo tira el servidor y lo ven todos en la mesa. */
 export async function tirarDadoAccion(
   codigo: string,
@@ -206,8 +224,11 @@ export async function tirarDadoAccion(
   const id = await idJugador();
   if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
   try {
-    const { total, campaniaId } = await tirarDadoLibre(id, sala.data, caras);
-    after(() => procesarMesa(llmDelDm(), campaniaId).catch((e) => console.error("Falló la mesa del DM", e)));
+    const { total, campaniaId, despertarDm } = await tirarDadoLibre(id, sala.data, caras);
+    if (despertarDm)
+      after(() =>
+        procesarMesa(llmDelDm(), campaniaId).catch((e) => console.error("Falló la mesa del DM", e)),
+      );
     return { ok: true, total };
   } catch (e) {
     if (e instanceof ErrorImportacion) return { ok: false, error: e.message };

@@ -1,5 +1,6 @@
 import "server-only";
 import { db } from "@/modulos/db";
+import { textoClases } from "@/modulos/reglas";
 
 export interface Cronica {
   nombre: string;
@@ -13,7 +14,8 @@ export interface Cronica {
   }[];
   /** Misiones del grupo y las personales de este jugador, con cómo terminaron. */
   misiones: { titulo: string; descripcion: string | null; estado: string; personal: boolean }[];
-  personajes: { nombre: string; clase: string; nivel: number; estado: string }[];
+  /** `clases`: con el nivel de cada una, "guerrero 3 / mago 2". */
+  personajes: { nombre: string; clases: string; estado: string }[];
   pnj: { nombre: string; actitud: string; vivo: boolean }[];
 }
 
@@ -46,7 +48,7 @@ export async function verCronica(perfilId: string, codigoSala: string): Promise<
   const misiones = await sql`select titulo, descripcion, estado, tipo = 'personal' as personal from mision
     where campania_id = ${c.id} and (tipo <> 'personal' or personaje_id = ${c.personaje_id ?? null})
     order by created_at`;
-  const personajes = await sql`select nombre, clase, nivel, estado from personaje
+  const personajes = await sql`select nombre, clase, nivel, otras_clases, estado from personaje
     where campania_id = ${c.id} order by created_at`;
   const pnj =
     await sql`select nombre, actitud, vivo from pnj where campania_id = ${c.id} order by created_at`;
@@ -62,8 +64,7 @@ export async function verCronica(perfilId: string, codigoSala: string): Promise<
     })),
     personajes: personajes.map((p) => ({
       nombre: p.nombre,
-      clase: p.clase,
-      nivel: p.nivel,
+      clases: textoClases(p as never),
       estado: p.estado,
     })),
     pnj: pnj.map((n) => ({ nombre: n.nombre, actitud: n.actitud, vivo: n.vivo })),

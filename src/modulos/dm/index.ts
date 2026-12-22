@@ -2,7 +2,7 @@
 export { esquemaBiblia, generarBiblia, prepararMundo, type Biblia } from "./biblia";
 export { definicionesHerramientas, ejecutarHerramienta } from "./herramientas";
 export { correrTurno, MAX_RONDAS } from "./turno";
-export { enviarMensaje, procesarMesa, reintentarTurno } from "./mesa";
+export { enviarMensaje, procesarMesa, reintentarTurno, saltearTurno } from "./mesa";
 export { armarContexto, mensajesParaClaude, resumirEscenas, REGLAS_DM } from "./contexto";
 export { costoUsd, registrarUso, usoDeLaSesion } from "./uso";
 export { describirEvento, verMesa, type Mesa, type MensajeMesa } from "./panel";

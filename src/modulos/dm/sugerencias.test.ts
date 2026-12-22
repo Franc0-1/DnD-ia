@@ -4,6 +4,8 @@ import { sugerirAcciones, type Sugerible } from "./sugerencias";
 const lia: Sugerible = {
   nombre: "Lía",
   clase: "Pícaro",
+  subclase: null,
+  nivel: 1,
   pv: 10,
   pvMax: 10,
   estado: "consciente",

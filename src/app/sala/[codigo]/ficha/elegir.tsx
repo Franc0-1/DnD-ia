@@ -53,9 +53,9 @@ export function Elegir({
 }
 
 /** Conjuros del catálogo como opciones de la lista, con su nivel. */
-export const comoOpciones = (lista: { nombre: string; nivel: number }[]): OpcionLista[] =>
+export const comoOpciones = (lista: { nombre: string; nivel: number; queHace?: string }[]): OpcionLista[] =>
   lista.map((c) => ({
     valor: c.nombre,
     nombre: c.nombre,
-    detalle: c.nivel ? `nivel ${c.nivel}` : undefined,
+    detalle: [c.nivel && `nivel ${c.nivel}`, c.queHace].filter(Boolean).join(" · ") || undefined,
   }));

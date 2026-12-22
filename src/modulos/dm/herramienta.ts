@@ -2,18 +2,24 @@ import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { TransactionSql } from "postgres";
 import { z } from "zod";
-import { bonoDeTirada, fichaDesdeFila, type Tirable } from "@/modulos/personajes";
+import { ajustarCa, anotarPuesto, bonoDeTirada, fichaDesdeFila, type Tirable } from "@/modulos/personajes";
 import {
   ATRIBUTOS,
   buscarObjetoMagico,
   PRECIO_RAREZA,
   ajustarDanio,
+  armaduraRuidosa,
+  puestoAjeno,
+  type Golpe,
+  type Puesto,
   aplicarDanio,
   combinarModos,
   condicionesEfectivas,
   esTipoDanio,
   fallaSalvacionAutomatica,
   modoDePrueba,
+  parsear,
+  rangoDeDados,
   validarVida,
   type Atributo,
   type ModoMuerte,
@@ -21,6 +27,7 @@ import {
   type Quien,
   type Modo,
   type Monedas,
+  type OtraClase,
   type Rng,
   type Vida,
 } from "@/modulos/reglas";
@@ -115,6 +122,8 @@ export type Pedido =
       tipo: "ataque";
       objetivoId: string;
       objetivo: string;
+      /** El arma o el conjuro con el que pega. */
+      con?: string;
       bono: number;
       danio: string;
       tipoDanio: string;
@@ -125,11 +134,14 @@ export type Pedido =
       criticoDesde?: number;
       /** Lo que suma la cobertura del objetivo a su CA (+2 media, +5 tres cuartos). */
       cobertura?: number;
+      /** Qué ataque de su turno es, para contarlos; sin el dato, no cuenta (una reacción). */
+      golpe?: Golpe;
     }
   | {
       tipo: "danio";
       objetivoId: string;
       objetivo: string;
+      con?: string;
       danio: string;
       tipoDanio: string;
       critico: boolean;
@@ -137,6 +149,7 @@ export type Pedido =
       extras?: Extra[];
       /** Dados que se suman sin duplicar por el crítico (el crítico brutal). */
       sinDoblar?: string;
+      golpe?: Golpe;
     }
   // Una salvación contra algo que hace daño (una trampa): la mitad si la pasa.
   | {
@@ -164,6 +177,7 @@ export type Pedido =
   // monstruo (ya tirada: `contra`); o esconderse, contra la Percepción pasiva de los enemigos.
   | {
       tipo: "concurso";
+      golpe?: Golpe;
       accion: "agarrar" | "derribar" | "alejar" | "escapar" | "esconderse";
       nombre: string;
       bono: number;
@@ -209,7 +223,7 @@ export function textoPedido(p: Pedido): string {
   if (p.tipo === "prueba")
     return `${p.nombre} (d20${signo(p.bono)}${p.modo === "normal" ? "" : `, con ${p.modo}`})`;
   if (p.tipo === "ataque")
-    return `ataque a ${p.objetivo} (d20${signo(p.bono)}${p.modo === "normal" ? "" : `, con ${p.modo}`})`;
+    return `ataque a ${p.objetivo}${p.con ? ` con ${p.con}` : ""} (d20${signo(p.bono)}${p.modo === "normal" ? "" : `, con ${p.modo}`})`;
   if (p.tipo === "salvacion")
     return `${p.nombre} contra ${p.contra} (d20${signo(p.bono)}${p.modo === "normal" ? "" : `, con ${p.modo}`})`;
   if (p.tipo === "dado_golpe")
@@ -219,7 +233,68 @@ export function textoPedido(p: Pedido): string {
     return `${p.nombre} (d20${signo(p.bono)}${p.modo === "normal" ? "" : `, con ${p.modo}`})`;
   if (p.tipo === "concentracion")
     return `concentración en ${p.conjuro} (d20${signo(p.bono)}${p.modo === "normal" ? "" : `, con ${p.modo}`})`;
-  return `daño a ${p.objetivo} (${p.danio}${p.critico ? ", crítico: dados dobles" : ""})`;
+  return `daño a ${p.objetivo}${p.con ? ` con ${p.con}` : ""} (${p.danio}${p.critico ? ", crítico: dados dobles" : ""})`;
+}
+
+/** "1d8+3" → "un dado de 8 y le sumás 3"; el crítico tira el doble de dados. */
+function dadosEnPalabras(expresion: string, critico = false) {
+  const { grupos, modificador } = parsear(expresion);
+  const veces = critico ? 2 : 1;
+  const tira = grupos
+    .map((g) =>
+      g.cantidad * veces === 1 ? `un dado de ${g.caras}` : `${g.cantidad * veces} dados de ${g.caras}`,
+    )
+    .join(" y ");
+  const fijo = modificador ? `${modificador > 0 ? "le sumás" : "le restás"} ${Math.abs(modificador)}` : "";
+  return [tira && `Tirás ${tira}`, fijo].filter(Boolean).join(" y ");
+}
+
+/** La tirada pendiente para quien la tiene que hacer: qué dice el botón y qué está por pasar, sin jerga. */
+export function explicarPedido(p: Pedido): { boton: string; explica: string } {
+  if (p.tipo === "danio") {
+    const [min, max] = rangoDeDados(p.danio, p.critico);
+    return {
+      boton: `Tirar el daño${p.con ? ` de ${p.con}` : ""}`,
+      explica:
+        `${p.critico ? `¡Golpe crítico a ${p.objetivo}! Tirás el doble de dados` : `¡Le diste a ${p.objetivo}!`}` +
+        `${p.critico ? "." : ""} Ahora se ve cuánto lo lastimás. ${dadosEnPalabras(p.danio, p.critico)}: ` +
+        `${min === max ? `${max}` : `entre ${min} y ${max}`} de daño ${p.tipoDanio}.` +
+        (p.sinDoblar ? ` Sumás ${p.sinDoblar} por tu crítico brutal.` : ""),
+    };
+  }
+  if (p.tipo === "dado")
+    return {
+      boton: `Tirar ${p.motivo}`,
+      explica: `${dadosEnPalabras(p.dados)}${p.cura ? ": es lo que curás" : ""}.`,
+    };
+  if (p.tipo === "dado_golpe")
+    return {
+      boton: "Tirar para curarte",
+      explica: `Tirás un dado de ${p.caras}${p.bono ? ` y le ${p.bono > 0 ? "sumás" : "restás"} ${Math.abs(p.bono)}` : ""}: son los PV que recuperás.`,
+    };
+  const cuenta = p.bono ? ` y le ${p.bono > 0 ? "sumás" : "restás"} ${Math.abs(p.bono)}` : "";
+  const dado =
+    p.modo === "ventaja"
+      ? `Con ventaja: tirás dos dados de 20, vale el mejor${cuenta}.`
+      : p.modo === "desventaja"
+        ? `Con desventaja: tirás dos dados de 20, vale el peor${cuenta}.`
+        : `Tirás un dado de 20${cuenta}.`;
+  if (p.tipo === "ataque")
+    return {
+      boton: `Atacar a ${p.objetivo}${p.con ? ` con ${p.con}` : ""}`,
+      explica: `Primero se ve si le pegás. ${dado} Si llegás a su armadura, le diste y después tirás el daño.`,
+    };
+  if (p.tipo === "salvacion")
+    return {
+      boton: `Tirar ${p.nombre}`,
+      explica: `Para esquivar o aguantar: ${p.contra}. ${dado} Si te sale, recibís la mitad del daño.`,
+    };
+  if (p.tipo === "concentracion")
+    return {
+      boton: "Tirar para no perder el conjuro",
+      explica: `Te lastimaron mientras sostenías ${p.conjuro}. ${dado} Si no te sale, el conjuro se corta.`,
+    };
+  return { boton: `Tirar ${p.nombre}`, explica: `${dado} Cuanto más alto, mejor.` };
 }
 
 /** Descansar (o un ritual) no se puede en pleno combate. */
@@ -242,6 +317,7 @@ export const quienDe = (p: Record<string, unknown>): Quien => ({
   clase: p.clase as string,
   subclase: (p.subclase as string | null) ?? null,
   nivel: p.nivel as number,
+  otras_clases: p.otras_clases as OtraClase[],
   atributos: Object.fromEntries(ATRIBUTOS.map((a) => [a, p[a]])) as Record<Atributo, number>,
 });
 
@@ -268,14 +344,26 @@ export const modoPorRasgos = (
 ): Modo => {
   const ef = efectosDe(p);
   const ventaja = (ef.furia && atributo === "fue") || (ef.esquiva && salvacion && atributo === "des");
+  // Con una armadura o un escudo que no sabe usar (la bestia de la forma salvaje no lo lleva).
+  const estorba =
+    (atributo === "fue" || atributo === "des") && !ef.forma && puestoAjeno(p as never, p.puesto as Puesto);
   const porCondiciones = modoDePrueba({
     condiciones: condicionesDePj(p),
     tipo: salvacion ? "salvacion" : "prueba",
     atributo,
     agotamiento: Number(p.agotamiento ?? 0),
   });
-  return combinarModos(pedido, ventaja ? "ventaja" : "normal", porCondiciones);
+  return combinarModos(
+    pedido,
+    ventaja ? "ventaja" : "normal",
+    porCondiciones,
+    estorba ? "desventaja" : "normal",
+  );
 };
+
+/** Sigilo con una armadura que hace ruido: desventaja. */
+export const modoDeSigilo = (p: Record<string, unknown>): Modo =>
+  !efectosDe(p).forma && armaduraRuidosa(p as never, p.puesto as Puesto) ? "desventaja" : "normal";
 
 /** Paralizado, petrificado, aturdido o inconsciente: falla sola esa salvación. Devuelve por qué, o null. */
 export function fallaSola(p: Record<string, unknown>, atributo: Atributo): string | null {
@@ -326,10 +414,32 @@ export async function daniarPersonaje(
   const antes = vidaDe(p as never);
   const v = resto > 0 ? aplicarDanio(antes, resto, { modo: p.modo_muerte as ModoMuerte, critico }) : antes;
   if (resto > 0) await guardarVida(c, p.id as string, v);
-  if (v.estado !== "consciente") delete ef.furia;
+  if (v.estado !== "consciente") {
+    delete ef.furia;
+    if (ef.montura) ef.montura = { ...ef.montura, montado: false };
+  }
   if (JSON.stringify(ef) !== JSON.stringify(efectosDe(p))) await guardarEfectos(c, p.id as string, ef);
   await revisarConcentracion(c, p, recibe, v);
-  return { vida: v, danio: recibe, forma: ef.forma ?? null, volvio };
+  return { vida: v, danio: recibe, forma: ef.forma ?? null, volvio, efectos: ef };
+}
+
+/** Le baja los PV a su montura; si cae, la pierde (también de lo que lleva). */
+export async function daniarMontura(c: Contexto, personajeId: string, efectos: Efectos, danio: number) {
+  const m = efectos.montura!;
+  const pv = Math.max(0, m.pv - danio);
+  const ef = { ...efectos };
+  if (pv > 0) ef.montura = { ...m, pv };
+  else delete ef.montura;
+  await guardarEfectos(c, personajeId, ef);
+  if (pv === 0 && m.de) {
+    const [inv] = await c.tx`select i.objeto_id from inventario i join objeto o on o.id = i.objeto_id
+      where i.personaje_id = ${personajeId} and o.nombre = ${m.de}`;
+    if (inv) await sacarDeInventario(c.tx, personajeId, inv.objeto_id);
+    else
+      await c.tx`update personaje set equipo = equipo[:array_position(equipo, ${m.de}) - 1]
+        || equipo[array_position(equipo, ${m.de}) + 1:] where id = ${personajeId} and ${m.de} = any(equipo)`;
+  }
+  return { nombre: m.nombre, pv, pvMax: m.pvMax, efectos: ef };
 }
 
 /**
@@ -407,8 +517,10 @@ export async function lleva(c: Contexto, p: Record<string, unknown>, patron: Reg
 
 /** Saca una unidad del inventario (y la fila, si era la última). */
 export async function sacarDeInventario(tx: TransactionSql, personajeId: string, objetoId: string) {
+  await anotarPuesto(tx, personajeId);
   await tx`delete from inventario where personaje_id = ${personajeId} and objeto_id = ${objetoId} and cantidad <= 1`;
   await tx`update inventario set cantidad = cantidad - 1 where personaje_id = ${personajeId} and objeto_id = ${objetoId}`;
+  await ajustarCa(tx, personajeId);
 }
 
 /** Suma cantidad de un objeto al inventario del personaje. Devuelve cuántos tiene ahora. */
@@ -418,10 +530,13 @@ export async function ponerEnInventario(
   objetoId: string,
   cantidad: number,
 ) {
+  // Un objeto mágico puede cambiarle un atributo: la CA se vuelve a calcular.
+  await anotarPuesto(tx, personajeId);
   const [inv] = await tx`insert into inventario (personaje_id, objeto_id, cantidad)
     values (${personajeId}, ${objetoId}, ${cantidad})
     on conflict (personaje_id, objeto_id) do update set cantidad = inventario.cantidad + excluded.cantidad
     returning cantidad`;
+  await ajustarCa(tx, personajeId);
   return inv!.cantidad as number;
 }
 

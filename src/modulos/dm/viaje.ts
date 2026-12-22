@@ -3,10 +3,16 @@ import { z } from "zod";
 import {
   CD_POCA_AGUA,
   comerDe,
+  carasDe,
+  dadosDe,
   danioDeCaida,
+  descansoLargo,
   diasSinComer,
+  devolverDados,
+  guardarDados,
   estabilizar,
   racionesEn,
+  recuperarEspacios,
   salto,
   textoAgotamiento,
   tirar,
@@ -14,6 +20,7 @@ import {
 import { cargar as cargarCombate, daniar, esEnemigo, revisarFinDelCombate } from "./combate";
 import {
   bonoDe,
+  efectosDe,
   daniarPersonaje,
   guardarVida,
   herramienta,
@@ -170,6 +177,53 @@ export async function pasanDias(
     { dia: number },
   ];
   return { dia, personajes: resultado };
+}
+
+/**
+ * Lo que recupera el grupo durmiendo `noches` noches seguidas (un descanso largo cada una). El agotamiento baja
+ * un nivel por noche si comieron y `tomaronAgua`. Quien está a 0 PV no recupera nada.
+ */
+export async function dormir(c: Contexto, noches: number, tomaronAgua = true) {
+  const pjs = await c.tx`select * from personaje where campania_id = ${c.campaniaId} and estado <> 'muerto'
+    order by created_at for update`;
+  const resultado = [];
+  for (const p of pjs) {
+    // Si deja el agotamiento 4, ya recupera hasta su máximo entero.
+    const agotamiento =
+      p.sin_comer === 0 && tomaronAgua ? Math.max(0, p.agotamiento - noches) : p.agotamiento;
+    const tope = agotamiento >= 4 ? Math.max(1, Math.floor(p.pv_max / 2)) : p.pv_max;
+    let r = {
+      vida: vidaDe({ ...p, pv_tope: tope }),
+      dados: { caras: carasDe(p.clase), total: p.nivel, usados: p.dados_golpe_usados },
+    };
+    if (r.vida.pv === 0) {
+      resultado.push({ personaje: p.nombre, nada: "está a 0 PV: el descanso no le sirve" });
+      continue;
+    }
+    // Cada noche vuelve la mitad de los dados de golpe: con 3 están todos.
+    for (let i = 0; i < Math.min(noches, 3); i++) r = descansoLargo(r.vida, r.dados);
+    await guardarVida(c, p.id, r.vida);
+    const dados = guardarDados(
+      p as never,
+      devolverDados(dadosDe(p as never), p.dados_golpe_usados - r.dados.usados),
+    );
+    // Su montura también descansa: sigue con él y se cura.
+    const m = efectosDe(p).montura;
+    await c.tx`update personaje set dados_golpe_usados = ${dados.dados_golpe_usados},
+      otras_clases = ${c.tx.json(dados.otras_clases as never)}, condiciones = '{}', concentracion = null,
+      recursos = '{}', efectos = ${c.tx.json((m ? { montura: { ...m, pv: m.pvMax } } : {}) as never)}, agotamiento = ${agotamiento},
+      espacios_conjuro = ${c.tx.json(recuperarEspacios(p.espacios_conjuro))} where id = ${p.id}`;
+    resultado.push({
+      personaje: p.nombre,
+      pv: `${r.vida.pv}/${r.vida.pvMax}`,
+      dados_de_golpe: p.nivel - r.dados.usados,
+      ...(p.agotamiento > 0 && { agotamiento }),
+    });
+  }
+  // Un dado de golpe que quedó sin tirar ya no hace falta.
+  await c.tx`update tirada set estado = 'cancelada', updated_at = now()
+    where campania_id = ${c.campaniaId} and estado = 'pendiente' and tipo = 'dado_golpe'`;
+  return resultado;
 }
 
 export const HERRAMIENTAS_VIAJE = [

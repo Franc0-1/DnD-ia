@@ -5,16 +5,19 @@ import { db } from "@/modulos/db";
 import { HERRAMIENTAS_ACERTIJOS } from "./acertijos";
 import {
   ALCANCE_CUERPO_A_CUERPO,
+  anotarEnElTurno,
   combateActivo,
   HERRAMIENTAS_COMBATE,
   revisarFinDelCombate,
   usarAyuda,
+  verTurno,
 } from "./combate";
 import { HERRAMIENTAS_MUNDO } from "./mundo";
 import { HERRAMIENTAS_RASGOS } from "./rasgos";
 import { HERRAMIENTAS_ACCIONES } from "./acciones";
 import { HERRAMIENTAS_TRAMPAS } from "./trampas";
-import { esquemaAgua, esquemaComida, HERRAMIENTAS_VIAJE, pasanDias, sumarAgotamiento } from "./viaje";
+import { dormir, esquemaAgua, esquemaComida, HERRAMIENTAS_VIAJE, pasanDias, sumarAgotamiento } from "./viaje";
+import { HERRAMIENTAS_TIEMPO } from "./tiempo";
 import {
   bonoDe,
   dados,
@@ -34,6 +37,7 @@ import {
   personaje,
   efectosDe,
   guardarEfectos,
+  modoDeSigilo,
   modoPorRasgos,
   ponerEnInventario,
   quienDe,
@@ -45,9 +49,22 @@ import {
 import { cerrarVotacion, votacionAbierta } from "./votaciones";
 import { tiendasAbiertas } from "./tienda";
 import { asegurarEscena } from "./sesiones";
-import { buscarConjuro, nombreDeConjuro, type Tirable } from "@/modulos/personajes";
 import {
+  ajustarCa,
+  anotarPuesto,
+  buscarConjuro,
+  ErrorImportacion,
+  nombreDeConjuro,
+  ponerse,
+  type Tirable,
+} from "@/modulos/personajes";
+import {
+  armaduraEn,
   ATRIBUTOS,
+  esEscudo,
+  puestoAjeno,
+  rayosDe,
+  type Puesto,
   combinarModos,
   darPvTemporales,
   distanciaPies,
@@ -56,14 +73,10 @@ import {
   EFECTOS_DE_COMBATE,
   curar,
   dadoCancionDeDescanso,
-  dadoDeGolpe,
-  descansoLargo,
   gastadosTrasDescanso,
   recursosDe,
   espaciosDe,
   modificador,
-  recuperarEspacios,
-  reconocerClase,
   ErrorReglas,
   esAtributo,
   esHabilidad,
@@ -80,6 +93,11 @@ import {
   tirarBotin,
   type Atributo,
   type Rng,
+  dadosDe,
+  enClase,
+  gastarEspacio,
+  mejorDado,
+  recuperarPacto,
 } from "@/modulos/reglas";
 
 // La tirada en el formato que entiende la IA: habilidad ("sigilo"), atributo ("fue") o salvación ("salvacion_des").
@@ -89,16 +107,6 @@ function tirable(s: string): Tirable {
   if (s.startsWith("salvacion_")) return { tipo: "salvacion", atributo: s.slice(10) as Atributo };
   if (esAtributo(s)) return { tipo: "atributo", atributo: s };
   throw new ErrorHerramienta(`Tirada desconocida: ${s}`);
-}
-
-/** El dado de golpe de su clase; una clase rara (de un PDF importado) usa d8. */
-function carasDe(clase: string) {
-  try {
-    return dadoDeGolpe(clase);
-  } catch (e) {
-    if (!(e instanceof ErrorReglas)) throw e;
-    return 8;
-  }
 }
 
 export const ACTITUDES = ["hostil", "desconfiado", "neutral", "amistoso", "aliado"] as const;
@@ -136,12 +144,12 @@ const HERRAMIENTAS = [
         return { personaje: p.nombre, tirada: nombre, falla_sola: porque, nota: "No tira: narrá que falla." };
       // La ayuda de un aliado en combate da ventaja en la próxima prueba (no en salvaciones).
       const ayudado = t.tipo !== "salvacion" && (await usarAyuda(c, p.id, null));
-      const modo = modoPorRasgos(
-        p,
-        atributo,
-        ayudado ? combinarModos(e.modo, "ventaja") : e.modo,
-        t.tipo === "salvacion",
-      );
+      const pedido = [
+        e.modo,
+        ayudado ? "ventaja" : "normal",
+        e.tirada === "sigilo" ? modoDeSigilo(p) : "normal",
+      ] as const;
+      const modo = modoPorRasgos(p, atributo, combinarModos(...pedido), t.tipo === "salvacion");
       await pedirTirada(c, p.id, { tipo: "prueba", nombre, bono, cd: e.cd, modo });
       return { pendiente: true, personaje: p.nombre, tirada: nombre, bono, cd: e.cd };
     },
@@ -306,6 +314,7 @@ const HERRAMIENTAS = [
     }),
     async (c, e) => {
       const p = await personaje(c, e.personaje);
+      await anotarPuesto(c.tx, p.id);
       const clave = (s: string) =>
         normalizar(s)
           .replace(/[^a-z0-9ñ ]/g, "")
@@ -321,6 +330,7 @@ const HERRAMIENTAS = [
           await c.tx`delete from inventario where personaje_id = ${p.id} and objeto_id = ${fila.objeto_id}`;
         else
           await c.tx`update inventario set cantidad = ${quedan} where personaje_id = ${p.id} and objeto_id = ${fila.objeto_id}`;
+        await ajustarCa(c.tx, p.id);
         return { personaje: p.nombre, objeto: fila.nombre, quedan };
       }
       const equipo: string[] = p.equipo;
@@ -331,7 +341,57 @@ const HERRAMIENTAS = [
       }
       // shortcut: el equipo de la hoja es texto sin cantidades; se saca la línea entera.
       await c.tx`update personaje set equipo = ${equipo.filter((_, j) => j !== i)} where id = ${p.id}`;
+      await ajustarCa(c.tx, p.id);
       return { personaje: p.nombre, objeto: equipo[i], quedan: 0 };
+    },
+  ),
+  herramienta(
+    "ponerse",
+    "Un personaje jugador se pone o se saca una armadura o un escudo de los que lleva: el sistema calcula su CA. El jugador también lo hace solo desde su ficha. En combate no hay tiempo para la armadura; tomar o guardar el escudo es su acción.",
+    z.object({
+      personaje: nombrePersonaje,
+      armadura: z
+        .string()
+        .max(80)
+        .optional()
+        .describe("Como figura en lo que lleva, o 'ninguna'. Sin el dato, no cambia"),
+      escudo: z
+        .string()
+        .max(80)
+        .optional()
+        .describe("Como figura en lo que lleva, o 'ninguno'. Sin el dato, no cambia"),
+    }),
+    async (c, e) => {
+      const { id } = await personaje(c, e.personaje);
+      await verTurno(c, await personaje(c, e.personaje), "cambiarse");
+      await anotarPuesto(c.tx, id);
+      const p = await personaje(c, e.personaje);
+      const inv = await c.tx`select o.nombre from inventario i join objeto o on o.id = i.objeto_id
+        where i.personaje_id = ${id}`;
+      const cosas = [...(p.equipo as string[]), ...inv.map((f) => f.nombre as string)];
+      const antes = p.puesto as Puesto | null;
+      const cual = (
+        pedido: string | undefined,
+        actual: string | null | undefined,
+        sirve: (x: string) => unknown,
+      ) => {
+        if (pedido === undefined) return actual ?? null;
+        const n = normalizar(pedido);
+        if (/^(ningun|nada|sin )/.test(n)) return null;
+        return cosas.find((x) => sirve(x) && normalizar(x).includes(n)) ?? pedido;
+      };
+      const r = await ponerse(c.tx, id, {
+        armadura: cual(e.armadura, antes?.armadura, armaduraEn),
+        escudo: cual(e.escudo, antes?.escudo, esEscudo),
+      });
+      return {
+        personaje: p.nombre,
+        ca: r.ca,
+        ...(r.sinSaber && {
+          no_sabe_usar: r.sinSaber,
+          nota: "Desventaja en lo de Fuerza y Destreza, y no puede lanzar conjuros.",
+        }),
+      };
     },
   ),
   herramienta(
@@ -737,8 +797,8 @@ const HERRAMIENTAS = [
       const recuperan: string[] = [];
       // Canción de descanso: con un bardo despierto, quien se cura con dados de golpe suma uno más.
       const bardo = pjs
-        .filter((p) => reconocerClase(p.clase) === "bardo" && p.pv_actual > 0)
-        .reduce((m, p) => Math.max(m, p.nivel), 0);
+        .filter((p) => p.pv_actual > 0)
+        .reduce((m, p) => Math.max(m, enClase(p as never, "bardo").nivel), 0);
       const cancion = dadoCancionDeDescanso(bardo);
       for (const p of pjs) {
         if (p.pv_actual > 0) {
@@ -754,12 +814,13 @@ const HERRAMIENTAS = [
             efectos = efectos - ${[...EFECTOS_DE_COMBATE, "inspiracion_bardica"]}::text[] where id = ${p.id}`;
         }
         // La magia del pacto: el brujo recupera sus espacios de conjuro con el descanso corto.
-        if (reconocerClase(p.clase) === "brujo" && p.pv_actual > 0) {
-          await c.tx`update personaje set espacios_conjuro = ${c.tx.json(recuperarEspacios(p.espacios_conjuro))}
-            where id = ${p.id}`;
+        if (enClase(p as never, "brujo").nivel > 0 && p.pv_actual > 0) {
+          const espacios = recuperarPacto(espaciosDe(p as never, p.espacios_conjuro));
+          await c.tx`update personaje set espacios_conjuro = ${c.tx.json(espacios)} where id = ${p.id}`;
           brujos.push(p.nombre);
         }
-        if (p.pv_actual === 0 || p.pv_actual >= p.pv_tope || p.dados_golpe_usados >= p.nivel) {
+        const caras = mejorDado(dadosDe(p as never));
+        if (p.pv_actual === 0 || p.pv_actual >= p.pv_tope || caras === null) {
           no.push(
             `${p.nombre} (${p.pv_actual === 0 ? "está a 0 PV" : p.pv_actual >= p.pv_tope ? "no está herido" : "no le quedan dados de golpe"})`,
           );
@@ -767,7 +828,7 @@ const HERRAMIENTAS = [
         }
         await pedirTirada(c, p.id, {
           tipo: "dado_golpe",
-          caras: carasDe(p.clase),
+          caras,
           bono: modificador(p.con),
           ...(cancion && { cancion }),
         });
@@ -779,7 +840,7 @@ const HERRAMIENTAS = [
         ...(brujos.length && { recuperan_espacios_de_conjuro: brujos }),
         ...(recuperan.length && { recuperan_rasgos: recuperan }),
         ...(cancion && { cancion_de_descanso: `el bardo suma 1d${cancion} a quien se cure` }),
-        ...(pjs.some((p) => ["mago", "druida"].includes(reconocerClase(p.clase) ?? "")) && {
+        ...(pjs.some((p) => enClase(p as never, "mago").nivel || enClase(p as never, "druida").nivel) && {
           recuperacion_de_espacios:
             "El mago (recuperación arcana) y el druida del Círculo de la Tierra (recuperación natural) pueden recuperar espacios ahora con usar_rasgo.",
         }),
@@ -794,35 +855,7 @@ const HERRAMIENTAS = [
     async (c, e) => {
       await sinCombate(c);
       const dia = await pasanDias(c, 1, { comida: e.comida, agua: e.agua });
-      const pjs =
-        await c.tx`select * from personaje where campania_id = ${c.campaniaId} and estado <> 'muerto'
-        order by created_at for update`;
-      const resultado = [];
-      for (const p of pjs) {
-        const dados = { caras: carasDe(p.clase), total: p.nivel, usados: p.dados_golpe_usados };
-        // Baja un nivel de agotamiento si comió y tomó agua: si deja el 4, ya recupera hasta su máximo entero.
-        const agotamiento =
-          p.sin_comer === 0 && e.agua !== "nada" ? Math.max(0, p.agotamiento - 1) : p.agotamiento;
-        const tope = agotamiento >= 4 ? Math.max(1, Math.floor(p.pv_max / 2)) : p.pv_max;
-        const r = descansoLargo(vidaDe({ ...p, pv_tope: tope }), dados);
-        if (r.vida.pv === 0) {
-          resultado.push({ personaje: p.nombre, nada: "está a 0 PV: el descanso no le sirve" });
-          continue;
-        }
-        await guardarVida(c, p.id, r.vida);
-        await c.tx`update personaje set dados_golpe_usados = ${r.dados.usados}, condiciones = '{}', concentracion = null,
-          recursos = '{}', efectos = '{}', agotamiento = ${agotamiento},
-          espacios_conjuro = ${c.tx.json(recuperarEspacios(p.espacios_conjuro))} where id = ${p.id}`;
-        resultado.push({
-          personaje: p.nombre,
-          pv: `${r.vida.pv}/${r.vida.pvMax}`,
-          dados_de_golpe: p.nivel - r.dados.usados,
-          ...(p.agotamiento > 0 && { agotamiento }),
-        });
-      }
-      // Un dado de golpe que quedó sin tirar ya no hace falta.
-      await c.tx`update tirada set estado = 'cancelada', updated_at = now()
-        where campania_id = ${c.campaniaId} and estado = 'pendiente' and tipo = 'dado_golpe'`;
+      const resultado = await dormir(c, 1, e.agua !== "nada");
       await c.tx`insert into evento (campania_id, tipo, actor, datos) values (${c.campaniaId}, 'descanso', 'dm',
         ${c.tx.json({ texto: "El grupo hizo un descanso largo: recuperan PV, dados de golpe y conjuros." })})`;
       return { descansaron: resultado, dia: dia.dia, comida_y_agua: dia.personajes };
@@ -853,24 +886,36 @@ const HERRAMIENTAS = [
       const cj = buscarConjuro(nombreDeConjuro(e.conjuro));
       if (!cj)
         throw new ErrorHerramienta(
-          `"${e.conjuro}" no está en el Manual del Jugador. Si es un poder especial, narralo sin esta herramienta.`,
+          `"${e.conjuro}" no está en el Manual del Jugador: no existe y no pasa nada. Decíselo y ofrecele un conjuro de su hoja.`,
         );
-      // Solo se controla contra la hoja si en la hoja hay conjuros que se reconocen (un PDF raro no traba al DM).
       const sabe = (p.conjuros as string[]).flatMap((x) => buscarConjuro(nombreDeConjuro(x))?.nombre ?? []);
-      if (sabe.length && !sabe.includes(cj.nombre))
+      if (!sabe.includes(cj.nombre))
         throw new ErrorHerramienta(
-          `${p.nombre} no tiene ${cj.nombre} en su hoja. Tiene: ${sabe.join(", ")}.`,
+          `${p.nombre} no tiene ${cj.nombre} en su hoja. ${sabe.length ? `Tiene: ${sabe.join(", ")}` : "No sabe ningún conjuro"}. ` +
+            "Si es de un pergamino, una varita u otro objeto que lleva, resolvelo sin esta herramienta y sacale el objeto o la carga.",
         );
+      if (p.estado !== "consciente")
+        throw new ErrorHerramienta(`${p.nombre} está ${p.estado}: no puede lanzar conjuros.`);
       if (e.ritual && !cj.ritual) throw new ErrorHerramienta(`${cj.nombre} no se puede lanzar como ritual.`);
       if (e.ritual) await sinCombate(c, "lanzar un ritual");
-      const ef = efectosDe(p);
+      let ef = efectosDe(p);
       if (ef.furia) throw new ErrorHerramienta(`${p.nombre} está en furia: no puede lanzar conjuros.`);
       if (ef.forma)
         throw new ErrorHerramienta(
           `${p.nombre} está en forma de ${ef.forma.nombre}: no puede lanzar conjuros.`,
         );
 
-      const espacios = espaciosDe(p.clase, p.subclase, p.nivel, p.espacios_conjuro);
+      const ajeno = puestoAjeno(p as never, p.puesto);
+      if (ajeno)
+        throw new ErrorHerramienta(
+          `${p.nombre} lleva puesto algo que no sabe usar (${ajeno}): así no puede lanzar conjuros. Que se lo saque.`,
+        );
+
+      const conReaccion = await verTurno(c, p, `lanzar ${cj.nombre}`, /reacci/i.test(cj.tiempo));
+
+      // Los trucos y conjuros de su turno gastan la acción (o la adicional): lo que le queda para atacar cambia.
+      const co = conReaccion || /reacci/i.test(cj.tiempo) ? null : await combateActivo(c);
+      const espacios = espaciosDe(p as never, p.espacios_conjuro);
       let gasta: number | null = null;
       if (cj.nivel > 0 && !e.ritual) {
         if (e.nivel !== undefined && e.nivel < cj.nivel)
@@ -890,10 +935,22 @@ const HERRAMIENTAS = [
                 : "No le queda ninguno: los recupera con un descanso largo."),
           );
         }
-        espacios[gasta]!.usados++;
+        gastarEspacio(espacios[gasta]!);
         await c.tx`update personaje set espacios_conjuro = ${c.tx.json(espacios)} where id = ${p.id}`;
       }
+      if (co)
+        await anotarEnElTurno(c, co, p, (t) => ({
+          conjuros: [
+            ...(t.conjuros ?? []),
+            {
+              nombre: cj.nombre,
+              rayos: rayosDe(cj.nombre, p.nivel, gasta ?? 0),
+              adicional: /adicional/i.test(cj.tiempo),
+            },
+          ],
+        }));
       // Lanzar un conjuro delata al que estaba escondido.
+      ef = efectosDe(p);
       const sale = !!ef.escondido;
       if (sale) {
         delete ef.escondido;
@@ -913,6 +970,7 @@ const HERRAMIENTAS = [
         ...(cj.concentracion && { concentracion: cj.nombre }),
         ...(suelta && { deja_de_concentrarse_en: suelta }),
         ...(sale && { deja_de_estar_escondido: true }),
+        ...(conReaccion && { usa_su_reaccion: "si hace daño, seguí con atacar y reaccion" }),
         tiempo: cj.tiempo,
         alcance: cj.alcance,
         duracion: cj.duracion,
@@ -937,6 +995,7 @@ const HERRAMIENTAS = [
   ...HERRAMIENTAS_ACERTIJOS,
   ...HERRAMIENTAS_MUNDO,
   ...HERRAMIENTAS_VIAJE,
+  ...HERRAMIENTAS_TIEMPO,
 ];
 
 /** Las definiciones que se le pasan a Claude en `tools`. Orden fijo, para no romper la caché del prompt. */
@@ -979,7 +1038,8 @@ export async function ejecutarHerramienta(
     });
     return { type: "tool_result", tool_use_id: uso.id, content: JSON.stringify(resultado) };
   } catch (e) {
-    if (e instanceof ErrorHerramienta || e instanceof ErrorReglas) return fallo(uso, e.message);
+    if (e instanceof ErrorHerramienta || e instanceof ErrorReglas || e instanceof ErrorImportacion)
+      return fallo(uso, e.message);
     throw e;
   }
 }

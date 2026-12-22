@@ -17,10 +17,12 @@ describe("espacios de conjuro", () => {
   });
 
   it("los usados se guardan; el máximo sale del nivel (al subir, aparecen los nuevos)", () => {
-    expect(espaciosDe("mago", null, 3, { 1: { max: 2, usados: 2 } })).toEqual({
+    expect(espaciosDe({ clase: "mago", subclase: null, nivel: 3 }, { 1: { max: 2, usados: 2 } })).toEqual({
       1: { max: 4, usados: 2 },
       2: { max: 2, usados: 0 },
     });
-    expect(espaciosDe("mago", null, 1, { 1: { max: 4, usados: 3 } })).toEqual({ 1: { max: 2, usados: 2 } });
+    expect(espaciosDe({ clase: "mago", subclase: null, nivel: 1 }, { 1: { max: 4, usados: 3 } })).toEqual({
+      1: { max: 2, usados: 2 },
+    });
   });
 });

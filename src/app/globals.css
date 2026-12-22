@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+/* El celu acostado: poco alto y ancho de sobra. La mesa pasa a dos columnas (la historia y Hablar). */
+/* Notebooks y celus con poca altura: lo que se puede achicar, se achica. */
+@custom-variant bajo (@media (max-height: 850px));
+@custom-variant apaisado (@media (max-height: 500px) and (min-width: 600px) and (max-width: 1279px));
+
 /* Sistema de diseño "Pergamino" (ver docs/diseno/SISTEMA.md). Usar estos tokens, nunca hex sueltos. */
 @theme {
   --color-pergamino: #efe4cc; /* fondo */
@@ -187,6 +192,18 @@ body {
   background: var(--color-pergamino);
   color: var(--color-tinta);
   font-family: var(--font-sans);
+}
+
+/* Monitores ultraanchos y teles: todo un poco más grande (los tamaños van en rem), para leer de lejos. */
+@media (min-width: 2200px) {
+  html {
+    font-size: 112.5%;
+  }
+}
+@media (min-width: 3000px) and (min-height: 1200px) {
+  html {
+    font-size: 125%;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -63,9 +63,7 @@ function ListaCampanias({ campanias }: { campanias: CampaniaGuardada[] }) {
           <Link href={`/sala/${c.codigo}`} className="flex min-h-11 flex-col gap-1 hover:text-lacre">
             <span className="font-titulo text-xl font-bold">{c.nombre}</span>
             <span className="text-sm text-tinta-suave">
-              {c.personaje
-                ? `${c.personaje.nombre}, ${c.personaje.clase} ${c.personaje.nivel}`
-                : "Sin personaje"}
+              {c.personaje ? `${c.personaje.nombre}, ${c.personaje.clases}` : "Sin personaje"}
               {" · "}
               {c.jugadores} {c.jugadores === 1 ? "jugador" : "jugadores"}
               {c.duenio && " · la creaste vos"}

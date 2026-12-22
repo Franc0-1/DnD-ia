@@ -278,7 +278,7 @@ const EQUIPO_INICIAL: Record<Clase, { armas: Arma[]; resto: string[] }> = {
 /**
  * Conjuros que elige cada clase lanzadora en el nivel 1 (SRD 5.1): trucos y conjuros de nivel 1.
  * Clérigo y druida preparan su modificador de Sabiduría + 1 (mínimo 1); el mago anota 6 en su libro.
- * shortcut: no se valida que cada nombre sea un conjuro de la lista de su clase; cuando se cargue el catálogo, validarlo.
+ * Que cada nombre sea de la lista de su clase lo valida guiada.ts contra el catálogo.
  */
 export const CONJUROS_INICIALES: Partial<Record<Clase, { trucos: number; conjuros: number | "sab" }>> = {
   bardo: { trucos: 2, conjuros: 4 },

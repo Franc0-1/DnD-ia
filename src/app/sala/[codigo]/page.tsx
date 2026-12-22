@@ -5,7 +5,9 @@ import { codigoSala, verSala } from "@/modulos/campania";
 import { idJugador } from "@/modulos/db";
 import { usoDeLaSesion } from "@/modulos/dm";
 import { FormularioUnirse } from "../../formularios-sala";
+import { personajesPorRevisar } from "@/modulos/personajes";
 import { Lobby } from "./lobby";
+import { Revision } from "./revision";
 
 export const metadata: Metadata = { title: "Sala · dnd-ia" };
 
@@ -37,9 +39,16 @@ async function Sala({ params }: { params: Promise<{ codigo: string }> }) {
   return (
     <>
       <Lobby sala={sala} yo={yo} />
+      {yo.rol === "duenio" && <PorRevisar duenioId={yo.id} campaniaId={sala.id} codigo={sala.codigo} />}
       {yo.rol === "duenio" && <UsoIa campaniaId={sala.id} />}
     </>
   );
+}
+
+/** Solo para quien creó la sala: lo que tienen los personajes que no sale del Manual. */
+async function PorRevisar(p: { duenioId: string; campaniaId: string; codigo: string }) {
+  const personajes = await personajesPorRevisar(p.duenioId, p.campaniaId);
+  return personajes.length > 0 && <Revision codigo={p.codigo} personajes={personajes} />;
 }
 
 const dolares = new Intl.NumberFormat("es-AR", {

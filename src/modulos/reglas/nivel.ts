@@ -1,20 +1,27 @@
 import { entero, ErrorReglas, type Rng } from "./azar";
-import { dadoDeGolpe, reconocerClase } from "./clases";
+import { dadoDeGolpe, reconocerClase, type Clase } from "./clases";
+import { CONJUROS_INICIALES } from "./creacion";
 import {
   aplicarElecciones,
   eleccionesDeClase,
   eleccionesDeSubclase,
   type EstadoElecciones,
 } from "./elecciones";
+import { clasesDe, COMPETENCIAS_AL_SUMAR, enClase, faltaParaMulticlase, type ConClases } from "./multiclase";
 import { ATRIBUTOS, bonoCompetencia, modificador, nivelPorXp, XP_POR_NIVEL, type Atributo } from "./ficha";
 import {
   DOTE_SRD,
   esSubclaseSrd,
+  conjurosPreparados,
   magiaDelNivel,
+  nivelMaximoDeConjuro,
   RASGOS_DE_CLASE,
+  RASGOS_DE_NIVEL_1,
   rasgosDeSubclaseHasta,
   SUBCLASES,
 } from "./progresion";
+import { enElManual, OTRAS_DOTES, OTRAS_SUBCLASES } from "./manual";
+import { NOMBRE_ATRIBUTO, NOMBRE_CLASE } from "./textos";
 
 /** XP que hace falta para llegar a ese nivel (SRD 5.1). */
 export function xpParaNivel(nivel: number): number {
@@ -31,14 +38,16 @@ export function mejoraEnNivel(clase: string, nivel: number): boolean {
 export type MejoraAtributos =
   | { tipo: "dos_a_uno"; atributo: Atributo }
   | { tipo: "uno_a_dos"; atributos: [Atributo, Atributo] }
-  /** En lugar de mejorar atributos: la dote del SRD (Apresador) u otra acordada con el DM, por su nombre. */
+  /** En lugar de mejorar atributos: una dote del Manual del Jugador, por su nombre. */
   | { tipo: "dote"; dote: string };
 
 export interface EleccionNivel {
+  /** En qué clase sube: una que ya tiene o una nueva (multiclase). Sin decirlo, en la primera. */
+  clase?: Clase;
   /** Promedio (lo recomendado) o tirar el dado de golpe. */
   pv: "promedio" | "tirar";
   mejora?: MejoraAtributos;
-  /** Cuando le toca elegirla: la del SRD o una propia, por su nombre. */
+  /** Cuando le toca elegirla: la del SRD u otra del Manual del Jugador, por su nombre. */
   subclase?: string;
   /** Los nombres de los trucos y conjuros nuevos (los valida el servidor contra el catálogo). */
   trucos?: string[];
@@ -53,31 +62,63 @@ export interface EleccionNivel {
 export const pvPorNivel = (caras: number, modCon: number, tirado?: number) =>
   Math.max(1, (tirado ?? caras / 2 + 1) + modCon);
 
-/** Lo que trae el nivel siguiente, antes de elegir: para guiar al jugador y para validar. */
-export function queTraeElNivel(p: {
-  clase: string;
-  nivel: number;
-  subclase: string | null;
-  atributos: Record<Atributo, number>;
-  /** Lo que ya tiene: competencias, rasgos y trucos (para las elecciones). */
-  estado: EstadoElecciones;
-}) {
-  const clase = reconocerClase(p.clase);
+/** Los trucos y conjuros que da sumar una clase lanzadora en su nivel 1 (los que preparan, no aprenden). */
+function magiaAlSumar(clase: Clase, mod: Record<Atributo, number>) {
+  const inicial = CONJUROS_INICIALES[clase];
+  return {
+    trucos: inicial?.trucos ?? 0,
+    conjuros: typeof inicial?.conjuros === "number" ? inicial.conjuros : 0,
+    nivelMaximo: nivelMaximoDeConjuro(clase, 1),
+    deCualquierClase: false,
+    arcano: null,
+    preparados: conjurosPreparados(clase, 1, mod),
+  };
+}
+
+/**
+ * Lo que trae el nivel siguiente, antes de elegir: para guiar al jugador y para validar. `en`: la clase en la que
+ * sube (la primera, si no se dice). Los rasgos salen del nivel en esa clase; la competencia, del total.
+ */
+export function queTraeElNivel(
+  p: ConClases & {
+    atributos: Record<Atributo, number>;
+    /** Lo que ya tiene: competencias, rasgos y trucos (para las elecciones). */
+    estado: EstadoElecciones;
+  },
+  en?: Clase,
+) {
+  const clase = en ?? reconocerClase(p.clase);
   if (!clase) throw new ErrorReglas(`Clase desconocida: "${p.clase}"`);
-  const nivel = p.nivel + 1;
+  const { nivel: antes, subclase } = enClase(p, clase);
+  const nivel = antes + 1;
+  const nueva = antes === 0;
   const sub = SUBCLASES[clase];
-  const eligeSubclase = !p.subclase && nivel >= sub.nivel;
+  const eligeSubclase = !subclase && nivel >= sub.nivel;
+  // Defensa sin armadura no se gana dos veces.
+  const yaSinArmadura = clasesDe(p).some((c) => c.id === "barbaro" || c.id === "monje");
+  const alSumar = [
+    ...(COMPETENCIAS_AL_SUMAR[clase]
+      ? [`Competencias de ${NOMBRE_CLASE[clase]}: ${COMPETENCIAS_AL_SUMAR[clase]}`]
+      : []),
+    ...RASGOS_DE_NIVEL_1[clase].filter((r) => !yaSinArmadura || !r.startsWith("Defensa sin armadura")),
+  ];
   const mods = Object.fromEntries(ATRIBUTOS.map((a) => [a, modificador(p.atributos[a])])) as Record<
     Atributo,
     number
   >;
   return {
     clase,
-    nivel,
+    /** El nivel total al que llega, el que alcanza en esta clase y si la suma recién ahora. */
+    nivel: p.nivel + 1,
+    nivelDeClase: nivel,
+    nueva,
     caras: dadoDeGolpe(clase),
     mejora: mejoraEnNivel(clase, nivel),
-    competencia: bonoCompetencia(nivel),
-    rasgos: RASGOS_DE_CLASE[clase][nivel] ?? [],
+    competencia: bonoCompetencia(p.nivel + 1),
+    // Lo que ya tiene por otra clase (el ataque extra) no se repite.
+    rasgos: (nueva ? alSumar : (RASGOS_DE_CLASE[clase][nivel] ?? [])).filter(
+      (r) => !p.estado.rasgos.includes(r),
+    ),
     /** null si no le toca; si le toca, la del SRD con lo que da y lo que se elige hasta este nivel. */
     subclaseSrd: eligeSubclase
       ? {
@@ -89,13 +130,13 @@ export function queTraeElNivel(p: {
     /** Lo que se elige en este nivel por la clase (y por la subclase del SRD, si ya la tiene). */
     elecciones: [
       ...eleccionesDeClase(clase, nivel, p.estado),
-      ...(!eligeSubclase && esSubclaseSrd(clase, p.subclase)
+      ...(!eligeSubclase && esSubclaseSrd(clase, subclase)
         ? eleccionesDeSubclase(clase, nivel, false, p.estado)
         : []),
     ],
     /** Lo que suma su subclase en este nivel, si ya la tiene y es la del SRD. */
-    rasgosDeSubclase: !eligeSubclase && esSubclaseSrd(clase, p.subclase) ? (sub.rasgos[nivel] ?? []) : [],
-    magia: magiaDelNivel(clase, nivel, mods),
+    rasgosDeSubclase: !eligeSubclase && esSubclaseSrd(clase, subclase) ? (sub.rasgos[nivel] ?? []) : [],
+    magia: nueva ? magiaAlSumar(clase, mods) : magiaDelNivel(clase, nivel, mods),
   };
 }
 
@@ -104,11 +145,8 @@ export function queTraeElNivel(p: {
  * Si la Constitución sube, los niveles anteriores también ganan PV (1 por nivel por cada punto de modificador).
  */
 export function subirNivel(
-  p: {
-    clase: string;
-    nivel: number;
+  p: ConClases & {
     xp: number;
-    subclase: string | null;
     atributos: Record<Atributo, number>;
     estado: EstadoElecciones;
   },
@@ -116,8 +154,11 @@ export function subirNivel(
   rng: Rng,
 ) {
   if (p.nivel >= 20) throw new ErrorReglas("Ya está en el nivel máximo.");
-  const t = queTraeElNivel(p);
+  const t = queTraeElNivel(p, e.clase);
   const { nivel, caras } = t;
+  const falta = t.nueva ? faltaParaMulticlase(p, t.clase, p.atributos) : [];
+  if (falta.length)
+    throw new ErrorReglas(`Para sumar ${NOMBRE_CLASE[t.clase]} te falta: ${falta.join(", ")}.`);
   if (nivelPorXp(p.xp) < nivel)
     throw new ErrorReglas(`Todavía no le alcanza: necesita ${xpParaNivel(nivel)} XP y tiene ${p.xp}.`);
   const atributos = { ...p.atributos };
@@ -125,12 +166,23 @@ export function subirNivel(
   if (t.mejora) {
     if (!e.mejora) throw new ErrorReglas(`En el nivel ${nivel} mejora sus atributos: elegí cuáles.`);
     if (e.mejora.tipo === "dote") {
-      const dote = e.mejora.dote.trim();
-      if (!dote || dote.length > 60) throw new ErrorReglas("Escribí el nombre de la dote (hasta 60 letras).");
-      const srd = dote.toLowerCase() === DOTE_SRD.nombre.toLowerCase();
+      const dote = enElManual(e.mejora.dote, [DOTE_SRD.nombre, ...Object.keys(OTRAS_DOTES)]);
+      if (!dote) throw new ErrorReglas("Elegí una dote de la lista del manual.");
+      if (p.estado.rasgos.some((r) => r.startsWith(`Dote: ${dote}`)))
+        throw new ErrorReglas(`Ya tenés la dote ${dote}.`);
+      const pide = OTRAS_DOTES[dote];
+      if (Array.isArray(pide) && !pide.some((a) => atributos[a] >= 13))
+        throw new ErrorReglas(`${dote} pide ${pide.map((a) => NOMBRE_ATRIBUTO[a]).join(" o ")} 13 o más.`);
+      if (
+        pide === "conjuros" &&
+        !p.estado.trucos.length &&
+        !clasesDe(p).some((c) => c.id && nivelMaximoDeConjuro(c.id, c.nivel) > 0)
+      )
+        throw new ErrorReglas(`${dote} es para quien lanza conjuros.`);
+      const srd = dote === DOTE_SRD.nombre;
       if (srd && atributos[DOTE_SRD.requisito.atributo] < DOTE_SRD.requisito.minimo)
         throw new ErrorReglas(`${DOTE_SRD.nombre} pide Fuerza ${DOTE_SRD.requisito.minimo} o más.`);
-      rasgos.push(`Dote: ${srd ? DOTE_SRD.texto : `${dote} (acordada con el DM)`}`);
+      rasgos.push(`Dote: ${srd ? DOTE_SRD.texto : `${dote} (del manual)`}`);
     } else {
       const suma: [Atributo, number][] =
         e.mejora.tipo === "dos_a_uno"
@@ -149,11 +201,10 @@ export function subirNivel(
     }
   } else if (e.mejora) throw new ErrorReglas(`En el nivel ${nivel} no se mejoran atributos.`);
 
-  let subclase = p.subclase;
+  let subclase = enClase(p, t.clase).subclase;
   if (t.subclaseSrd) {
-    subclase = e.subclase?.trim() || null;
-    if (!subclase || subclase.length > 60)
-      throw new ErrorReglas("Elegí tu subclase (o escribí la que acordaste con el DM).");
+    subclase = enElManual(e.subclase ?? "", [SUBCLASES[t.clase].nombre, ...OTRAS_SUBCLASES[t.clase]]);
+    if (!subclase) throw new ErrorReglas("Elegí tu subclase de la lista del manual.");
     if (esSubclaseSrd(t.clase, subclase)) rasgos.push(...t.subclaseSrd.rasgos);
   } else if (e.subclase) throw new ErrorReglas("En este nivel no se elige subclase.");
   const pendientes = [
@@ -176,6 +227,8 @@ export function subirNivel(
       `En este nivel suma ${t.magia.trucos} trucos y ${t.magia.conjuros} conjuros nuevos, distintos.`,
     );
 
+  const otras = p.otras_clases ?? [];
+  const primera = t.clase === reconocerClase(p.clase);
   const antes = modificador(p.atributos.con);
   const ahora = modificador(atributos.con);
   const tirado = e.pv === "tirar" ? entero(rng, 1, caras) : undefined;
@@ -188,6 +241,13 @@ export function subirNivel(
     rasgos,
     competencias: elegido.competencias,
     subclase,
+    /** Cómo quedan guardadas sus clases. */
+    clases: {
+      subclase: primera ? subclase : p.subclase,
+      otras_clases: t.nueva
+        ? [...otras, { clase: t.clase, subclase, nivel: 1 }]
+        : otras.map((o) => (o.clase === t.clase ? { ...o, subclase, nivel: o.nivel + 1 } : o)),
+    },
     trucos,
     conjuros,
     arcano: e.arcano?.trim() || null,

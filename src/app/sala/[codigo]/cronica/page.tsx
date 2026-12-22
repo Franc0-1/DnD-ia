@@ -38,7 +38,7 @@ async function Contenido({ params }: { params: Promise<{ codigo: string }> }) {
         <h1 className="font-titulo text-4xl font-bold text-lacre">Crónica de {c.nombre}</h1>
         <p className="text-tinta-suave">
           {c.personajes
-            .map((p) => `${p.nombre} (${p.clase} ${p.nivel}${p.estado === "muerto" ? ", murió" : ""})`)
+            .map((p) => `${p.nombre} (${p.clases}${p.estado === "muerto" ? ", murió" : ""})`)
             .join(" · ") || "Todavía no hay personajes."}
         </p>
       </header>

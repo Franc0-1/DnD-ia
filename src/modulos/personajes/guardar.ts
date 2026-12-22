@@ -1,4 +1,5 @@
 import { db } from "@/modulos/db";
+import { deducirPuesto } from "@/modulos/reglas";
 import type { Borrador } from "./importar";
 import { ErrorImportacion } from "./pdf";
 
@@ -17,12 +18,26 @@ export async function guardarPersonaje(
     join miembro m on m.campania_id = c.id and m.perfil_id = ${perfilId}
     where c.codigo_sala = ${codigoSala} and c.deleted_at is null`;
   if (!c) throw new ErrorImportacion("No sos parte de esa sala.");
+  // Nadie entra con más nivel que el resto del grupo.
+  const [{ tope }] = (await sql`select max(nivel) as tope from personaje
+    where campania_id = ${c.id} and estado <> 'muerto' and perfil_id <> ${perfilId}`) as unknown as [
+    { tope: number | null },
+  ];
+  if (tope !== null && b.nivel > tope)
+    throw new ErrorImportacion(
+      `Tu personaje es de nivel ${b.nivel} y el grupo va por el ${tope}: traelo en ese nivel, así juegan parejo.`,
+    );
 
+  const puesto =
+    b.puesto ?? deducirPuesto({ ...b, subclase: null, otras_clases: b.otrasClases }, b.equipo, b.ca);
   const ficha = {
     nombre: b.nombre,
     raza: b.raza,
     clase: b.clase,
     nivel: b.nivel,
+    otras_clases: sql.json((b.otrasClases ?? []) as never),
+    // Lo que tenía a medio hacer era del personaje anterior.
+    proyectos: sql.json([]),
     xp: b.xp,
     trasfondo: b.trasfondo || null,
     alineamiento: b.alineamiento || null,
@@ -31,6 +46,9 @@ export async function guardarPersonaje(
     pv_actual: b.pvActual,
     pv_temp: b.pvTemp,
     ca: b.ca,
+    puesto: puesto && sql.json(puesto as never),
+    // Lo que había aprobado quien creó la sala era del personaje anterior.
+    revisado: [],
     velocidad: b.velocidad,
     competencias: b.competencias,
     rasgos: sql.json(b.rasgos),

@@ -194,6 +194,40 @@ export const RASGOS_DE_CLASE: Record<Clase, Record<number, string[]>> = {
   },
 };
 
+/** Los del nivel 1: se anotan al sumar la clase (multiclase); quien empieza en ella ya los tiene en su hoja. */
+export const RASGOS_DE_NIVEL_1: Record<Clase, string[]> = {
+  barbaro: [
+    "Furia: 2 usos por descanso largo; más daño cuerpo a cuerpo y resistencia al daño físico",
+    "Defensa sin armadura: sin armadura, tu CA es 10 + Destreza + Constitución",
+  ],
+  bardo: ["Inspiración bárdica: le das a un aliado un d6 para sumar a una tirada"],
+  brujo: ["Magia de pacto: pocos espacios de conjuro, pero vuelven con el descanso corto"],
+  clerigo: ["Lanzamiento de conjuros: preparás conjuros de clérigo cada día, con Sabiduría"],
+  druida: [
+    "Druídico: el idioma secreto de los druidas",
+    "Lanzamiento de conjuros: preparás conjuros de druida cada día, con Sabiduría",
+  ],
+  explorador: [],
+  guerrero: ["Segundo aliento: una vez por descanso te curás 1d10 + tu nivel de guerrero"],
+  hechicero: ["Lanzamiento de conjuros: conocés conjuros de hechicero, con Carisma"],
+  mago: [
+    "Lanzamiento de conjuros: tenés un libro de conjuros de mago, con Inteligencia",
+    "Recuperación arcana: una vez por día, en un descanso corto, recuperás algunos espacios",
+  ],
+  monje: [
+    "Defensa sin armadura: sin armadura ni escudo, tu CA es 10 + Destreza + Sabiduría",
+    "Artes marciales: pegás desarmado con un d4 y Destreza, y un golpe más como acción adicional",
+  ],
+  paladin: [
+    "Sentido divino: sentís celestiales, infernales y muertos vivientes cerca",
+    "Imposición de manos: una reserva de 5 PV por nivel de paladín para curar",
+  ],
+  picaro: [
+    "Ataque furtivo: +1d6 una vez por turno, con ventaja o con un aliado al lado del enemigo",
+    "Jerga de ladrones: el idioma secreto de los pícaros",
+  ],
+};
+
 /** La subclase del SRD de cada clase, en qué nivel se elige y qué da después. */
 export const SUBCLASES: Record<
   Clase,
@@ -393,6 +427,22 @@ const PREPARAN: Partial<Record<Clase, { atributo: Atributo; mitad: boolean }>> =
   clerigo: { atributo: "sab", mitad: false },
   druida: { atributo: "sab", mitad: false },
   paladin: { atributo: "car", mitad: true },
+};
+
+/** Con qué atributo lanza cada clase (guerrero y pícaro, por sus subclases arcanas). */
+export const ATRIBUTO_DE_CONJUROS: Record<Clase, Atributo> = {
+  barbaro: "sab",
+  bardo: "car",
+  brujo: "car",
+  clerigo: "sab",
+  druida: "sab",
+  explorador: "sab",
+  guerrero: "intel",
+  hechicero: "car",
+  mago: "intel",
+  monje: "sab",
+  paladin: "car",
+  picaro: "intel",
 };
 
 /** El nivel de conjuro más alto que puede aprender la clase en ese nivel (0 si todavía no lanza). */

@@ -21,6 +21,7 @@ describe("definiciones de herramientas", () => {
       "agotamiento",
       "dar_objeto",
       "quitar_objeto",
+      "ponerse",
       "mensaje_secreto",
       "dar_inspiracion",
       "registrar_hecho",
@@ -49,6 +50,7 @@ describe("definiciones de herramientas", () => {
       "pasar_turno",
       "terminar_combate",
       "accion_de_combate",
+      "montura",
       "poner_trampa",
       "disparar_trampa",
       "marcar_trampa",
@@ -59,6 +61,7 @@ describe("definiciones de herramientas", () => {
       "anotar_lugar",
       "caer",
       "saltar",
+      "tiempo_libre",
     ]);
     for (const d of definicionesHerramientas) {
       expect(d.name).toMatch(/^[a-zA-Z0-9_-]{1,64}$/);

@@ -1,5 +1,26 @@
 import { db } from "@/modulos/db";
+import { textoClases, type OtraClase } from "@/modulos/reglas";
 import { generarCodigo } from "./codigo";
+
+/** `clase` es la primera (la del retrato); `clases`, todas con su nivel: "guerrero 3 / mago 2". */
+interface PersonajeDeSala {
+  nombre: string;
+  clase: string;
+  clases: string;
+}
+
+const personajeDe = (f: Record<string, unknown>): PersonajeDeSala | null =>
+  f.pj_nombre
+    ? {
+        nombre: f.pj_nombre as string,
+        clase: f.pj_clase as string,
+        clases: textoClases({
+          clase: f.pj_clase as string,
+          nivel: f.pj_nivel as number,
+          otras_clases: f.pj_otras as OtraClase[],
+        }),
+      }
+    : null;
 
 export interface Sala {
   id: string;
@@ -12,7 +33,7 @@ export interface Sala {
     id: string;
     nombre: string;
     rol: "duenio" | "jugador";
-    personaje: { nombre: string; clase: string; nivel: number } | null;
+    personaje: PersonajeDeSala | null;
   }[];
 }
 
@@ -63,7 +84,7 @@ export async function unirseASala(perfilId: string, codigo: string) {
 export async function verSala(perfilId: string, codigo: string): Promise<Sala | null> {
   const filas = await db()`
     select c.id, c.nombre, c.codigo_sala, c.modo_muerte, c.cerrada, p.id as perfil_id, p.nombre as perfil_nombre, m.rol,
-      pj.nombre as pj_nombre, pj.clase as pj_clase, pj.nivel as pj_nivel
+      pj.nombre as pj_nombre, pj.clase as pj_clase, pj.nivel as pj_nivel, pj.otras_clases as pj_otras
     from campania c
     join miembro m on m.campania_id = c.id
     join perfil p on p.id = m.perfil_id
@@ -83,7 +104,7 @@ export async function verSala(perfilId: string, codigo: string): Promise<Sala | 
       id: f.perfil_id,
       nombre: f.perfil_nombre,
       rol: f.rol,
-      personaje: f.pj_nombre ? { nombre: f.pj_nombre, clase: f.pj_clase, nivel: f.pj_nivel } : null,
+      personaje: personajeDe(f),
     })),
   };
 }
@@ -93,7 +114,7 @@ export interface CampaniaGuardada {
   codigo: string;
   duenio: boolean;
   jugadores: number;
-  personaje: { nombre: string; clase: string; nivel: number } | null;
+  personaje: PersonajeDeSala | null;
   /** Lo último que pasó en la mesa (o cuando se creó). */
   actividad: Date;
   /** Archivada por quien la creó: no se juega hasta que la reactive. */
@@ -103,7 +124,7 @@ export interface CampaniaGuardada {
 /** Las campañas de las que el jugador es miembro, la más jugada hace menos primero. */
 export async function misCampanias(perfilId: string): Promise<CampaniaGuardada[]> {
   const filas = await db()`
-    select c.nombre, c.codigo_sala, c.estado, m.rol, pj.nombre as pj_nombre, pj.clase as pj_clase, pj.nivel as pj_nivel,
+    select c.nombre, c.codigo_sala, c.estado, m.rol, pj.nombre as pj_nombre, pj.clase as pj_clase, pj.nivel as pj_nivel, pj.otras_clases as pj_otras,
       (select count(*) from miembro x where x.campania_id = c.id)::int as jugadores,
       greatest(c.created_at, (select max(created_at) from mensaje where campania_id = c.id)) as actividad
     from campania c
@@ -116,7 +137,7 @@ export async function misCampanias(perfilId: string): Promise<CampaniaGuardada[]
     codigo: f.codigo_sala,
     duenio: f.rol === "duenio",
     jugadores: f.jugadores,
-    personaje: f.pj_nombre ? { nombre: f.pj_nombre, clase: f.pj_clase, nivel: f.pj_nivel } : null,
+    personaje: personajeDe(f),
     actividad: f.actividad,
     archivada: f.estado !== "activa",
   }));

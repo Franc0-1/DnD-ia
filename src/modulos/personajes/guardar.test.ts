@@ -86,6 +86,15 @@ describe.skipIf(!process.env.DATABASE_URL)("guardar personaje (base real)", () =
     ]);
 
     await expect(guardarPersonaje(ajeno, codigo, franco)).rejects.toThrow(ErrorImportacion);
+    // Otro no entra con más nivel que el grupo.
+    const [{ id }] = (await db()`select id from campania where codigo_sala = ${codigo}`) as unknown as [
+      { id: string },
+    ];
+    await db()`insert into miembro (campania_id, perfil_id, rol) values (${id}, ${ajeno}, 'jugador')`;
+    await expect(guardarPersonaje(ajeno, codigo, { ...franco, nivel: 20 })).rejects.toThrow(
+      /grupo va por el 2/,
+    );
+    await db()`delete from miembro where campania_id = ${id} and perfil_id = ${ajeno}`;
     salaDeAna = codigo;
   });
 

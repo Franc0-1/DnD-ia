@@ -2,14 +2,18 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import type { Hoja } from "@/modulos/personajes";
+import type { Hoja, Multiclase } from "@/modulos/personajes";
 import {
   ATRIBUTOS,
   DOTE_SRD,
   modificador,
   NOMBRE_ATRIBUTO,
+  NOMBRE_CLASE,
+  OTRAS_DOTES,
+  OTRAS_SUBCLASES,
   pvPorNivel,
   type Atributo,
+  type Clase,
 } from "@/modulos/reglas";
 import { subirNivelAccion } from "./acciones";
 import { comoOpciones, Elegir, opcion } from "./elegir";
@@ -19,11 +23,21 @@ const legend = "mb-1 font-bold";
 type Mejora = "dos_a_uno" | "uno_a_dos" | "dote";
 
 /**
- * Cuando le alcanza la XP, el jugador sube de nivel paso a paso: PV, subclase, atributos o dote, y conjuros.
+ * Cuando le alcanza la XP, el jugador sube de nivel paso a paso: en qué clase, PV, subclase, atributos o dote, y conjuros.
  * Todo explicado para quien no sabe las reglas; el servidor valida y aplica.
  */
-export function SubirNivel({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
+export function SubirNivel({
+  hoja: h,
+  multiclase,
+  sala,
+}: {
+  hoja: Hoja;
+  /** Las otras clases en las que puede subir. null si no puede subir. */
+  multiclase: Multiclase | null;
+  sala: string;
+}) {
   const router = useRouter();
+  const [clase, setClase] = useState<Clase | "">(""); // vacía: la primera
   const [pv, setPv] = useState<"promedio" | "tirar">("promedio");
   const [tipo, setTipo] = useState<Mejora>("dos_a_uno");
   const [primero, setPrimero] = useState<Atributo | "">("");
@@ -40,7 +54,7 @@ export function SubirNivel({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
   const [hecho, setHecho] = useState<string | null>(null);
   const [subiendo, startTransition] = useTransition();
 
-  const s = h.subida;
+  const s = multiclase?.opciones.find((o) => o.clase === clase) ?? h.subida;
   if (!s && !hecho) return null;
   const valor = (a: Atributo) => h.ficha.atributos[a];
   const elegibles = (suma: number) => ATRIBUTOS.filter((a) => valor(a) + suma <= 20);
@@ -49,6 +63,18 @@ export function SubirNivel({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
   const pendientes = s
     ? [...s.elecciones, ...(s.subclaseSrd && subclase === "srd" ? s.subclaseSrd.elecciones : [])]
     : [];
+
+  /** Lo elegido era para otra clase u otro nivel. */
+  function limpiar() {
+    setPrimero("");
+    setSegundo("");
+    setSubclase("srd");
+    setOtraSubclase("");
+    setTrucos([]);
+    setConjuros([]);
+    setArcano([]);
+    setElecciones({});
+  }
 
   function subir() {
     if (!s) return;
@@ -70,6 +96,7 @@ export function SubirNivel({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
     if (falta) return setError(`${falta.titulo}: elegí ${falta.cuantos}.`);
     startTransition(async () => {
       const r = await subirNivelAccion(sala, {
+        clase: s.clase,
         pv,
         mejora,
         subclase: s.subclaseSrd ? (subclase === "srd" ? s.subclaseSrd.nombre : otraSubclase) : undefined,
@@ -84,12 +111,8 @@ export function SubirNivel({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
       setError(r.ok ? null : r.error);
       if (!r.ok) return;
       setHecho(r.texto);
-      setPrimero("");
-      setSegundo("");
-      setTrucos([]);
-      setConjuros([]);
-      setArcano([]);
-      setElecciones({});
+      setClase("");
+      limpiar();
       router.refresh();
     });
   }
@@ -118,6 +141,53 @@ export function SubirNivel({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
             </p>
           </div>
 
+          {multiclase && h.subida && (
+            <div className="flex flex-col gap-2">
+              <label htmlFor="subir-clase" className="font-bold">
+                ¿En qué clase?
+              </label>
+              <p id="subir-clase-ayuda" className="text-sm text-tinta-suave">
+                Lo común es seguir en la tuya. También podés sumar otra (multiclase): empezás en su nivel 1 y
+                tardás más en llegar a lo mejor de la que ya tenés.
+              </p>
+              <select
+                id="subir-clase"
+                aria-describedby="subir-clase-ayuda"
+                value={s.clase}
+                disabled={subiendo}
+                onChange={(e) => {
+                  setClase(e.target.value as Clase);
+                  setError(null);
+                  limpiar();
+                }}
+                className={`${campo} self-start`}
+              >
+                {[h.subida, ...multiclase.opciones].map((o) => (
+                  <option key={o.clase} value={o.clase}>
+                    {o.nueva
+                      ? `Sumar ${NOMBRE_CLASE[o.clase]}`
+                      : `Seguir en ${NOMBRE_CLASE[o.clase]}: pasa a nivel ${o.nivelDeClase}`}
+                  </option>
+                ))}
+              </select>
+              {multiclase.faltan.length > 0 && (
+                <details className="text-sm text-tinta-suave">
+                  <summary className="min-h-11 cursor-pointer content-center">
+                    Las clases que todavía no podés sumar
+                  </summary>
+                  <ul className="list-disc pl-5">
+                    {multiclase.faltan.map((f) => (
+                      <li key={f.clase}>
+                        <span className="capitalize">{NOMBRE_CLASE[f.clase]}</span>: te falta{" "}
+                        {f.falta.join(", ")}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </div>
+          )}
+
           {(rasgos.length > 0 ||
             s.competencia > h.calculo.bonoCompetencia ||
             s.magia.preparados !== null) && (
@@ -130,12 +200,13 @@ export function SubirNivel({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
                 {s.competencia > h.calculo.bonoCompetencia && (
                   <li>Bono de competencia +{s.competencia}: todo en lo que sos competente sale mejor</li>
                 )}
-                {s.magia.preparados !== null && s.magia.preparados > (h.prepara?.cuantos ?? 0) && (
-                  <li>
-                    Podés tener {s.magia.preparados} conjuros preparados, hasta nivel {s.magia.nivelMaximo}:
-                    elegilos en «Conjuros preparados»
-                  </li>
-                )}
+                {s.magia.preparados !== null &&
+                  s.magia.preparados > (h.prepara.find((p) => p.clase === s.clase)?.cuantos ?? 0) && (
+                    <li>
+                      Podés tener {s.magia.preparados} conjuros de {NOMBRE_CLASE[s.clase]} preparados, hasta
+                      nivel {s.magia.nivelMaximo}: elegilos en «Conjuros preparados»
+                    </li>
+                  )}
               </ul>
             </div>
           )}
@@ -161,7 +232,8 @@ export function SubirNivel({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
             <fieldset className="flex flex-col gap-2">
               <legend className={legend}>Tu subclase</legend>
               <p className="text-sm text-tinta-suave">
-                Es el camino que sigue tu {h.clase} desde ahora: le da rasgos propios en algunos niveles.
+                Es el camino que sigue tu {NOMBRE_CLASE[s.clase]} desde ahora: le da rasgos propios en algunos
+                niveles.
               </p>
               <label className={opcion}>
                 <input
@@ -181,17 +253,20 @@ export function SubirNivel({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
                   checked={subclase === "propia"}
                   onChange={() => setSubclase("propia")}
                 />
-                Otra, que acordé con el DM
+                Otra del Manual del Jugador
               </label>
               {subclase === "propia" && (
-                <input
-                  aria-label="Nombre de tu subclase"
+                <select
+                  aria-label="Tu subclase"
                   value={otraSubclase}
-                  maxLength={60}
                   onChange={(e) => setOtraSubclase(e.target.value)}
-                  placeholder="Por ejemplo: Maestro de batalla"
                   className={campo}
-                />
+                >
+                  <option value="">Elegí una subclase</option>
+                  {OTRAS_SUBCLASES[s.clase].map((x) => (
+                    <option key={x}>{x}</option>
+                  ))}
+                </select>
               )}
             </fieldset>
           )}
@@ -243,20 +318,23 @@ export function SubirNivel({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
                       checked={dote === "propia"}
                       onChange={() => setDote("propia")}
                     />
-                    Otra, que acordé con el DM
+                    Otra del Manual del Jugador
                   </label>
                   {(dote === "propia" || !puedeApresador) && (
-                    <input
-                      aria-label="Nombre de la dote"
+                    <select
+                      aria-label="Tu dote"
                       value={otraDote}
-                      maxLength={60}
                       onChange={(e) => {
                         setDote("propia");
                         setOtraDote(e.target.value);
                       }}
-                      placeholder="Por ejemplo: Alerta"
                       className={campo}
-                    />
+                    >
+                      <option value="">Elegí una dote</option>
+                      {Object.keys(OTRAS_DOTES).map((x) => (
+                        <option key={x}>{x}</option>
+                      ))}
+                    </select>
                   )}
                 </div>
               ) : (
@@ -312,7 +390,7 @@ export function SubirNivel({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
             <Elegir
               titulo={`Trucos nuevos: elegí ${s.magia.trucos}`}
               ayuda="Los trucos son conjuros chicos que usás todas las veces que quieras."
-              opciones={comoOpciones(s.opciones.trucos.map((nombre) => ({ nombre, nivel: 0 })))}
+              opciones={comoOpciones(s.opciones.trucos)}
               cuantos={s.magia.trucos}
               elegidos={trucos}
               cambiar={setTrucos}
@@ -332,7 +410,7 @@ export function SubirNivel({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
             <Elegir
               titulo={`Arcano místico: un conjuro de nivel ${s.magia.arcano}`}
               ayuda="Lo lanzás una vez por descanso largo, sin gastar espacios."
-              opciones={comoOpciones(s.opciones.arcano.map((nombre) => ({ nombre, nivel: s.magia.arcano! })))}
+              opciones={comoOpciones(s.opciones.arcano)}
               cuantos={1}
               elegidos={arcano}
               cambiar={setArcano}

@@ -122,11 +122,12 @@ describe("importar la hoja de Franco", async () => {
       "habilidad:supervivencia",
     ]);
     expect(borrador).toMatchObject({
-      equipo: ["Espadas Duales.", "Daga.", "Una cuerda"],
+      equipo: ["Espadas Duales.", "Daga.", "Una cuerda", "Armadura de cuero tachonado"],
+      puesto: { armadura: "Armadura de cuero tachonado", escudo: null },
       ataques: [
-        "Espada Larga: +5, 1d8+3 corte",
-        "Arco Largo: +5, 1d8+3 perfo.",
-        "Ataque desarmado: +3, 1 contundente",
+        "Espada Larga: +4, 1d8+2 cortante",
+        "Arco Largo: +4, 1d8+2 perforante",
+        "Ataque desarmado: +4, 1+2 contundente",
         "Cantico elfo: Luz",
       ],
       conjuros: ["Luz"],
@@ -157,11 +158,13 @@ describe("importar la hoja de Franco", async () => {
 });
 
 describe("casos borde", () => {
-  it("detecta una habilidad mal sumada y reconoce la pericia", async () => {
-    const { borrador, avisos } = await importarPdf(
-      await hoja({ ...franco, Athletics: "6", Survival: "5" }, competenciasFranco),
-    );
-    expect(borrador.competencias).toContain("pericia:atletismo");
+  it("detecta una habilidad mal sumada y reconoce la pericia de las clases que la tienen", async () => {
+    const con = async (ClassLevel: string) =>
+      importarPdf(await hoja({ ...franco, ClassLevel, Athletics: "6", Survival: "5" }, competenciasFranco));
+    expect((await con("pícaro 1")).borrador.competencias).toContain("pericia:atletismo");
+    const { borrador, avisos } = await con("guerrero 1");
+    expect(borrador.competencias).not.toContain("pericia:atletismo");
+    expect(avisos.find((a) => a.campo === "Habilidad atletismo")).toMatchObject({ calculado: "+4" });
     expect(avisos.find((a) => a.campo === "Habilidad supervivencia")).toMatchObject({
       enHoja: "+5",
       calculado: "+2",
@@ -180,6 +183,100 @@ describe("casos borde", () => {
     );
     expect(borrador.pvMax).toBe(12);
     expect(avisos.find((a) => a.campo === "PV máximos")).toMatchObject({ enHoja: "30", calculado: "12" });
+  });
+
+  it("multiclase: la primera es con la que empezó y los PV salen del dado de cada una", async () => {
+    const multi = { ...franco, HPMax: "38", CurrentHP: "38", "Spells 1": "Escudo" };
+    const r = await importarPdf(
+      await hoja({ ...multi, ClassLevel: "Guerrero 3 / Mago 2", ProfBonus: "3" }, competenciasFranco),
+    );
+    expect(r.borrador).toMatchObject({
+      clase: "guerrero",
+      nivel: 5,
+      otrasClases: [{ clase: "mago", nivel: 2, subclase: null }],
+      pvMax: 38, // 12 + 2 niveles de d10 y 2 de d6, con +2 de Constitución
+      conjuros: ["Luz (truco, mago)", "Escudo (mago)"],
+    });
+    expect(r.avisos.map((a) => a.campo)).not.toContain("Puntos de golpe");
+    // El máximo es 12 + 24 + 16 = 52.
+    const alto = await importarPdf(
+      await hoja({ ...multi, HPMax: "53", ClassLevel: "Guerrero 3 / Mago 2" }, competenciasFranco),
+    );
+    expect(alto.borrador.pvMax).toBe(40);
+    for (const ClassLevel of ["Guerrero 3 / Mago", "Guerrero 3 / Guerrero 2", "Guerrero 3 / Artífice 2"])
+      await expect(importarPdf(await hoja({ ...franco, ClassLevel }))).rejects.toThrow(ErrorImportacion);
+  });
+
+  it("no deja traer poderes, armas, conjuros ni objetos inventados, y dice por qué", async () => {
+    const { borrador, avisos } = await importarPdf(
+      await hoja(
+        {
+          ...franco,
+          Attack2: "Rayo de la muerte",
+          AtkBonus2: "+20",
+          Damage2: "10d10",
+          Attack3: "Daga +3",
+          AtkBonus3: "+9",
+          Damage3: "1d4+7",
+          AttacksSpellsMisc: "Patada sísmica 8d8\nJuro proteger al rey",
+          FeaturesTraits: "Inmortal: no puedo morir\nVisión en la oscuridad",
+          Equipment: "Cuerda\nEspada larga +3\nAnillo que otorga deseos\nPistola\nSímbolo sagrado",
+          "Spells 1": "Bola de fuego",
+          "Spells 2": "Rayo de chocolate",
+          ArmorWorn: "Armadura de los dioses",
+          ACworn: "30",
+          Gold: "900000",
+          Speed: "200",
+        },
+        [...competenciasFranco, "DEXsavePROF"],
+        razas,
+      ),
+    );
+    expect(borrador).toMatchObject({
+      ataques: ["Espada Larga: +4, 1d8+2 cortante", "Daga: +4, 1d4+2 perforante", "Juro proteger al rey"],
+      rasgos: ["Visión en la oscuridad"],
+      equipo: ["Cuerda", "Símbolo sagrado"],
+      conjuros: ["Luz"], // el truco de alto elfo
+      ca: 12,
+      velocidad: 30,
+      monedas: { oro: 250, cobre: 0 },
+    });
+    expect(borrador.competencias.filter((c) => c.startsWith("salvacion:"))).toEqual([
+      "salvacion:fue",
+      "salvacion:con",
+    ]);
+    expect(avisos.map((a) => a.campo)).toEqual(
+      expect.arrayContaining([
+        "Ataque: Rayo de la muerte",
+        "Rasgo: Inmortal: no puedo morir",
+        "Equipo: Pistola",
+        "Conjuro: Bola de fuego",
+        "Conjuro: Rayo de chocolate",
+        "Armadura",
+        "Monedas",
+        "Velocidad",
+      ]),
+    );
+  });
+
+  it("los números imposibles que eligió el jugador se corrigen en el PDF, no se adivinan", async () => {
+    const con = async (cambios: Record<string, string>, marcados = competenciasFranco) =>
+      importarPdf(await hoja({ ...franco, ...cambios }, marcados));
+    await expect(con({ STRscore: "30" })).rejects.toThrow(/pasar de 20: revisá Fuerza/);
+    const todo20 = { STRscore: "20", DEXscore: "20", CONscore: "20", INTscore: "20", WISscore: "20" };
+    await expect(con(todo20)).rejects.toThrow(/suman 112/);
+    await expect(con({ ClassLevel: "Dios 1" })).rejects.toThrow(/clase del manual/);
+    const muchas = ["acroPROF", "arcanaPROF", "decepPROF", "stealthPROF"];
+    await expect(con({}, [...competenciasFranco, ...muchas])).rejects.toThrow(/9 habilidades/);
+    const trucos = ["Luz", "Mano de mago", "Mensaje", "Amigos", "Remendar", "Toque gélido", "Resistencia"];
+    const mago = {
+      ClassLevel: "Mago 1",
+      HPMax: "8",
+      ...Object.fromEntries(trucos.map((x, i) => [`Spells ${i}`, x])),
+    };
+    await expect(
+      con({ ...mago, "Spells 7": "Prestidigitación", "Spells 8": "Saeta de fuego" }),
+    ).rejects.toThrow(/8 trucos/);
   });
 
   it("raza vacía o ilegible: queda vacía y avisa", async () => {

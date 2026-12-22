@@ -1,6 +1,9 @@
+import type { EsteTurno } from "./golpes";
+import type { Montura } from "./monturas";
 import { FUENTES_DE_LUZ, type FuenteDeLuz } from "./luz";
 import { reconocerClase, type Clase } from "./clases";
 import { bonoCompetencia, modificador, type Atributo } from "./ficha";
+import { clasesDe, type ConClases } from "./multiclase";
 import { esSubclaseSrd } from "./progresion";
 
 // Los rasgos de clase que se gastan o cambian una tirada, con sus números (SRD 5.1). Lo narrativo (evasión,
@@ -33,18 +36,29 @@ export const RECURSOS = [
 export type IdRecurso = (typeof RECURSOS)[number];
 
 /** Lo justo de la hoja para saber qué rasgos tiene. */
-export interface Quien {
-  clase: string;
-  subclase: string | null;
-  nivel: number;
+export interface Quien extends ConClases {
   atributos: Record<Atributo, number>;
 }
 
 const desde = <T>(nivel: number, tabla: [number, T][]) =>
   tabla.reduce<T | undefined>((r, [n, v]) => (nivel >= n ? v : r), undefined);
 
-/** Los usos máximos de cada rasgo que tiene. */
+/**
+ * Los usos máximos de cada rasgo que tiene, por el nivel en cada clase. Canalizar divinidad de clérigo y de paladín
+ * no se suman: valen los de la que da más.
+ */
 export function recursosMaximos(q: Quien): Partial<Record<IdRecurso, Recurso>> {
+  const r: Partial<Record<IdRecurso, Recurso>> = {};
+  for (const c of clasesDe(q))
+    for (const [id, x] of Object.entries(recursosDeClase({ ...c, atributos: q.atributos })) as [
+      IdRecurso,
+      Recurso,
+    ][])
+      if ((r[id]?.max ?? 0) < (x.max ?? Infinity)) r[id] = x;
+  return r;
+}
+
+function recursosDeClase(q: Quien): Partial<Record<IdRecurso, Recurso>> {
   const c = reconocerClase(q.clase);
   const n = q.nivel;
   const mod = (a: Atributo) => modificador(q.atributos[a]);
@@ -202,6 +216,16 @@ export const dadosCriticoBrutal = (clase: string, nivel: number) =>
       ])!
     : 0;
 
+/** Lo que pega con todas sus clases: Ataque extra no se suma (vale el mayor), el crítico es el más fácil. */
+export const golpesDe = (p: ConClases) => {
+  const cs = clasesDe(p);
+  return {
+    ataques: Math.max(...cs.map((c) => ataquesPorAccion(c.clase, c.nivel))),
+    criticoDesde: Math.min(...cs.map((c) => criticoDesde(c.clase, c.subclase, c.nivel))),
+    brutal: Math.max(...cs.map((c) => dadosCriticoBrutal(c.clase, c.nivel))),
+  };
+};
+
 /** Castigo divino: 2d8 con un espacio de nivel 1, uno más por nivel (hasta 5d8), +1d8 contra muertos vivientes e infernales. */
 export const dadosCastigo = (nivelEspacio: number, contraMalditos: boolean) =>
   `${Math.min(5, 1 + nivelEspacio) + (contraMalditos ? 1 : 0)}d8`;
@@ -268,6 +292,10 @@ export interface Efectos {
   inspiracion_bardica?: number;
   /** Lo que es una vez por turno (ataque furtivo…): en qué turno lo usó. */
   una_vez?: Record<string, string>;
+  /** Lo que ya hizo en su turno: con eso se cuentan sus ataques. */
+  este_turno?: EsteTurno;
+  /** Su animal, montado o no: conserva los PV entre peleas. `de`: cómo figura en lo que lleva. */
+  montura?: Montura & { pvMax: number; montado: boolean; de?: string; esquiva?: boolean };
   /** Lo que lleva encendido (antorcha, linterna…): alumbra donde esté. */
   luz?: FuenteDeLuz;
 }
@@ -277,6 +305,8 @@ export interface Forma {
   pvMax: number;
   ca: number;
   velocidad: number;
+  /** Lo que nada, si es una bestia que nada. */
+  nado?: number;
   ataque: { nombre: string; bono: number; danio: string; tipo: string };
 }
 
@@ -292,6 +322,8 @@ export function textoEfectos(e: Efectos): string[] {
     e.esquiva && "esquivando: lo atacan con desventaja",
     e.escondido && `escondido (Sigilo ${e.escondido})`,
     e.preparada && `preparó: ${e.preparada}`,
+    e.montura &&
+      `${e.montura.montado ? "montado en" : "tiene cerca su montura:"} ${e.montura.nombre} (PV ${e.montura.pv}/${e.montura.pvMax}, CA ${e.montura.ca}, ${e.montura.velocidad} pies)${e.montura.esquiva ? ", que esquiva" : ""}`,
     e.luz && `alumbra con ${FUENTES_DE_LUZ[e.luz].nombre}`,
   ].filter((x): x is string => !!x);
 }
@@ -304,6 +336,7 @@ export const EFECTOS_DE_COMBATE = [
   "esquiva",
   "carrera",
   "una_vez",
+  "este_turno",
   "destrabado",
   "escondido",
   "preparada",

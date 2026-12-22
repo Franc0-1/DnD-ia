@@ -8,8 +8,15 @@ export interface DadosDeGolpe {
   usados: number;
 }
 
-/** Por nivel de conjuro. `extra`: los que creó un hechicero con puntos de hechicería (se van con el descanso largo). */
-export type EspaciosConjuro = Record<string, { max: number; usados: number; extra?: number }>;
+/**
+ * Por nivel de conjuro. `extra`: los que creó un hechicero con puntos de hechicería (se van con el descanso largo).
+ * `pacto`: cuántos de esos son de la magia de pacto del brujo, y `pacto_usados`, cuántos de los gastados: vuelven
+ * con el descanso corto. Se gastan primero.
+ */
+export type EspaciosConjuro = Record<
+  string,
+  { max: number; usados: number; extra?: number; pacto?: number; pacto_usados?: number }
+>;
 
 function validarDados(d: DadosDeGolpe) {
   const ok =
@@ -48,7 +55,28 @@ export function descansoLargo(v: Vida, d: DadosDeGolpe): { vida: Vida; dados: Da
   };
 }
 
-/** Los espacios de conjuro vuelven con el descanso largo (los del brujo, también con el corto). */
+/** Gasta un espacio (tiene que quedar uno): los de pacto primero, que vuelven antes. */
+export function gastarEspacio(e: EspaciosConjuro[string]) {
+  e.usados++;
+  if (e.pacto && (e.pacto_usados ?? 0) < e.pacto) e.pacto_usados = (e.pacto_usados ?? 0) + 1;
+}
+
+/** Recupera un espacio gastado: primero los que no son de pacto. */
+export function devolverEspacio(e: EspaciosConjuro[string]) {
+  e.usados--;
+  if (e.pacto_usados && e.pacto_usados > e.usados) e.pacto_usados = e.usados;
+}
+
+/** Descanso corto: vuelven los espacios de la magia de pacto del brujo. */
+export const recuperarPacto = (espacios: EspaciosConjuro): EspaciosConjuro =>
+  Object.fromEntries(
+    Object.entries(espacios).map(([n, e]) => [
+      n,
+      e.pacto ? { ...e, usados: e.usados - (e.pacto_usados ?? 0), pacto_usados: 0 } : e,
+    ]),
+  );
+
+/** Los espacios de conjuro vuelven todos con el descanso largo. */
 export function recuperarEspacios(espacios: EspaciosConjuro): EspaciosConjuro {
   return Object.fromEntries(
     Object.entries(espacios).map(([nivel, e]) => [nivel, { max: e.max - (e.extra ?? 0), usados: 0 }]),

@@ -1,7 +1,17 @@
 import { db } from "@/modulos/db";
 import {
+  armaduraEn,
+  armaduraRuidosa,
   ATRIBUTOS,
   bonoCompetencia,
+  combinarModos,
+  deducirPuesto,
+  esEscudo,
+  piesQueQuita,
+  puestoAjeno,
+  puestosPosibles,
+  type ConEquipo,
+  type Puesto,
   entero,
   calcularFicha,
   esAtributo,
@@ -24,17 +34,56 @@ import {
   type Ficha,
   type Habilidad,
   type Monedas,
+  type OtraClase,
+  type Proyecto,
   type Rng,
   type TiradaD20,
   xpParaNivel,
 } from "@/modulos/reglas";
-import { preparacionDe, subidaDe, type Preparacion, type Subida } from "./nivel";
+import { buscarConjuro } from "./conjuros";
+import { nombreDeConjuro, preparacionesDe, subidaDe, type Preparacion, type Subida } from "./nivel";
+import { QUE_HACE } from "./que-hacen";
 import { ErrorImportacion } from "./pdf";
+import { ataquesConLoQueSabe } from "./permitido";
+import { sinRevisar } from "./revisar";
+import { exigirTurno } from "./turno";
 
 export type Tirable =
   | { tipo: "habilidad"; habilidad: Habilidad }
   | { tipo: "salvacion"; atributo: Atributo }
   | { tipo: "atributo"; atributo: Atributo };
+
+export interface ConjuroExplicado {
+  /** Como figura en la hoja: "Luz (truco)". */
+  texto: string;
+  /** null si no está en el catálogo. */
+  datos: string | null;
+  queHace: string | null;
+}
+
+/** "Nivel 1 · acción adicional · 60 pies · concentración", y qué hace. */
+function explicarConjuro(texto: string): ConjuroExplicado {
+  const c = buscarConjuro(nombreDeConjuro(texto));
+  if (!c) return { texto, datos: null, queHace: null };
+  const tiempo = /reacci/i.test(c.tiempo)
+    ? "reacción"
+    : c.tiempo.toLowerCase().replace(/^una? |^1 (?=acci)/, "");
+  // El manual da la distancia también en casillas y metros: con los pies alcanza.
+  const alcance = c.alcance.replace(/ ?[([].*$/, "").toLowerCase();
+  return {
+    texto,
+    datos: [
+      c.nivel ? `Nivel ${c.nivel}` : "Truco: no gasta espacios",
+      tiempo,
+      alcance,
+      c.concentracion && "concentración",
+      c.ritual && "ritual",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    queHace: QUE_HACE.get(c.nombre) ?? null,
+  };
+}
 
 export interface Hoja {
   id: string;
@@ -47,9 +96,11 @@ export interface Hoja {
   xpSiguiente: number | null;
   /** Si ya le alcanza la XP: lo que trae el nivel nuevo, para guiar la subida. null si no (o si la clase no es del SRD). */
   subida: Subida | null;
-  /** Clérigo, druida y paladín: los conjuros que pueden preparar y los que tienen preparados. */
-  prepara: Preparacion | null;
+  /** Clérigo, druida y paladín: los conjuros que pueden preparar y los que tienen preparados, por cada clase suya. */
+  prepara: Preparacion[];
   subclase: string | null;
+  /** Las que sumó a `clase` (multiclase). */
+  otras_clases: OtraClase[];
   /** Rasgos de clase, de raza y dotes, como texto. */
   rasgos: string[];
   pvActual: number;
@@ -68,15 +119,29 @@ export interface Hoja {
   /** consciente, inconsciente o muerto. */
   estado: string;
   ca: number;
+  /** Lo que lleva puesto (null: no se sabe, que lo elija) y lo que podría ponerse. */
+  puesto: Puesto | null;
+  armaduras: string[];
+  /** Si no se sabe qué lleva puesto: lo que podría ser, según su CA. */
+  puestosPosibles: Puesto[];
+  escudos: string[];
+  /** Lo que lleva puesto sin saber usarlo: "cota de malla y escudo". */
+  puestoAjeno: string | null;
+  /** Lo que no sale del Manual y quien creó la sala todavía no aprobó. */
+  raros: { que: string; motivo: string }[];
   velocidad: number;
   ficha: Ficha;
   calculo: ReturnType<typeof calcularFicha>;
   ataques: string[];
   conjuros: string[];
+  /** Lo mismo, explicado: qué hace cada uno, cuánto tarda y hasta dónde llega. */
+  conjurosExplicados: ConjuroExplicado[];
   /** Lo que pesa todo lo que lleva (con las monedas) y lo que aguanta: 15 libras por punto de Fuerza. */
   carga: ReturnType<typeof cargaDe>;
   /** El equipo de su hoja más lo que recibió jugando. */
   lleva: string[];
+  /** Lo que está fabricando o aprendiendo en su tiempo libre. */
+  proyectos: Proyecto[];
   /** Tiene inspiración para gastar en una tirada con ventaja. */
   inspiracion: boolean;
   monedas: Monedas;
@@ -171,6 +236,9 @@ export async function verHoja(perfilId: string, codigoSala: string): Promise<Hoj
   if (!p) return null;
   const atributos = Object.fromEntries(ATRIBUTOS.map((a) => [a, p[a]])) as Record<Atributo, number>;
   const ficha = fichaDesdeFila(p.nivel, atributos, p.competencias, p.magia);
+  const quien = { ...(p as unknown as ConEquipo), atributos: ficha.atributos, rasgos: p.rasgos ?? [] };
+  const cosas: string[] = [...p.equipo, ...p.objetos_carga.map((o: { nombre: string }) => o.nombre)];
+  const puesto: Puesto | null = p.puesto ?? deducirPuesto(quien, cosas, p.ca);
   return {
     id: p.id,
     nombre: p.nombre,
@@ -184,37 +252,62 @@ export async function verHoja(perfilId: string, codigoSala: string): Promise<Hoj
       nivel: p.nivel,
       xp: p.xp,
       subclase: p.subclase,
+      otras_clases: p.otras_clases,
       atributos,
       conjuros: p.conjuros,
       competencias: p.competencias,
       rasgos: p.rasgos,
     }),
-    prepara: preparacionDe({ clase: p.clase, nivel: p.nivel, atributos, conjuros: p.conjuros }),
+    prepara: preparacionesDe({
+      clase: p.clase,
+      subclase: p.subclase,
+      nivel: p.nivel,
+      otras_clases: p.otras_clases,
+      atributos,
+      conjuros: p.conjuros,
+    }),
     subclase: p.subclase,
+    otras_clases: p.otras_clases,
     rasgos: p.rasgos ?? [],
     pvActual: p.pv_actual,
     // Con agotamiento 4 o más, el máximo que vale es la mitad.
     pvMax: p.pv_tope,
     pvTemp: p.pv_temp,
     condiciones: p.condiciones,
-    espacios: espaciosDe(p.clase, p.subclase, p.nivel, p.espacios_conjuro),
+    espacios: espaciosDe(p as never, p.espacios_conjuro),
     concentracion: p.concentracion,
     rasgosConUsos: Object.values(
-      recursosDe({ clase: p.clase, subclase: p.subclase, nivel: p.nivel, atributos }, p.recursos),
+      recursosDe(
+        {
+          clase: p.clase,
+          subclase: p.subclase,
+          nivel: p.nivel,
+          otras_clases: p.otras_clases,
+          atributos,
+        },
+        p.recursos,
+      ),
     ).map((r) => ({ nombre: r!.nombre, max: r!.max, usados: r!.usados, recupera: r!.recupera })),
     efectos: [...textoEfectos(p.efectos), ...lineaAgotamiento(p.agotamiento)],
     estado: p.estado,
     ca: p.ca + p.magia.ca,
-    velocidad: p.velocidad,
+    puesto,
+    armaduras: cosas.filter((x) => armaduraEn(x)),
+    escudos: cosas.filter(esEscudo),
+    puestosPosibles: puesto ? [] : puestosPosibles(quien, p.ca),
+    puestoAjeno: puestoAjeno(quien, puesto),
+    raros: sinRevisar(p).map(({ que, motivo }) => ({ que, motivo })),
+    velocidad: p.velocidad - piesQueQuita(p.raza, ficha.atributos.fue, puesto),
     ficha,
     calculo: calcularFicha(ficha),
     ataques: [
-      ...p.ataques,
+      ...ataquesConLoQueSabe(p.ataques, quien),
       ...p.armas_magicas.map((a: { nombre: string; arma: ArmaMagica }) =>
-        lineaAtaqueMagico(a.nombre, a.arma, ficha),
+        lineaAtaqueMagico(a.nombre, a.arma, ficha, quien),
       ),
     ],
     conjuros: p.conjuros,
+    conjurosExplicados: p.conjuros.map(explicarConjuro),
     lleva: [...p.equipo, ...p.objetos],
     carga: cargaDe(
       p.fue,
@@ -222,6 +315,7 @@ export async function verHoja(perfilId: string, codigoSala: string): Promise<Hoj
       p.objetos_carga,
       p.mo_cobre + p.mo_plata + p.mo_electro + p.mo_oro + p.mo_platino,
     ),
+    proyectos: p.proyectos,
     inspiracion: p.inspiracion,
     pociones: p.pociones,
     monedas: {
@@ -240,6 +334,8 @@ export interface ResultadoTirada {
   desglose: string;
   tirada: TiradaD20;
   campaniaId: string;
+  /** El DM la había pedido y la espera. */
+  despertarDm: boolean;
 }
 
 /**
@@ -255,27 +351,34 @@ export async function tirarDesdeHoja(
 ): Promise<ResultadoTirada> {
   const p = await filaPersonaje(perfilId, codigoSala);
   if (!p) throw new ErrorImportacion("Todavía no tenés personaje en esta sala.");
+  await exigirTurno(p.campania_id, p.id);
   if (conInspiracion) {
     // El where hace de candado: dos tiradas a la vez no gastan la misma inspiración.
     const r = await db()`update personaje set inspiracion = false where id = ${p.id} and inspiracion`;
     if (r.count === 0) throw new ErrorImportacion("No tenés inspiración para gastar.");
   }
   const atributos = Object.fromEntries(ATRIBUTOS.map((a) => [a, p[a]])) as Record<Atributo, number>;
-  const { nombre, bono, desglose } = bonoDeTirada(
+  const { nombre, bono, desglose, atributo } = bonoDeTirada(
     fichaDesdeFila(p.nivel, atributos, p.competencias, p.magia),
     que,
   );
-  const tirada = tirarD20(bono, conInspiracion ? "ventaja" : "normal", rng);
+  // Con una armadura que no sabe usar, o una ruidosa para el sigilo, va con desventaja.
+  const q = p as unknown as ConEquipo;
+  const estorba =
+    ((atributo === "fue" || atributo === "des") && !!puestoAjeno(q, p.puesto)) ||
+    (que.tipo === "habilidad" && que.habilidad === "sigilo" && armaduraRuidosa(q, p.puesto));
+  const modo = combinarModos(conInspiracion ? "ventaja" : "normal", estorba ? "desventaja" : "normal");
+  const tirada = tirarD20(bono, modo, rng);
   await db()`insert into evento (campania_id, tipo, actor, datos) values (${p.campania_id}, 'tirada', ${p.id},
     ${db().json({ que, nombre, bono, d20: tirada.d20, natural: tirada.natural, total: tirada.total, inspiracion: conInspiracion })})`;
   // Le llega al DM como «Tiré …» (lo que solo escribe el sistema): así puede usarla aunque la haya pedido de palabra.
   const signo = bono >= 0 ? `+${bono}` : `${bono}`;
-  await avisarAlDm(
+  const despertarDm = await avisarAlDm(
     p.campania_id,
     p.id,
-    `Tiré ${nombre}: ${tirada.total} (dado ${tirada.d20.join(" y ")}, ${signo})${conInspiracion ? " · con inspiración" : ""}`,
+    `Tiré ${nombre}: ${tirada.total} (dado ${tirada.d20.join(" y ")}, ${signo})${conInspiracion ? " · con inspiración" : ""}${estorba ? " · le molesta la armadura" : ""}`,
   );
-  return { nombre, bono, desglose, tirada, campaniaId: p.campania_id };
+  return { nombre, bono, desglose, tirada, campaniaId: p.campania_id, despertarDm };
 }
 
 /** Los dados que se pueden tirar sueltos, desde el panel. */
@@ -290,19 +393,30 @@ export async function tirarDadoLibre(
   codigoSala: string,
   caras: number,
   rng: Rng = rngDelSistema,
-): Promise<{ total: number; campaniaId: string }> {
+): Promise<{ total: number; campaniaId: string; despertarDm: boolean }> {
   if (!(DADOS_LIBRES as readonly number[]).includes(caras)) throw new ErrorImportacion("Ese dado no existe.");
   const p = await filaPersonaje(perfilId, codigoSala);
   if (!p) throw new ErrorImportacion("Todavía no tenés personaje en esta sala.");
+  await exigirTurno(p.campania_id, p.id);
   const total = entero(rng, 1, caras);
   await db()`insert into evento (campania_id, tipo, actor, datos) values (${p.campania_id}, 'tirada', ${p.id},
     ${db().json({ libre: true, caras, total })})`;
-  await avisarAlDm(p.campania_id, p.id, `Tiré un d${caras}: ${total}`);
-  return { total, campaniaId: p.campania_id };
+  const despertarDm = await avisarAlDm(p.campania_id, p.id, `Tiré un d${caras}: ${total}`);
+  return { total, campaniaId: p.campania_id, despertarDm };
 }
 
-/** El resultado de una tirada, como mensaje del jugador al DM (lo despierta quien llama, con procesarMesa). */
+const PIDE_TIRAR = /\btir(á|a|en|ad|ás|as|e|es|ate|arte|ar)(?!\p{L})|\btirada|\bd(4|6|8|10|12|20)\b/iu;
+
+/**
+ * El resultado de una tirada, como mensaje del jugador. Si el DM la pidió en lo último que dijo, la está esperando:
+ * devuelve true y quien llama lo despierta. Si es un dado por las suyas, queda para la próxima vez que narre.
+ */
 async function avisarAlDm(campaniaId: string, personajeId: string, texto: string) {
-  await db()`insert into mensaje (campania_id, autor_tipo, personaje_id, contenido)
-    values (${campaniaId}, 'jugador', ${personajeId}, ${texto})`;
+  const [dm] = await db()`select contenido from mensaje
+    where campania_id = ${campaniaId} and autor_tipo = 'dm'
+      and (destinatario_id is null or destinatario_id = ${personajeId}) order by created_at desc limit 1`;
+  const loEspera = PIDE_TIRAR.test(dm?.contenido ?? "");
+  await db()`insert into mensaje (campania_id, autor_tipo, personaje_id, contenido, suelto)
+    values (${campaniaId}, 'jugador', ${personajeId}, ${texto}, ${!loEspera})`;
+  return loEspera;
 }

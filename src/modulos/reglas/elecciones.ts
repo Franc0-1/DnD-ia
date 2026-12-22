@@ -1,5 +1,6 @@
 import { ErrorReglas } from "./azar";
 import type { Clase } from "./clases";
+import { CLASES_INICIALES } from "./creacion";
 import { HABILIDADES, type Habilidad } from "./ficha";
 import { NOMBRE_HABILIDAD } from "./textos";
 
@@ -23,8 +24,8 @@ type Tipo =
   | { tipo: "rasgo"; prefijo: string; opciones: Opcion[] }
   /** Pericia: entre las habilidades en las que ya es competente. */
   | { tipo: "pericia" }
-  /** Competencia nueva: entre las que todavía no tiene. */
-  | { tipo: "habilidad" };
+  /** Competencia nueva: entre las que todavía no tiene (`de`: de esa lista; si no, de cualquiera). */
+  | { tipo: "habilidad"; de?: Habilidad[] | null };
 
 const ESTILOS: Record<string, Opcion> = {
   arqueria: { nombre: "Arquería", texto: "+2 a los ataques a distancia" },
@@ -41,6 +42,13 @@ const estilos = (...claves: (keyof typeof ESTILOS)[]): Tipo => ({
   tipo: "rasgo",
   prefijo: "Estilo de combate",
   opciones: claves.map((k) => ESTILOS[k]!),
+});
+
+const habilidadAlSumar = (clase: Clase) => ({
+  titulo: "Habilidad nueva",
+  ayuda: "Al sumar esta clase aprendés una habilidad de su lista.",
+  tipo: "habilidad" as const,
+  de: CLASES_INICIALES[clase].habilidades,
 });
 
 const TERRENOS = ["Ártico", "Costa", "Desierto", "Bosque", "Pradera", "Montaña", "Pantano", "Infraoscuridad"];
@@ -72,6 +80,9 @@ export const CATALOGO_ELECCIONES: Record<string, { titulo: string; ayuda: string
     ayuda: "Habilidades nuevas en las que pasás a ser competente.",
     tipo: "habilidad",
   },
+  habilidad_bardo: habilidadAlSumar("bardo"),
+  habilidad_explorador: habilidadAlSumar("explorador"),
+  habilidad_picaro: habilidadAlSumar("picaro"),
   invocacion: {
     titulo: "Invocaciones sobrenaturales",
     ayuda: "Poderes que te dio tu patrón. Algunos piden un nivel, un don del pacto o saber Estallido arcano.",
@@ -304,6 +315,21 @@ export const ELECCIONES_DE_CLASE: Partial<Record<Clase, PorNivel>> = {
   picaro: { 6: [["pericia", 2]] },
 };
 
+/** Qué se elige al sumar la clase en su nivel 1 (multiclase). */
+const ELECCIONES_AL_SUMAR: Partial<Record<Clase, [id: string, cuantos: number][]>> = {
+  bardo: [["habilidad_bardo", 1]],
+  explorador: [
+    ["habilidad_explorador", 1],
+    ["enemigo", 1],
+    ["terreno", 1],
+  ],
+  guerrero: [["estilo_guerrero", 1]],
+  picaro: [
+    ["habilidad_picaro", 1],
+    ["pericia", 2],
+  ],
+};
+
 /** Qué se elige con la subclase del SRD en cada nivel. */
 export const ELECCIONES_DE_SUBCLASE: Partial<Record<Clase, PorNivel>> = {
   bardo: { 3: [["competencias_saber", 3]] },
@@ -342,7 +368,7 @@ function opcionesDe(id: string, nivel: number, e: EstadoElecciones): Pendiente["
       .map((h) => ({ valor: h, nombre: NOMBRE_HABILIDAD[h], texto: "" }));
   if (c.tipo === "habilidad")
     return habilidades
-      .filter((h) => !e.competencias.includes(`habilidad:${h}`))
+      .filter((h) => !e.competencias.includes(`habilidad:${h}`) && (!c.de || c.de.includes(h)))
       .map((h) => ({ valor: h, nombre: NOMBRE_HABILIDAD[h], texto: "" }));
   return c.opciones
     .filter(
@@ -365,9 +391,13 @@ const pendientes = (ids: [string, number][], nivel: number, e: EstadoElecciones)
     })
     .filter((x) => x.cuantos > 0);
 
-/** Lo que se elige por la clase al llegar a `nivel`. */
+/** Lo que se elige por la clase al llegar a `nivel` (el 1, al sumarla). */
 export const eleccionesDeClase = (clase: Clase, nivel: number, e: EstadoElecciones) =>
-  pendientes(ELECCIONES_DE_CLASE[clase]?.[nivel] ?? [], nivel, e);
+  pendientes(
+    (nivel === 1 ? ELECCIONES_AL_SUMAR[clase] : ELECCIONES_DE_CLASE[clase]?.[nivel]) ?? [],
+    nivel,
+    e,
+  );
 
 /** Lo que se elige por la subclase del SRD en `nivel` (o en todos hasta `nivel`, si la elige recién ahora). */
 export function eleccionesDeSubclase(clase: Clase, nivel: number, recien: boolean, e: EstadoElecciones) {

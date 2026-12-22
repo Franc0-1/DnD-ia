@@ -147,9 +147,7 @@ export function Lobby({ sala, yo }: { sala: Sala; yo: Miembro }) {
                     )}
                   </span>
                   <span className="text-sm text-tinta-suave">
-                    {j.personaje
-                      ? `${j.personaje.nombre}, ${j.personaje.clase} nivel ${j.personaje.nivel}`
-                      : "sin personaje todavía"}
+                    {j.personaje ? `${j.personaje.nombre}, ${j.personaje.clases}` : "sin personaje todavía"}
                   </span>
                 </span>
                 <span className="ml-auto text-sm text-tinta-suave">

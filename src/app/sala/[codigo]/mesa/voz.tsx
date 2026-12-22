@@ -199,7 +199,7 @@ export function BotonHablar({
           else empezar();
         }}
         onContextMenu={(e) => e.preventDefault()}
-        className={`relative flex min-h-18 w-full cursor-pointer touch-none items-center justify-center gap-2 rounded-xl border border-black/20 px-5 text-xl font-bold text-sobre-lacre shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_2px_6px_rgba(43,29,18,0.3)] select-none disabled:cursor-wait disabled:opacity-60 ${
+        className={`relative flex min-h-18 w-full max-xl:min-h-12 max-xl:text-lg bajo:min-h-12 bajo:text-lg cursor-pointer touch-none items-center justify-center gap-2 rounded-xl border border-black/20 px-5 text-xl font-bold text-sobre-lacre shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_2px_6px_rgba(43,29,18,0.3)] select-none disabled:cursor-wait disabled:opacity-60 ${
           escuchando
             ? "animate-pulse bg-tinta"
             : "bg-[linear-gradient(180deg,#a32a24,#7a1818)] hover:bg-[linear-gradient(180deg,#b0302a,#851b1b)]"
@@ -209,7 +209,7 @@ export function BotonHablar({
         {escuchando ? "Te escucho… soltá (o tocá) para mandar" : "Hablar"}
         {!escuchando && <AudioLines aria-hidden className="absolute right-5 size-6 opacity-60" />}
       </button>
-      <p className="text-center text-xs text-tinta-suave [@media(max-height:700px)]:max-xl:hidden">
+      <p className="text-center text-xs text-tinta-suave bajo:hidden">
         Mantené apretado, o tocá una vez para empezar y otra para terminar
       </p>
       {error && (

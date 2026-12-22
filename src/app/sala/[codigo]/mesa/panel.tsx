@@ -54,6 +54,7 @@ import {
 import { MapaDelMundo } from "./mundo";
 import { colorVida, EtiquetaResultado, Esquinas, partirResultado } from "./adornos";
 import { Retrato } from "./retrato";
+import { AvisoDeTurno } from "./avisos";
 import { DadosLibres } from "./dados";
 import { Condiciones, FormularioHablar, PanelPersonal } from "./personal";
 import { Escuchar, VozDelDm } from "./voz";
@@ -166,7 +167,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
     <div className="flex h-full min-h-0 flex-col">
       {/* Fila de arriba: lo que se mira (con su scroll); abajo, Hablar. En la compu, Hablar va al pie de tu panel. */}
       <div
-        className={`grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto] gap-x-5 gap-y-3 xl:gap-y-0 ${
+        className={`grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto] apaisado:grid-cols-2 apaisado:grid-rows-1 gap-x-5 gap-y-3 xl:gap-y-0 ${
           combateConGrilla
             ? "xl:grid-cols-[minmax(0,1fr)_minmax(0,30rem)_21rem] 2xl:grid-cols-[minmax(0,1fr)_minmax(0,36rem)_23rem]"
             : "xl:grid-cols-[minmax(0,1fr)_22rem_21rem] 2xl:grid-cols-[minmax(0,1fr)_26rem_23rem]"
@@ -177,7 +178,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
           aria-label="Narración del DM"
           // En el celu la historia entera scrollea, como un chat (el combate y el título se van para arriba): con la
           // pantalla chica, cajas fijas dejaban a la narración sin lugar. En la compu scrollea solo la narración.
-          className={`${ver("historia")} row-start-1 min-h-0 min-w-0 flex-col gap-3 overflow-y-auto xl:row-span-2 xl:overflow-visible`}
+          className={`${ver("historia")} relative row-start-1 min-h-0 min-w-0 flex-col gap-3 overflow-y-auto xl:row-span-2 xl:overflow-visible`}
         >
           {mesa.combate && (
             <Combate
@@ -185,7 +186,9 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
               clases={Object.fromEntries(mesa.grupo.map((p) => [p.nombre, p.clase]))}
             />
           )}
-          <header className="relative flex-none overflow-hidden rounded-2xl border-[3px] border-double border-cuero/40 bg-[radial-gradient(ellipse_at_top_left,#fbf4e2,#ecdcb6)] px-4 py-2.5 shadow-sm sm:px-6 sm:py-3 sm:pr-56">
+          <header
+            className={`relative flex-none overflow-hidden rounded-2xl border-[3px] border-double border-cuero/40 bg-[radial-gradient(ellipse_at_top_left,#fbf4e2,#ecdcb6)] px-4 py-2.5 shadow-sm sm:px-6 sm:py-3 sm:pr-56 ${mesa.combate ? "bajo:hidden" : ""}`}
+          >
             <Pueblo />
             <Esquinas />
             <h1 className="relative flex items-center gap-2 font-titulo text-2xl leading-tight sm:text-3xl font-bold text-balance text-lacre xl:text-4xl">
@@ -237,7 +240,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
 
           <div
             ref={hojaRef}
-            className="flex-none papel-viejo rounded-2xl border border-cuero/25 px-5 py-4 shadow-[inset_0_0_30px_rgba(91,70,54,0.18)] sm:px-8 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:[scrollbar-gutter:stable]"
+            className="relative flex-none papel-viejo rounded-2xl border border-cuero/25 px-5 py-4 shadow-[inset_0_0_30px_rgba(91,70,54,0.18)] sm:px-8 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:[scrollbar-gutter:stable]"
           >
             <div className="mx-auto flex max-w-[46rem] flex-col gap-5 pb-2">
               {hayAnteriores && (
@@ -276,7 +279,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
         {/* El costado de la maqueta: el mapa grande, el grupo y la votación. Lo demás, en ventanas. */}
         <aside
           aria-label="La mesa"
-          className={`${ver("mapa", "grupo")} row-start-1 min-h-0 min-w-0 flex-col gap-4 overflow-y-auto rounded-2xl border border-linea bg-papel p-4 xl:row-span-2`}
+          className={`${ver("mapa", "grupo")} relative row-start-1 min-h-0 min-w-0 flex-col gap-4 overflow-y-auto apaisado:col-span-2 rounded-2xl border border-linea bg-papel p-4 xl:row-span-2`}
         >
           <div className={soloEn("mapa")}>
             {combateConGrilla && mesa.combate ? (
@@ -344,7 +347,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
               aria-label="Más de la mesa"
               className="mt-auto grid grid-cols-4 gap-1 border-t border-linea pt-2"
             >
-              <Ventana titulo="Voz del DM" Icono={Volume2}>
+              <Ventana titulo="Voz y avisos" Icono={Volume2}>
                 <VozDelDm
                   campaniaId={mesa.campaniaId}
                   mensajes={mesa.mensajes}
@@ -352,6 +355,10 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
                   canal={conexion === "conectado" ? canal : null}
                   pantalla={pantalla}
                   presencia={presencia}
+                />
+                <AvisoDeTurno
+                  turno={mesa.combate?.miTurno ? mesa.combate.ronda : null}
+                  tirar={mesa.pendientes.some((t) => t.mia)}
                 />
               </Ventana>
               <Ventana titulo={`Personajes (${mesa.pnj.length})`} Icono={Users}>
@@ -396,7 +403,8 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
                   ))}
                 </ul>
               </Ventana>
-              <Ventana titulo="Tiradas" Icono={Dices}>
+              <Ventana titulo="Dados y tiradas" Icono={Dices}>
+                {mesa.hoja && <DadosLibres codigo={mesa.codigo} />}
                 <ListaTiradas codigo={mesa.codigo} tiradas={mesa.tiradas} />
               </Ventana>
             </nav>
@@ -406,7 +414,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
         {/* Tu panel: tus PV, lo que te toca y tu hoja, con su scroll. En la compu, Hablar va justo abajo. */}
         <aside
           aria-label="Tu personaje"
-          className={`${ver("ficha")} row-start-1 min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-linea bg-papel shadow-sm xl:col-start-3 xl:rounded-b-none xl:border-b-0 xl:shadow-none`}
+          className={`${ver("ficha")} row-start-1 min-h-0 min-w-0 flex-col overflow-hidden apaisado:col-span-2 rounded-2xl border border-linea bg-papel shadow-sm xl:col-start-3 xl:rounded-b-none xl:border-b-0 xl:shadow-none`}
         >
           <PanelPersonal
             codigo={mesa.codigo}
@@ -452,14 +460,26 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
 
         {/* Hablar: en el celu, abajo de la historia (como un chat); en la compu, al pie de tu panel. */}
         <div
-          className={`${ver("historia")} row-start-2 -mx-3 flex-col gap-2 border-t border-linea bg-papel px-3 py-2 sm:-mx-5 sm:px-5 xl:col-start-3 xl:mx-0 xl:rounded-b-2xl xl:border xl:border-t-linea xl:px-4 xl:pb-3`}
+          className={`${ver("historia")} relative row-start-2 -mx-3 flex-col gap-2 border-t border-linea bg-papel px-3 py-2 max-h-[52dvh] overflow-y-auto xl:max-h-[58dvh] sm:-mx-5 sm:px-5 apaisado:col-start-2 apaisado:row-start-1 apaisado:ml-0 apaisado:max-h-none apaisado:border-t-0 xl:col-start-3 xl:mx-0 xl:rounded-b-2xl xl:border xl:border-t-linea xl:px-4 xl:pb-3`}
         >
           <Pendientes codigo={mesa.codigo} pendientes={mesa.pendientes} />
           {mesa.hoja ? (
             <>
-              <FormularioHablar codigo={mesa.codigo} texto={texto} setTexto={setTexto} />
-              {/* En pantallas bajas no entran: quedan en la pestaña Dados. */}
-              <div className="[@media(max-height:700px)]:max-xl:hidden">
+              {/* En el celu (o con poca altura), si te toca tirar, primero eso: la narración no pierde lugar. */}
+              <div
+                className={
+                  mesa.pendientes.some((t) => t.mia) ? "max-xl:hidden [@media(max-height:800px)]:hidden" : ""
+                }
+              >
+                <FormularioHablar
+                  codigo={mesa.codigo}
+                  texto={texto}
+                  setTexto={setTexto}
+                  combate={mesa.combate}
+                />
+              </div>
+              {/* En pantallas bajas no entran: quedan en la pestaña Dados o, en la compu, en «Dados y tiradas». */}
+              <div className="bajo:hidden">
                 <DadosLibres codigo={mesa.codigo} />
               </div>
             </>
@@ -476,7 +496,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
         {/* Solo en el celu: los dados grandes y lo último que se tiró. */}
         <section
           aria-labelledby="dados-titulo"
-          className={`${pestania === "dados" ? "flex" : "hidden"} row-start-1 min-h-0 flex-col gap-4 overflow-y-auto rounded-2xl border border-linea bg-papel p-4 xl:hidden`}
+          className={`${pestania === "dados" ? "flex" : "hidden"} relative row-start-1 min-h-0 flex-col gap-4 overflow-y-auto apaisado:col-span-2 rounded-2xl border border-linea bg-papel p-4 xl:hidden`}
         >
           <h2 id="dados-titulo" className="font-titulo text-2xl font-bold">
             Dados
@@ -487,8 +507,8 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
             <p className="text-tinta-suave">Para tirar dados, sumá tu personaje.</p>
           )}
           <p className="text-sm text-tinta-suave">
-            Para lo que el DM no te pide: el daño de tu arma, un d4 de bendición… Lo ve toda la mesa. Las
-            tiradas que pide el DM se tiran desde la Historia.
+            Para tirar por las tuyas: un d4 de bendición, una apuesta… Lo ve toda la mesa y el DM lo lee
+            cuando vuelva a narrar. Las tiradas que pide el DM se tiran desde la Historia.
           </p>
           <h3 className="font-bold">Lo último que se tiró</h3>
           <ListaTiradas codigo={mesa.codigo} tiradas={mesa.tiradas} />
@@ -505,7 +525,7 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
             type="button"
             aria-pressed={pestania === id}
             onClick={() => setPestania(id)}
-            className={`flex min-h-14 cursor-pointer flex-col items-center justify-center gap-0.5 text-xs font-bold transition-colors ${
+            className={`flex min-h-14 cursor-pointer flex-col items-center justify-center gap-0.5 text-xs font-bold transition-colors apaisado:min-h-11 apaisado:flex-row apaisado:gap-2 ${
               pestania === id
                 ? "bg-white/10 text-dorado shadow-[inset_0_3px_0_var(--color-dorado)]"
                 : "text-papel-2/75 hover:bg-white/5 hover:text-white"
@@ -605,7 +625,7 @@ function Combate({
       </p>
       {/* Una sola fila en el orden de la ronda: el color del borde dice de qué lado está cada uno. */}
       <ol
-        className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 xl:flex-wrap xl:overflow-visible"
+        className="relative -mx-1 flex gap-2 overflow-x-auto px-1 pb-1 xl:not-bajo:flex-wrap xl:not-bajo:overflow-visible"
         aria-label="Orden de iniciativa"
       >
         {combate.participantes.map((p, i) => (
@@ -892,7 +912,7 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
       </div>
       <p className="text-sm text-tinta-suave">
         {mia
-          ? `Es tu turno: te quedan ${combate.restantes} pies (${combate.restantes / 5} casillas). Tocá una casilla marcada o arrastrá tu ficha para moverte; después contale al DM qué hacés.`
+          ? `Es tu turno: te quedan ${combate.restantes} pies (${combate.restantes / 5} casillas). Tocá una casilla marcada o arrastrá tu ficha para moverte; después contale al DM qué hacés.${combate.ataques && combate.ataques.max > 0 ? ` Ataques: hiciste ${combate.ataques.hechos} de ${combate.ataques.max}.` : ""}`
           : `Cada casilla son 5 pies. Turno de ${combate.turnoDe}.`}
       </p>
       {/* Sin zoom, las casillas se achican hasta que entra la grilla entera; con zoom, se desliza. */}
@@ -1079,6 +1099,7 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
             {TERRENO_DIFICIL[tipo]} (cuesta el doble)
           </span>
         )}
+        {combate.agua && <span className="font-bold">Pelean bajo el agua</span>}
         {combate.luz !== "brillante" && (
           <span className="font-bold">{combate.luz === "tenue" ? "Hay poca luz" : "Está a oscuras"}</span>
         )}
@@ -1182,12 +1203,12 @@ function DadoDeLaMesa({ tiradas }: { tiradas: Mesa["tiradas"] }) {
   // Ajustar el estado al cambiar las props, durante el render (el patrón de React para esto).
   if (ultima && ultima.id !== vista) {
     setVista(ultima.id);
-    if (ultima.dado != null) setActual(ultima);
+    if (ultima.dado != null || ultima.golpe) setActual(ultima);
   }
   useEffect(() => {
     if (!actual) return;
     // 1,2 s de tirada y unos segundos para leerla.
-    const t = setTimeout(() => setActual(null), 5000);
+    const t = setTimeout(() => setActual(null), actual.golpe ? 9000 : 5000);
     return () => clearTimeout(t);
   }, [actual]);
   if (!actual) return null;
@@ -1196,15 +1217,52 @@ function DadoDeLaMesa({ tiradas }: { tiradas: Mesa["tiradas"] }) {
       role="status"
       className="fixed top-14 left-1/2 z-30 xl:top-auto xl:bottom-4 flex w-[min(28rem,calc(100%-2rem))] -translate-x-1/2 items-center gap-3 rounded-2xl border-2 border-cuero bg-papel p-3 shadow-xl"
     >
-      <Dado
-        key={actual.id}
-        caras={actual.caras ?? 20}
-        valor={actual.dado!}
-        exito={actual.exito}
-        tamanio="size-16"
-      />
-      {/* El texto (con el número) aparece cuando el dado termina de caer. */}
-      <p className="text-sm motion-safe:animate-revelar">{actual.texto}</p>
+      {actual.golpe ? (
+        <CuentaDelGolpe key={actual.id} golpe={actual.golpe} />
+      ) : (
+        <>
+          <Dado
+            key={actual.id}
+            caras={actual.caras ?? 20}
+            valor={actual.dado!}
+            exito={actual.exito}
+            tamanio="size-16"
+          />
+          {/* El texto (con el número) aparece cuando el dado termina de caer. */}
+          <p className="text-sm motion-safe:animate-revelar">{actual.texto}</p>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** El daño a la vista: cada dado que salió, lo que se suma y cuánto lastimó. */
+function CuentaDelGolpe({ golpe: g }: { golpe: NonNullable<Mesa["tiradas"][number]["golpe"]> }) {
+  return (
+    <div className="relative flex max-h-[60dvh] min-w-0 flex-1 flex-col gap-1.5 overflow-y-auto pb-1">
+      <p className="text-sm font-bold">
+        {g.critico ? "¡Golpe crítico! " : ""}
+        {g.quien} le pegó a {g.objetivo}
+        {g.con && ` con ${g.con}`}
+      </p>
+      <ul className="flex flex-col gap-1">
+        {g.partes.map((p, i) => (
+          <li key={i} className="flex flex-wrap items-center gap-1.5">
+            {p.por && <span className="text-sm text-tinta-suave">+ {p.por}:</span>}
+            {p.dados.map((d, j) => (
+              <Dado key={j} caras={d.caras} valor={d.valor} tamanio="size-12" />
+            ))}
+            {p.fijo !== 0 && (
+              <b className="text-lg tabular-nums">{p.fijo > 0 ? `+ ${p.fijo}` : `− ${-p.fijo}`}</b>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p className="text-sm motion-safe:animate-revelar">
+        = <b className="font-titulo text-2xl text-lacre">{g.total}</b> de daño {g.tipo}
+        {g.critico && " (se tira el doble de dados)"}
+        {g.defensa && ` · ${g.defensa}`} · {g.objetivo} {g.queda}
+      </p>
     </div>
   );
 }
@@ -1260,13 +1318,14 @@ function Pendientes({ codigo, pendientes }: { codigo: string; pendientes: Mesa["
                 ))}
               </fieldset>
             )}
+            <p className="text-sm">{t.explica}</p>
             <button
               type="button"
               onClick={() => tirar(false)}
               disabled={tirando}
               className="min-h-14 cursor-pointer rounded-xl border-2 border-oro bg-lacre px-5 text-lg font-bold text-sobre-lacre disabled:cursor-default disabled:opacity-60"
             >
-              {tirando ? "Tirando…" : `Tirar ${t.texto}`}
+              {tirando ? "Tirando…" : t.boton}
             </button>
             {t.conInspiracion && (
               <button

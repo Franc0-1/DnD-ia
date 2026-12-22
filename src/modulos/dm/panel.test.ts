@@ -198,7 +198,12 @@ describe.skipIf(!process.env.DATABASE_URL)("panel de la mesa (base real)", () =>
       crearRng(3),
     );
     // La tirada pedida queda esperando: Ana ve su botón y los demás a quién esperan, sin la CD.
-    const pedida = { personaje: "Ana", texto: expect.stringMatching(/^Atletismo \(d20[+-]\d+\)$/) };
+    const pedida = {
+      personaje: "Ana",
+      texto: expect.stringMatching(/^Atletismo \(d20[+-]\d+\)$/),
+      boton: "Tirar Atletismo",
+      explica: expect.stringMatching(/^Tirás un dado de 20/),
+    };
     expect((await verMesa(ana, codigo))!.pendientes).toEqual([
       { ...pedida, mia: true, conInspiracion: false, extras: [] },
     ]);

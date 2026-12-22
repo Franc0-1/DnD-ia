@@ -3,15 +3,19 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import type { Hoja } from "@/modulos/personajes";
+import { NOMBRE_CLASE } from "@/modulos/reglas";
 import { prepararAccion } from "./acciones";
 import { comoOpciones, Elegir } from "./elegir";
 
 /** Clérigo, druida y paladín eligen cada día qué conjuros de su lista tienen listos. */
 export function PrepararConjuros({
   prepara: p,
+  varias,
   sala,
 }: {
-  prepara: NonNullable<Hoja["prepara"]>;
+  prepara: Hoja["prepara"][number];
+  /** Tiene más de una clase: hay que decir de cuál son. */
+  varias: boolean;
   sala: string;
 }) {
   const router = useRouter();
@@ -23,7 +27,7 @@ export function PrepararConjuros({
 
   function guardar() {
     startTransition(async () => {
-      const r = await prepararAccion(sala, elegidos).catch(() => ({
+      const r = await prepararAccion(sala, elegidos, p.clase).catch(() => ({
         ok: false as const,
         error: "No hay conexión: no se guardaron. Probá de nuevo en un rato.",
       }));
@@ -39,7 +43,7 @@ export function PrepararConjuros({
   return (
     <details className="rounded-xl border border-linea bg-papel p-4">
       <summary className="min-h-11 cursor-pointer content-center font-titulo text-xl font-bold">
-        Conjuros preparados ({enLista.length} de {p.cuantos})
+        Conjuros preparados{varias && ` de ${NOMBRE_CLASE[p.clase]}`} ({enLista.length} de {p.cuantos})
       </summary>
       <div className="mt-2 flex flex-col gap-3">
         <Elegir

@@ -111,7 +111,11 @@ describe.skipIf(!process.env.DATABASE_URL)("subir de nivel (base real)", () => {
   it("una maga aprende dos conjuros de su lista, del nivel que le toca, que no tenga", async () => {
     const hoja = (await verHoja(maga, codigo))!;
     expect(hoja.subida!.magia).toMatchObject({ trucos: 0, conjuros: 2, nivelMaximo: 1 });
-    expect(hoja.subida!.opciones.conjuros).toContainEqual({ nombre: "Escudo", nivel: 1 });
+    expect(hoja.subida!.opciones.conjuros).toContainEqual({
+      nombre: "Escudo",
+      nivel: 1,
+      queHace: expect.any(String),
+    });
     expect(hoja.subida!.opciones.conjuros.map((c) => c.nombre)).not.toContain("Proyectil mágico");
     const subir = (conjuros: string[]) =>
       subirDeNivel(maga, codigo, { pv: "promedio", subclase: "Escuela de Evocación", conjuros });
@@ -127,10 +131,14 @@ describe.skipIf(!process.env.DATABASE_URL)("subir de nivel (base real)", () => {
   });
 
   it("una clériga prepara conjuros de toda su lista, hasta su límite y fuera de combate", async () => {
-    const { prepara } = (await verHoja(clariga, codigo))!;
+    const [prepara] = (await verHoja(clariga, codigo))!.prepara;
     // Sabiduría 16 (+3) + nivel 1 = 4 preparados, de nivel 1.
     expect(prepara).toMatchObject({ cuantos: 4, nivelMaximo: 1, preparados: ["Bendecir"] });
-    expect(prepara!.opciones).toContainEqual({ nombre: "Santuario", nivel: 1 });
+    expect(prepara!.opciones).toContainEqual({
+      nombre: "Santuario",
+      nivel: 1,
+      queHace: expect.any(String),
+    });
     await expect(prepararConjuros(clariga, codigo, ["Escudo"])).rejects.toThrow(
       /no es un conjuro de tu lista/,
     );

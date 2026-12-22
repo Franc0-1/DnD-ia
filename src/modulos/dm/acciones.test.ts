@@ -25,7 +25,11 @@ const ficha = (nombre: string, cambios: Partial<Borrador> = {}): Borrador => ({
   competencias: [],
   rasgos: [],
   equipo: [],
-  ataques: ["Espada larga: +5, 1d8+3 cortante"],
+  ataques: [
+    "Espada larga: +5, 1d8+3 cortante",
+    "Daga: +5, 1d4+3 perforante",
+    "Espada corta: +5, 1d6+3 perforante",
+  ],
   conjuros: [],
   monedas: { cobre: 0, plata: 0, electro: 0, oro: 0, platino: 0 },
   historia: "",
@@ -178,7 +182,7 @@ describe.skipIf(!process.env.DATABASE_URL)("acciones de combate (base real)", ()
     });
     expect((await quien(campania, "Ana")).reacciona).toBe(false);
     await tirarPedida(yo, codigo, fijo(0.92));
-    expect(await ultimoTiro(campania)).toMatch(/ataque a Goblin: 24/);
+    expect(await ultimoTiro(campania)).toMatch(/ataque a Goblin con Espada larga: 24/);
   });
 
   it("cobertura del mapa, distancia larga y disparar con un enemigo al lado", async () => {
@@ -191,14 +195,9 @@ describe.skipIf(!process.env.DATABASE_URL)("acciones de combate (base real)", ()
     const tiro = await usar(campania, "atacar", {
       atacante: "Ana",
       objetivo: "Goblin 1",
-      bono: 5,
-      dados: "1d8+2",
-      tipo: "perforante",
-      alcance_pies: 15,
-      alcance_largo_pies: 60,
+      con: "Daga",
     });
     expect(tiro.datos.notas).toEqual([
-      "a distancia larga (20 pies): desventaja",
       "ataca a distancia con Goblin 2 al lado: desventaja",
       "Goblin 1 tiene cobertura: +2 a su CA",
     ]);
@@ -211,9 +210,7 @@ describe.skipIf(!process.env.DATABASE_URL)("acciones de combate (base real)", ()
         await usar(campania, "atacar", {
           atacante: "Ana",
           objetivo: "Goblin 1",
-          bono: 5,
-          dados: "1d8",
-          alcance_pies: 10,
+          con: "espada larga",
         })
       ).texto,
     ).toMatch(/está a 20 pies/);
@@ -222,8 +219,7 @@ describe.skipIf(!process.env.DATABASE_URL)("acciones de combate (base real)", ()
         await usar(campania, "atacar", {
           atacante: "Ana",
           objetivo: "Goblin 2",
-          bono: 5,
-          dados: "1d8",
+          con: "espada larga",
           cobertura: "total",
         })
       ).texto,
@@ -282,6 +278,11 @@ describe.skipIf(!process.env.DATABASE_URL)("acciones de combate (base real)", ()
     await accion(campania, { accion: "soltar" });
     expect((await quien(campania, "Goblin")).condiciones).toEqual([]);
 
+    // Agarrar ya fue su ataque de este turno: empuja en el siguiente.
+    expect((await accion(campania, { accion: "empujar", objetivo: "Goblin" })).texto).toMatch(
+      /Ana ya hizo su ataque de este turno/,
+    );
+    await db()`update combate set ronda = ronda + 1 where campania_id = ${campania}`;
     // Empujar: alejarlo una casilla (de B2 a C2) y después derribarlo.
     await accion(campania, { accion: "empujar", objetivo: "Goblin", empujon: "alejar" }, fijo(0));
     await tirarPedida(yo, codigo, fijo(0.99));
@@ -310,7 +311,7 @@ describe.skipIf(!process.env.DATABASE_URL)("acciones de combate (base real)", ()
   });
 
   it("ayudar, esquivar, correr, preparar con reacción y la segunda arma", async () => {
-    const { campania } = await pelea(
+    const { codigo, campania } = await pelea(
       ["Goblin"],
       { Ana: [1, 1], Beto: [1, 2], Goblin: [2, 1] },
       { beto: true },
@@ -319,11 +320,18 @@ describe.skipIf(!process.env.DATABASE_URL)("acciones de combate (base real)", ()
     expect((await verCombate(campania))!.estados).toEqual([
       "Ana ayuda a Beto: ventaja en su próximo ataque a Goblin",
     ]);
+    // Cada uno ataca en su turno.
+    const deBeto = { atacante: "Beto", objetivo: "Goblin", con: "espada larga" };
+    expect((await usar(campania, "atacar", deBeto)).texto).toMatch(
+      /Es el turno de Ana: Beto no puede atacar/,
+    );
+    await turnoDe(campania, "Beto");
     const atacaBeto = () =>
       usar(campania, "atacar", { atacante: "Beto", objetivo: "Goblin", bono: 5, dados: "1d8+3" });
     expect((await atacaBeto()).datos.notas).toEqual(["lo ayudaron: ventaja"]);
     expect((await pendiente(campania))!.datos.modo).toBe("ventaja");
     expect((await atacaBeto()).datos).not.toHaveProperty("notas");
+    await turnoDe(campania, "Ana");
 
     // Esquivar: ventaja en las salvaciones de Destreza.
     await accion(campania, { accion: "esquivar" });
@@ -336,7 +344,13 @@ describe.skipIf(!process.env.DATABASE_URL)("acciones de combate (base real)", ()
     expect((await verCombate(campania))!.restantes).toBe(60);
     expect((await accion(campania, { accion: "correr", adicional: true })).texto).toMatch(/acción astuta/);
 
-    // Preparar y atacar con la reacción, una vez por ronda.
+    // Sin nada preparado no hay ataque fuera de turno. Preparar y atacar con la reacción, una vez por ronda.
+    await turnoDe(campania, "Beto");
+    expect(
+      (await usar(campania, "atacar", { atacante: "Ana", objetivo: "Goblin", con: "Daga", reaccion: true }))
+        .texto,
+    ).toMatch(/no preparó ninguna acción/);
+    await turnoDe(campania, "Ana");
     await accion(campania, { accion: "preparar", que: "le pega al goblin si se mueve" });
     expect((await quien(campania, "Ana")).efectos).toContain("preparó: le pega al goblin si se mueve");
     const reaccion = { atacante: "Ana", objetivo: "Goblin", bono: 5, dados: "1d8+3", reaccion: true };
@@ -344,7 +358,9 @@ describe.skipIf(!process.env.DATABASE_URL)("acciones de combate (base real)", ()
     expect((await quien(campania, "Ana")).efectos).not.toContain("preparó: le pega al goblin si se mueve");
     expect((await usar(campania, "atacar", reaccion)).texto).toMatch(/ya usó su reacción/);
 
-    // La otra mano: sin el modificador al daño.
+    // La otra mano: después de atacar con la primera, y sin el modificador al daño.
+    await usar(campania, "atacar", { ...reaccion, reaccion: false });
+    await tirarPedida(yo, codigo, fijo(0));
     await usar(campania, "atacar", {
       atacante: "Ana",
       objetivo: "Goblin",

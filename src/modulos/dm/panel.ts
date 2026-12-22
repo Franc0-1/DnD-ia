@@ -1,9 +1,16 @@
 import "server-only";
 import { db } from "@/modulos/db";
-import { verHoja, type Hoja } from "@/modulos/personajes";
-import { verCombate, type VistaCombate } from "./combate";
+import { MINUTOS_SIN_JUGAR, turnoDeOtro, ultimaJugada, verHoja, type Hoja } from "@/modulos/personajes";
+import { verCombate, type ParteDanio, type VistaCombate } from "./combate";
 import { verMundo, type MapaMundo } from "./mundo";
-import { extrasDeTirada, nivelReputacion, signo, textoPedido, type Pedido } from "./herramienta";
+import {
+  explicarPedido,
+  extrasDeTirada,
+  nivelReputacion,
+  signo,
+  textoPedido,
+  type Pedido,
+} from "./herramienta";
 import { sugerirAcciones, type Sugerencia } from "./sugerencias";
 import { votacionAbierta } from "./votaciones";
 import { tiendasAbiertas } from "./tienda";
@@ -33,6 +40,20 @@ export interface MensajeMesa {
   secreto: boolean;
 }
 
+/** El daño que hizo un jugador: la cuenta completa y cómo quedó el otro. */
+export interface Golpe {
+  quien: string | null;
+  objetivo: string;
+  con: string | null;
+  total: number;
+  tipo: string;
+  critico: boolean;
+  partes: ParteDanio[];
+  /** "resiste: 8 sin ajustar" si el daño cambió por sus defensas. */
+  defensa: string | null;
+  queda: string;
+}
+
 export interface Mesa {
   campaniaId: string;
   codigo: string;
@@ -60,7 +81,15 @@ export interface Mesa {
   /** De la más nueva a la más vieja. */
   /** `dado`: el d20 que salió, para animarlo (solo en las tiradas de d20). */
   /** `caras`: si es un dado suelto que no es un d20 (para dibujarlo como tal). */
-  tiradas: { id: string; texto: string; exito: boolean | null; dado?: number | null; caras?: number }[];
+  /** `golpe`: el daño de un ataque, con los dados que salieron. */
+  tiradas: {
+    id: string;
+    texto: string;
+    exito: boolean | null;
+    dado?: number | null;
+    caras?: number;
+    golpe?: Golpe | null;
+  }[];
   /** El DM está procesando un turno. */
   pensando: boolean;
   /** Sin los PV exactos de los enemigos: los jugadores ven solo "herido", "muy herido". */
@@ -69,6 +98,14 @@ export interface Mesa {
     turnoDe: string;
     /** Es el turno de tu personaje: podés mover tu ficha. */
     miTurno: boolean;
+    /** Le toca a otro jugador: hay que esperar, salvo que tengas una reacción para usar. null si podés hablar. */
+    espera: { de: string; reaccion: boolean } | null;
+    /** Milisegundos que faltan para poder saltear a quien tiene el turno, si sigue sin pasar nada. */
+    paraSaltear: number;
+    /** Pelean bajo el agua. */
+    agua: boolean;
+    /** Los ataques con la acción de quien tiene el turno: los que hizo y los que tiene. */
+    ataques: { hechos: number; max: number } | null;
     /** Pies de movimiento que le quedan a quien tiene el turno. */
     restantes: number;
     /** Pies que ya se movió quien tiene el turno. */
@@ -120,6 +157,9 @@ export interface Mesa {
   pendientes: {
     personaje: string;
     texto: string;
+    /** Lo que dice el botón, y qué se está por tirar en criollo. */
+    boton: string;
+    explica: string;
     mia: boolean;
     conInspiracion: boolean;
     extras: { id: string; texto: string }[];
@@ -172,7 +212,7 @@ export function describirEvento(
   tipo: string,
   actor: string | null,
   d: Datos,
-): { texto: string; exito: boolean | null; dado?: number | null; caras?: number } | null {
+): Omit<Mesa["tiradas"][number], "id"> | null {
   const r: Datos = d.resultado ?? {};
   switch (tipo) {
     case "tirada":
@@ -191,7 +231,12 @@ export function describirEvento(
         dado: d.natural ?? null,
       };
     case "tiro":
-      return { texto: d.texto, exito: d.exito, dado: d.dado ?? null };
+      return {
+        texto: d.texto,
+        exito: d.exito,
+        dado: d.dado ?? null,
+        ...(d.golpe && { golpe: { quien: actor, ...d.golpe } }),
+      };
     case "pedir_tirada":
       // Ahora la tira el jugador (evento "tiro"); las de antes del cambio las tiraba el servidor en el acto.
       if (r.pendiente) return null;
@@ -324,7 +369,7 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
     left join personaje pj on pj.id::text = e.actor
     where e.campania_id = ${c.id}
       and (e.datos->>'para' is null or e.datos->>'para' = ${c.personaje_id ?? ""})
-      and e.tipo in ('tirada', 'tiro', 'pedir_tirada', 'aplicar_danio', 'curar', 'tirar_dados', 'anotar_pnj', 'anotar_faccion', 'mision_personal', 'dar_inspiracion', 'abrir_votacion', 'compra', 'pocion', 'nivel', 'aviso', 'mover', 'dar_monedas', 'abrir_tienda', 'tirar_botin', 'dar_objeto', 'quitar_objeto', 'disparar_trampa', 'marcar_trampa', 'plantear_acertijo', 'dar_pista', 'cerrar_acertijo', 'conjuro', 'rasgo', 'condicion', 'descanso', 'luz', 'viaje')
+      and e.tipo in ('tirada', 'tiro', 'pedir_tirada', 'aplicar_danio', 'curar', 'tirar_dados', 'anotar_pnj', 'anotar_faccion', 'mision_personal', 'dar_inspiracion', 'abrir_votacion', 'compra', 'pocion', 'nivel', 'aviso', 'mover', 'dar_monedas', 'abrir_tienda', 'tirar_botin', 'dar_objeto', 'quitar_objeto', 'disparar_trampa', 'marcar_trampa', 'plantear_acertijo', 'dar_pista', 'cerrar_acertijo', 'conjuro', 'rasgo', 'condicion', 'descanso', 'luz', 'viaje', 'equipo')
     order by e.created_at desc limit ${TIRADAS}`;
   const pendientes =
     await sql`select t.datos, p.nombre, p.efectos, p.perfil_id = ${perfilId} as mia from tirada t
@@ -372,7 +417,8 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
       estado: m.estado,
     })),
     escena: escena?.titulo ?? null,
-    hoja,
+    // Preparar conjuros se hace en la ficha: la lista entera no viaja con cada aviso de la mesa.
+    hoja: hoja && { ...hoja, prepara: [] },
     grupo: (
       await sql`select nombre, clase, pv_actual, pv_tope as pv_max, estado, condiciones, efectos, agotamiento from personaje
         where campania_id = ${c.id} and estado <> 'muerto' order by created_at`
@@ -402,7 +448,15 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
     combate: combate && {
       ronda: combate.ronda,
       turnoDe: combate.turnoDe,
+      espera: c.personaje_id ? await turnoDeOtro(c.id, c.personaje_id) : null,
+      paraSaltear:
+        (
+          await sql`select greatest(0, ${MINUTOS_SIN_JUGAR * 60000} - 1000 * extract(epoch from now() - ${ultimaJugada(sql)}))::int as ms
+          from combate co where co.campania_id = ${c.id} and co.estado = 'activo'`
+        )[0]?.ms ?? 0,
       miTurno: combate.participantes.some((p) => p.actual && p.personajeId === c.personaje_id),
+      agua: combate.agua,
+      ataques: combate.ataques,
       restantes: combate.restantes,
       movido: combate.movido,
       deshacible: combate.deshacible,
@@ -417,6 +471,9 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
           {
             nombre: hoja.nombre,
             clase: hoja.clase,
+            subclase: hoja.subclase,
+            nivel: hoja.nivel,
+            otras_clases: hoja.otras_clases,
             pv: hoja.pvActual,
             pvMax: hoja.pvMax,
             estado: hoja.estado,
@@ -429,6 +486,7 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
     pendientes: pendientes.map((t) => ({
       personaje: t.nombre,
       texto: textoPedido(t.datos as Pedido),
+      ...explicarPedido(t.datos as Pedido),
       mia: t.mia,
       // Inspiración: solo para pruebas y ataques propios que no tengan ya ventaja.
       conInspiracion: t.mia && c.inspiracion && "modo" in t.datos && t.datos.modo !== "ventaja",

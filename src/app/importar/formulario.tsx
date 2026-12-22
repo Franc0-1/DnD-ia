@@ -2,6 +2,7 @@
 
 import { startTransition, useActionState, useState } from "react";
 import type { Aviso, Borrador } from "@/modulos/personajes";
+import { textoClases } from "@/modulos/reglas";
 import { guardarHojaPdf, importarHojaPdf, type Resultado } from "./acciones";
 
 const ATRIBUTOS = [
@@ -95,7 +96,8 @@ function Revision({ borrador: b, avisos }: { borrador: Borrador; avisos: Aviso[]
       <div className="rounded-xl border border-linea bg-papel p-5">
         <h2 className="font-titulo text-3xl font-bold">{b.nombre}</h2>
         <p className="text-tinta-suave">
-          {b.clase} nivel {b.nivel} · {b.raza || "raza sin completar"} · {b.trasfondo}
+          {textoClases({ clase: b.clase, nivel: b.nivel, otras_clases: b.otrasClases })} ·{" "}
+          {b.raza || "raza sin completar"} · {b.trasfondo}
         </p>
         <dl className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-6">
           {ATRIBUTOS.map(([clave, sigla]) => (

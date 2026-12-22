@@ -87,13 +87,18 @@ describe("espacios de las subclases arcanas y los creados con hechicería", () =
   });
 
   it("los creados suman al máximo y se van con el descanso largo", () => {
-    const espacios = espaciosDe("hechicero", null, 2, {
-      1: { max: 4, usados: 1, extra: 1 },
-      2: { max: 1, usados: 0, extra: 1 },
-    });
+    const espacios = espaciosDe(
+      { clase: "hechicero", subclase: null, nivel: 2 },
+      {
+        1: { max: 4, usados: 1, extra: 1 },
+        2: { max: 1, usados: 0, extra: 1 },
+      },
+    );
     expect(espacios).toEqual({ 1: { max: 4, usados: 1, extra: 1 }, 2: { max: 1, usados: 0, extra: 1 } });
-    expect(espaciosDe("hechicero", null, 2, recuperarEspacios(espacios))).toEqual({
-      1: { max: 3, usados: 0 },
-    });
+    expect(espaciosDe({ clase: "hechicero", subclase: null, nivel: 2 }, recuperarEspacios(espacios))).toEqual(
+      {
+        1: { max: 3, usados: 0 },
+      },
+    );
   });
 });

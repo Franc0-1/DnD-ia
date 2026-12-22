@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { codigoSala } from "@/modulos/campania";
 import { idJugador } from "@/modulos/db";
-import { verHoja } from "@/modulos/personajes";
+import { verHoja, verMulticlase } from "@/modulos/personajes";
 import { HojaPersonaje } from "./hoja";
 
 export const metadata: Metadata = { title: "Tu ficha · dnd-ia" };
@@ -25,9 +25,6 @@ async function Contenido({ params }: { params: Promise<{ codigo: string }> }) {
   if (!id) redirect(`/sala/${codigo.data}`);
   const hoja = await verHoja(id, codigo.data);
   if (!hoja) redirect(`/sala/${codigo.data}/personaje`);
-  return (
-    <>
-      <HojaPersonaje hoja={hoja} sala={codigo.data} />
-    </>
-  );
+  const multiclase = hoja.subida && (await verMulticlase(id, codigo.data));
+  return <HojaPersonaje hoja={hoja} multiclase={multiclase} sala={codigo.data} />;
 }

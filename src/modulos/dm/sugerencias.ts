@@ -1,5 +1,5 @@
 import { bonoDeTirada } from "@/modulos/personajes";
-import { reconocerClase, type Ficha, type Habilidad } from "@/modulos/reglas";
+import { clasesDe, enClase, type ConClases, type Ficha, type Habilidad } from "@/modulos/reglas";
 
 export interface Sugerencia {
   /** Lo que se manda tal cual al DM. */
@@ -8,9 +8,8 @@ export interface Sugerencia {
   detalle: string | null;
 }
 
-export interface Sugerible {
+export interface Sugerible extends ConClases {
   nombre: string;
-  clase: string;
   pv: number;
   pvMax: number;
   estado: string;
@@ -93,7 +92,7 @@ export function sugerirAcciones(
   const ideas: Sugerencia[] = [...curarse];
   if (objetivo) {
     ideas.push(
-      LANZADORES.includes(reconocerClase(p.clase) ?? "") && !arma
+      clasesDe(p).some((c) => LANZADORES.includes(c.id ?? "")) && !arma
         ? { texto: `Le lanzo un conjuro de ataque a ${objetivo.nombre}`, detalle: null }
         : {
             texto: `Ataco a ${objetivo.nombre} con ${arma ? `mi ${arma.nombre.toLowerCase()}` : "mi arma"}`,
@@ -106,7 +105,7 @@ export function sugerirAcciones(
       texto: `Corro a ayudar a ${caido.nombre}, que está en el piso`,
       detalle: tirada(p, "medicina"),
     });
-  if (objetivo && reconocerClase(p.clase) === "picaro")
+  if (objetivo && enClase(p, "picaro").nivel > 0)
     ideas.push({ texto: `Me escondo para sorprender a ${objetivo.nombre}`, detalle: tirada(p, "sigilo") });
   ideas.push(
     p.pv <= p.pvMax / 2

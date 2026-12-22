@@ -9,6 +9,7 @@ describe("leerAtaque", () => {
       ataque: "+5",
       danio: "1d8+3 perforante",
       alcance: "5 pies",
+      queHace: "Hace de 4 a 11 de daño. Pega de cerca: tenés que estar al lado del enemigo.",
     });
     expect(leerAtaque("Ballesta ligera (20 virotes): +4, 1d8+2 perforante")).toMatchObject({
       tipo: "Distancia",

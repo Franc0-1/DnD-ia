@@ -10,13 +10,25 @@ export {
   tirarDadoLibre,
   tirarDesdeHoja,
   verHoja,
+  type ConjuroExplicado,
   type Hoja,
   type Magia,
   type ResultadoTirada,
   type Tirable,
 } from "./hoja";
 export { buscarConjuro } from "./conjuros";
-export { nombreDeConjuro, prepararConjuros, subirDeNivel } from "./nivel";
+export {
+  claseDelConjuro,
+  nombreDeConjuro,
+  prepararConjuros,
+  subirDeNivel,
+  verMulticlase,
+  type Multiclase,
+} from "./nivel";
+export { ataqueDelManual, ataquesConLoQueSabe } from "./permitido";
+export { decidirRaro, personajesPorRevisar, type PorRevisar } from "./revisar";
+export { ajustarCa, anotarPuesto, cambiarPuesto, ponerse } from "./equipo";
+export { MINUTOS_SIN_JUGAR, PREFIJO_REACCION, turnoDeOtro, ultimaJugada } from "./turno";
 export { ErrorImportacion, MAX_BYTES_PDF } from "./pdf";
 export {
   borradorDesdeEleccion,

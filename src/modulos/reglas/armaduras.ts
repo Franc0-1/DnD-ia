@@ -1,18 +1,29 @@
+export type PesoArmadura = "ligera" | "media" | "pesada";
+interface DatosArmadura {
+  base: number;
+  maxDes: number;
+  peso: PesoArmadura;
+  nombre: string;
+  /** Da desventaja en Sigilo. */
+  ruidosa?: boolean;
+  /** Con menos Fuerza que esta, camina 10 pies menos. */
+  fuerza?: number;
+}
 /** Armaduras del SRD 5.1: CA base y cuánto de Destreza se suma como máximo. */
 const ARMADURAS = {
-  acolchada: { base: 11, maxDes: Infinity },
-  cuero: { base: 11, maxDes: Infinity },
-  cuero_tachonado: { base: 12, maxDes: Infinity },
-  pieles: { base: 12, maxDes: 2 },
-  camisote_de_mallas: { base: 13, maxDes: 2 },
-  cota_de_escamas: { base: 14, maxDes: 2 },
-  coraza: { base: 14, maxDes: 2 },
-  media_armadura: { base: 15, maxDes: 2 },
-  cota_de_anillas: { base: 14, maxDes: 0 },
-  cota_de_malla: { base: 16, maxDes: 0 },
-  bandas: { base: 17, maxDes: 0 },
-  placas: { base: 18, maxDes: 0 },
-} as const;
+  acolchada: { base: 11, maxDes: Infinity, peso: "ligera", nombre: "Armadura acolchada", ruidosa: true },
+  cuero: { base: 11, maxDes: Infinity, peso: "ligera", nombre: "Armadura de cuero" },
+  cuero_tachonado: { base: 12, maxDes: Infinity, peso: "ligera", nombre: "Armadura de cuero tachonado" },
+  pieles: { base: 12, maxDes: 2, peso: "media", nombre: "Armadura de pieles" },
+  camisote_de_mallas: { base: 13, maxDes: 2, peso: "media", nombre: "Camisote de mallas" },
+  cota_de_escamas: { base: 14, maxDes: 2, peso: "media", nombre: "Cota de escamas", ruidosa: true },
+  coraza: { base: 14, maxDes: 2, peso: "media", nombre: "Coraza" },
+  media_armadura: { base: 15, maxDes: 2, peso: "media", nombre: "Media armadura", ruidosa: true },
+  cota_de_anillas: { base: 14, maxDes: 0, peso: "pesada", nombre: "Cota de anillas", ruidosa: true },
+  cota_de_malla: { base: 16, maxDes: 0, peso: "pesada", nombre: "Cota de malla", ruidosa: true, fuerza: 13 },
+  bandas: { base: 17, maxDes: 0, peso: "pesada", nombre: "Armadura de bandas", ruidosa: true, fuerza: 15 },
+  placas: { base: 18, maxDes: 0, peso: "pesada", nombre: "Armadura de placas", ruidosa: true, fuerza: 15 },
+} satisfies Record<string, DatosArmadura>;
 export type Armadura = keyof typeof ARMADURAS;
 
 // Palabras clave en castellano e inglés, en orden: las más específicas primero ("cuero tachonado" antes que "cuero").
@@ -51,6 +62,28 @@ export function reconocerArmadura(texto: string): Armadura | null {
     .toLowerCase();
   return CLAVES.find(([clave]) => t.includes(clave))?.[1] ?? null;
 }
+
+export const TODAS_LAS_ARMADURAS = Object.keys(ARMADURAS) as Armadura[];
+const datosDe = (a: Armadura): DatosArmadura => ARMADURAS[a];
+export const nombreArmadura = (a: Armadura) => datosDe(a).nombre;
+export const pesoArmadura = (a: Armadura) => datosDe(a).peso;
+
+const plano = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+/** Si esa cosa que lleva es un escudo para ponerse. */
+export const esEscudo = (cosa: string) => /\bescudo\b(?! de armas| heraldico)|\bshield\b/.test(plano(cosa));
+/** La armadura que es esa cosa que lleva: una bolsa de cuero no es una armadura de cuero. null si no es ninguna. */
+export function armaduraEn(cosa: string): Armadura | null {
+  const t = plano(cosa);
+  const a = esEscudo(cosa) ? null : reconocerArmadura(cosa);
+  return a &&
+    /armadura|armor|coraza|breastplate|\bcota\b|camisote|tachonad|studded|\bmail\b|\bplate\b/.test(t)
+    ? a
+    : null;
+}
+
+export const esRuidosa = (a: Armadura) => !!datosDe(a).ruidosa;
+/** La Fuerza que pide para moverse sin perder velocidad (0: cualquiera). */
+export const fuerzaQuePide = (a: Armadura) => datosDe(a).fuerza ?? 0;
 
 /** CA con armadura (o sin ella: 10 + Destreza) y escudo (+2). */
 export function claseArmadura(a: { armadura: Armadura | null; modDes: number; escudo: boolean }): number {

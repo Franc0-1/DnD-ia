@@ -1,4 +1,6 @@
 import { entero, type Rng } from "./azar";
+import { reconocerArma } from "./armas";
+import { sabeUsarArma, type ConEquipo } from "./competencias";
 import { tirar } from "./dados";
 import { bonoCompetencia, modificador, type Atributo, type Ficha } from "./ficha";
 
@@ -177,14 +179,16 @@ export const PRECIO_RAREZA: Record<Rareza, number> = {
 
 /**
  * La línea de ataque de un arma mágica, como las de la hoja: "Espada larga +1: +6, 1d8+4 cortante".
- * shortcut: supone competencia con el arma; si un mago agarra una espada larga, el DM le resta la competencia.
+ * Si no sabe usar esa arma, no suma la competencia.
  */
-export function lineaAtaqueMagico(nombre: string, a: ArmaMagica, f: Ficha): string {
+export function lineaAtaqueMagico(nombre: string, a: ArmaMagica, f: Ficha, quien: ConEquipo): string {
+  const arma = reconocerArma(nombre);
+  const prof = !arma || sabeUsarArma(quien, arma) ? bonoCompetencia(f.nivel) : 0;
   const mod = (x: Atributo) => modificador(f.atributos[x]);
   const m = a.atributo === "fino" ? Math.max(mod("fue"), mod("des")) : mod(a.atributo);
   const s = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
   const danio = m + a.magia;
-  return `${nombre}: ${s(m + bonoCompetencia(f.nivel) + a.magia)}, ${a.dado}${danio === 0 ? "" : s(danio)} ${a.tipo}`;
+  return `${nombre}: ${s(m + prof + a.magia)}, ${a.dado}${danio === 0 ? "" : s(danio)} ${a.tipo}`;
 }
 
 export type Importancia = "menor" | "normal" | "mayor";

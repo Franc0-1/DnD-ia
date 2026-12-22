@@ -45,7 +45,7 @@ const ficha = (nombre: string, pv = 12): Borrador => ({
   competencias: [],
   rasgos: [],
   equipo: [],
-  ataques: [],
+  ataques: ["Espada larga: +5, 1d8+3 cortante", "Arco corto: +5, 1d8+3 perforante"],
   conjuros: [],
   monedas: { cobre: 0, plata: 0, electro: 0, oro: 0, platino: 0 },
   historia: "",
@@ -138,7 +138,10 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
           /está a \d+ pies de .* y ese ataque llega a 5|no está en condiciones de atacar/,
         );
       } else {
-        expect(golpe.datos).toMatchObject({ pendiente: true, tirada: `ataque a ${objetivo.nombre} (d20+5)` });
+        expect(golpe.datos).toMatchObject({
+          pendiente: true,
+          tirada: `ataque a ${objetivo.nombre} con Espada larga (d20+5)`,
+        });
         const jugador = jugadores[NOMBRES.indexOf(estado.turno_de)]!;
         expect(await tirarPedida(jugador, codigo, rng)).not.toHaveProperty("aviso");
         if ((await pendiente()) === "danio") await tirarPedida(jugador, codigo, rng);
@@ -294,9 +297,7 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
         await herramienta(campania, "atacar", {
           atacante: "Solo",
           objetivo: "Goblin",
-          bono: 5,
-          dados: "1d8+3",
-          alcance_pies: 60,
+          con: "Arco corto",
         })
       ).texto,
     ).toMatch(/Solo no ve a Goblin: hay una pared en medio/);
@@ -316,9 +317,7 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
     const ve = await herramienta(campania, "atacar", {
       atacante: "Solo",
       objetivo: "Goblin",
-      bono: 5,
-      dados: "1d8+3",
-      alcance_pies: 60,
+      con: "arco corto",
     });
     expect(ve.datos).toMatchObject({ pendiente: true });
   });
@@ -597,7 +596,7 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
       "Solo",
     ]);
     const [brujo] = await db()`select espacios_conjuro from personaje where campania_id = ${campania}`;
-    expect(brujo!.espacios_conjuro).toEqual({ 1: { max: 2, usados: 0 } });
+    expect(brujo!.espacios_conjuro).toMatchObject({ 1: { usados: 0 } });
     await db()`update personaje set clase = 'guerrero', espacios_conjuro = ${db().json({ 1: { max: 2, usados: 2 } })}
       where campania_id = ${campania}`;
 

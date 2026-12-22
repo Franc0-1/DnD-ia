@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { crearLlmFalso, ErrorLlm, type PeticionObjeto } from "@/modulos/ia";
-import { charlarCreacion, type Eleccion } from "./guiada";
+import { borradorDesdeEleccion, charlarCreacion, type Eleccion } from "./guiada";
 
 const nera: Eleccion = {
   nombre: "Nera",
@@ -109,6 +109,21 @@ describe("creación guiada", () => {
       "Armadura de mago",
       "Detectar magia",
       "Alarma",
+    ]);
+  });
+
+  it("lo que no es de un trasfondo (armas, armadura, magia) se saca aunque la IA lo ponga", () => {
+    const equipo_trasfondo = [
+      "Bastón de peregrino",
+      "Escudo de armas de la familia",
+      "Espada larga del abuelo",
+      "Anillo que otorga invisibilidad",
+      "Amuleto mágico",
+      "Armadura de placas",
+    ];
+    expect(borradorDesdeEleccion({ ...nera, equipo_trasfondo }).equipo.slice(4)).toEqual([
+      "Bastón de peregrino",
+      "Escudo de armas de la familia",
     ]);
   });
 

@@ -98,7 +98,18 @@ describe("subir de nivel", () => {
     ).toThrow(/Fuerza 13/);
     expect(
       subirNivel(debilucho, { pv: "promedio", mejora: { tipo: "dote", dote: "Alerta" } }, max).rasgos,
-    ).toContain("Dote: Alerta (acordada con el DM)");
+    ).toContain("Dote: Alerta (del manual)");
+    const dote = (d: string) =>
+      subirNivel(debilucho, { pv: "promedio", mejora: { tipo: "dote", dote: d } }, max);
+    expect(() => dote("Visión láser")).toThrow(/lista del manual/);
+    expect(() => dote("Conjurador de guerra")).toThrow(/lanza conjuros/);
+    expect(() =>
+      subirNivel(
+        { ...lia, nivel: 2, xp: 900, subclase: null },
+        { pv: "promedio", subclase: "Semidiós" },
+        max,
+      ),
+    ).toThrow(/lista del manual/);
   });
 
   it("los lanzadores suman trucos y conjuros según su clase; los que preparan no aprenden", () => {

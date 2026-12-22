@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import type { Hoja, ResultadoTirada, Tirable } from "@/modulos/personajes";
+import type { Hoja, Multiclase, ResultadoTirada, Tirable } from "@/modulos/personajes";
 import {
   ATRIBUTOS,
   HABILIDADES,
@@ -11,12 +11,17 @@ import {
   PARA_QUE_SIRVE,
   textoCarga,
   textoMonedas,
+  textoProyecto,
+  clasesDe,
+  textoClases,
   type Atributo,
   type Habilidad,
 } from "@/modulos/reglas";
 import { D20 } from "../dado";
+import { ListaAtaques, ListaConjuros } from "../mesa/explicados";
 import { tirarAccion, tomarPocionAccion } from "./acciones";
 import { PrepararConjuros } from "./preparar";
+import { LoPuesto } from "./puesto";
 import { SubirNivel } from "./subir";
 
 const SIGLA: Record<Atributo, string> = {
@@ -34,7 +39,15 @@ const botonTirar =
 
 type Tirada = ResultadoTirada & { id: number; que: Tirable };
 
-export function HojaPersonaje({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
+export function HojaPersonaje({
+  hoja: h,
+  multiclase,
+  sala,
+}: {
+  hoja: Hoja;
+  multiclase: Multiclase | null;
+  sala: string;
+}) {
   const router = useRouter();
   const [tiradas, setTiradas] = useState<Tirada[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -81,7 +94,7 @@ export function HojaPersonaje({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h1 className="font-titulo text-4xl font-bold">{h.nombre}</h1>
           <p className="text-tinta-suave capitalize">
-            {h.clase} {h.nivel} · {h.raza || "raza sin completar"}
+            {textoClases(h)} · {h.raza || "raza sin completar"}
           </p>
         </div>
         <p className="text-sm text-tinta-suave">
@@ -119,8 +132,27 @@ export function HojaPersonaje({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
         </dl>
       </header>
 
-      <SubirNivel hoja={h} sala={sala} />
-      {h.prepara && <PrepararConjuros prepara={h.prepara} sala={sala} />}
+      <SubirNivel hoja={h} multiclase={multiclase} sala={sala} />
+      {h.prepara.map((p) => (
+        <PrepararConjuros key={p.clase} prepara={p} varias={h.otras_clases.length > 0} sala={sala} />
+      ))}
+
+      {h.raros.length > 0 && (
+        <details className="rounded-xl border border-linea bg-papel-2 p-3">
+          <summary className="min-h-11 cursor-pointer content-center font-bold">
+            Hay {h.raros.length === 1 ? "una cosa" : `${h.raros.length} cosas`} de tu personaje para revisar
+          </summary>
+          <p className="text-sm text-tinta-suave">Quien creó la sala decide si se queda.</p>
+          <ul className="mt-2 flex flex-col gap-1 text-sm">
+            {h.raros.map((x) => (
+              <li key={x.que} className="[overflow-wrap:anywhere]">
+                <strong>{x.que}</strong>: {x.motivo}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      <LoPuesto hoja={h} sala={sala} />
 
       {h.pociones.length > 0 && (
         <section aria-label="Pociones" className={`${tarjeta} flex flex-col gap-2`}>
@@ -175,8 +207,8 @@ export function HojaPersonaje({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
           <Resultado key={tiradas[0].id} t={tiradas[0]} />
         ) : (
           <p className={`${tarjeta} text-tinta-suave`}>
-            Tocá una habilidad para tirar el dado. Cuando el DM te pida una tirada (por ejemplo «tirá
-            Percepción»), tocás esa y le decís cuánto sacaste.
+            Tocá una habilidad para tirar el dado: lo ve toda la mesa. Si el DM te la pidió («tirá
+            Percepción»), le llega y sigue la historia; si no, la lee la próxima vez que narre.
           </p>
         )}
         {tiradas.length > 1 && (
@@ -255,11 +287,26 @@ export function HojaPersonaje({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
         </div>
       </section>
 
+      {h.ataques.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <h2 className="font-titulo text-2xl font-bold">Ataques</h2>
+          <ListaAtaques ataques={h.ataques} />
+        </section>
+      )}
+      {h.conjuros.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <h2 className="font-titulo text-2xl font-bold">Conjuros</h2>
+          <ListaConjuros conjuros={h.conjurosExplicados} />
+        </section>
+      )}
+
       {(
         [
-          ["Ataques", h.ataques],
-          ["Rasgos", h.subclase ? [`Subclase: ${h.subclase}`, ...h.rasgos] : h.rasgos],
-          ["Conjuros", h.conjuros],
+          [
+            "Rasgos",
+            [...clasesDe(h).flatMap((c) => (c.subclase ? [`Subclase: ${c.subclase}`] : [])), ...h.rasgos],
+          ],
+          ["En tu tiempo libre", h.proyectos.map(textoProyecto)],
           [
             "Lo que llevás",
             [

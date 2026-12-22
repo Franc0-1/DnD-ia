@@ -1,3 +1,4 @@
+import type { Clase } from "./clases";
 import type { Atributo, Habilidad } from "./ficha";
 
 /** Nombres y explicaciones para quien no conoce las reglas. */
@@ -8,6 +9,21 @@ export const NOMBRE_ATRIBUTO: Record<Atributo, string> = {
   intel: "Inteligencia",
   sab: "Sabiduría",
   car: "Carisma",
+};
+
+export const NOMBRE_CLASE: Record<Clase, string> = {
+  barbaro: "bárbaro",
+  bardo: "bardo",
+  brujo: "brujo",
+  clerigo: "clérigo",
+  druida: "druida",
+  explorador: "explorador",
+  guerrero: "guerrero",
+  hechicero: "hechicero",
+  mago: "mago",
+  monje: "monje",
+  paladin: "paladín",
+  picaro: "pícaro",
 };
 
 export const NOMBRE_HABILIDAD: Record<Habilidad, string> = {

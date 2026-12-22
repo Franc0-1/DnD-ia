@@ -25,8 +25,12 @@ const ficha = (nombre: string, clase: string, nivel: number, cambios: Partial<Bo
   competencias: [],
   rasgos: [],
   equipo: [],
-  ataques: [],
-  conjuros: [],
+  ataques: [
+    "Gran hacha: +6, 1d12+3 cortante",
+    "Espada corta: +5, 1d6+3 perforante",
+    "Espada larga: +5, 1d8+3 cortante",
+  ],
+  conjuros: ["Detectar magia"],
   monedas: { cobre: 0, plata: 0, electro: 0, oro: 0, platino: 0 },
   historia: "",
   inspiracion: false,
@@ -141,13 +145,14 @@ describe.skipIf(!process.env.DATABASE_URL)("rasgos de clase (base real)", () => 
   it("pícaro y paladín: ataque furtivo una vez por turno y castigo divino con su espacio", async () => {
     const { codigo, campania } = await sala("Golpes", ficha("Vex", "pícaro", 3));
     await pelea(campania, ["Goblin"]);
-    const pegar = async (elegidos: string[]) => {
+    const pegar = async (elegidos: string[], segunda_arma = false) => {
       await usar(campania, "atacar", {
         atacante: "Vex",
         objetivo: "Goblin",
         bono: 5,
         dados: "1d6+3",
         modo: "ventaja",
+        segunda_arma,
       });
       await tirarPedida(yo, codigo, fijo(0.92));
       const extras = (await verMesa(yo, codigo))!.pendientes[0]!.extras;
@@ -158,9 +163,9 @@ describe.skipIf(!process.env.DATABASE_URL)("rasgos de clase (base real)", () => 
     expect(await pegar(["ataque_furtivo"])).toEqual([
       { id: "ataque_furtivo", texto: "Ataque furtivo (+2d6)" },
     ]);
-    expect(await ultimoTiro(campania)).toMatch(/1d6\+3\+2d6\) con Ataque furtivo/);
+    expect(await ultimoTiro(campania)).toMatch(/\(1d6 → 1, \+3, Ataque furtivo 2d6 → 1 y 1\)/);
     // En el mismo turno ya no se ofrece.
-    expect(await pegar([])).toEqual([]);
+    expect(await pegar([], true)).toEqual([]);
 
     const p = await sala("Castigo", ficha("Uther", "paladín", 2));
     await pelea(p.campania, ["Esqueleto"]);

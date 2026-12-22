@@ -25,8 +25,8 @@ const ficha = (nombre: string, cambios: Partial<Borrador> = {}): Borrador => ({
   competencias: [],
   rasgos: [],
   equipo: [],
-  ataques: ["Maza: +5, 1d6+3 contundente"],
-  conjuros: [],
+  ataques: ["Maza: +5, 1d6+3 contundente", "Garrote: +5, 1d4 contundente"],
+  conjuros: ["Rociada de veneno (truco)"],
   monedas: { cobre: 0, plata: 0, electro: 0, oro: 0, platino: 0 },
   historia: "",
   inspiracion: false,
@@ -194,7 +194,7 @@ describe.skipIf(!process.env.DATABASE_URL)("condiciones, agotamiento y defensas 
     await tirarPedida(yo, codigo, fijo(0.92));
     await tirarPedida(yo, codigo, fijo(0.5));
     expect(await ultimoTiro(campania)).toMatch(
-      /daño a Esqueleto: 6 contundente \(1d4\) · vulnerable: 3 sin ajustar/,
+      /daño a Esqueleto con Garrote: 6 contundente \(1d4 → 3\) · vulnerable: 3 sin ajustar/,
     );
 
     // El zombi no recibe nada de veneno.
@@ -203,14 +203,14 @@ describe.skipIf(!process.env.DATABASE_URL)("condiciones, agotamiento y defensas 
     await usar(otraSala.campania, "atacar", {
       atacante: "Ana",
       objetivo: "Zombi",
-      bono: 5,
+      con: "Rociada de veneno",
       dados: "2d6",
       tipo: "veneno",
     });
     await tirarPedida(yo, otraSala.codigo, fijo(0.92));
     await tirarPedida(yo, otraSala.codigo, fijo(0.5));
     expect(await ultimoTiro(otraSala.campania)).toMatch(
-      /daño a Zombi: 0 veneno .* · inmune: 8 sin ajustar · queda ileso/,
+      /daño a Zombi con Rociada de veneno: 0 veneno .* · inmune: 8 sin ajustar · queda ileso/,
     );
   });
 

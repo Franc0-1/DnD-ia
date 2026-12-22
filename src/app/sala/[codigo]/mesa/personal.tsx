@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition, type ReactNode } from "react";
-import { Crosshair, Flame, Heart, Shield, Sparkles, Sword } from "lucide-react";
+import { useEffect, useState, useTransition, type ReactNode } from "react";
+import { Check, Flame, Heart, Hourglass, Shield, Sparkles } from "lucide-react";
 import type { Mesa } from "@/modulos/dm";
 import type { Hoja, ResultadoTirada } from "@/modulos/personajes";
 import {
@@ -12,12 +12,14 @@ import {
   PARA_QUE_SIRVE,
   textoCarga,
   textoMonedas,
+  textoClases,
   type Habilidad,
 } from "@/modulos/reglas";
 import { D20 } from "../dado";
 import { tirarAccion, tomarPocionAccion } from "../ficha/acciones";
-import { hablarAccion } from "./acciones";
-import { leerAtaque } from "./ataques";
+import { hablarAccion, saltearAccion } from "./acciones";
+import { LoPuesto } from "../ficha/puesto";
+import { ListaAtaques, ListaConjuros } from "./explicados";
 import { colorVida } from "./adornos";
 import { BotonHablar } from "./voz";
 
@@ -66,7 +68,7 @@ export function PanelPersonal({
         <div className="flex flex-wrap items-baseline justify-between gap-x-2">
           <h2 className="font-titulo text-2xl font-bold">{h.nombre}</h2>
           <p className="text-sm text-tinta-suave capitalize">
-            {h.clase} {h.nivel} · {h.raza || "sin raza"}
+            {textoClases(h)} · {h.raza || "sin raza"}
           </p>
         </div>
         <div className="mt-2 grid grid-cols-[1fr_auto_auto] items-center gap-2">
@@ -118,7 +120,7 @@ export function PanelPersonal({
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+      <div className="relative flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
         {children}
         {h.inspiracion && (
           <p className="flex gap-2 rounded-xl border border-oro p-3 text-sm">
@@ -289,41 +291,7 @@ function TuHoja({ hoja: h, sala, enCombate }: { hoja: Hoja; sala: string; enComb
       {pestania === "Ataques" && (
         <>
           {h.ataques.length ? (
-            <ul className="flex flex-col gap-1.5 text-sm">
-              {h.ataques.map((linea) => {
-                const a = leerAtaque(linea);
-                if (!a)
-                  return (
-                    <li key={linea} className="rounded-lg bg-papel-2 px-3 py-2">
-                      {linea}
-                    </li>
-                  );
-                const Icono = a.tipo === "Distancia" ? Crosshair : Sword;
-                return (
-                  <li key={linea} className="rounded-xl border border-linea bg-papel-2 px-3 py-2 shadow-sm">
-                    <p className="flex items-center gap-1.5">
-                      <Icono aria-hidden className="size-4 text-cuero" />
-                      <b>{a.nombre}</b>
-                      <span className="text-tinta-suave">· {a.tipo}</span>
-                    </p>
-                    <dl className="mt-1 grid grid-cols-[auto_1fr_auto] gap-x-3 text-xs text-tinta-suave">
-                      <div>
-                        <dt className="inline">Ataque: </dt>
-                        <dd className="inline font-bold text-tinta">{a.ataque}</dd>
-                      </div>
-                      <div>
-                        <dt className="inline">Daño: </dt>
-                        <dd className="inline font-bold text-tinta">{a.danio}</dd>
-                      </div>
-                      <div>
-                        <dt className="inline">Alcance: </dt>
-                        <dd className="inline font-bold text-tinta">{a.alcance}</dd>
-                      </div>
-                    </dl>
-                  </li>
-                );
-              })}
-            </ul>
+            <ListaAtaques ataques={h.ataques} />
           ) : (
             <p className="text-sm text-tinta-suave">No tenés ataques anotados.</p>
           )}
@@ -372,7 +340,7 @@ function TuHoja({ hoja: h, sala, enCombate }: { hoja: Hoja; sala: string; enComb
                   ))}
                 </ul>
               )}
-              {lista(h.conjuros, "")}
+              <ListaConjuros conjuros={h.conjurosExplicados} />
             </>
           )}
         </>
@@ -385,6 +353,7 @@ function TuHoja({ hoja: h, sala, enCombate }: { hoja: Hoja; sala: string; enComb
           <p className={`text-sm ${h.carga.velocidadMaxima !== null ? "font-bold text-lacre" : ""}`}>
             <b>Peso:</b> {textoCarga(h.carga).replace(/^carga /, "")}
           </p>
+          <LoPuesto hoja={h} sala={sala} />
           {h.pociones.map((p) => (
             <div
               key={p.id}
@@ -424,8 +393,11 @@ export function FormularioHablar({
   codigo,
   texto,
   setTexto,
+  combate,
 }: {
   codigo: string;
+  /** En combate habla solo quien tiene el turno. */
+  combate: Mesa["combate"];
   texto: string;
   setTexto: (t: string) => void;
 }) {
@@ -433,18 +405,23 @@ export function FormularioHablar({
   const [secreto, setSecreto] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [enviando, startTransition] = useTransition();
+  const [conReaccion, setConReaccion] = useState(false);
+  const espera = combate?.espera ?? null;
+  const reaccion = !!espera?.reaccion && conReaccion;
+  const bloqueado = !!espera && !reaccion;
 
   function enviar(dicho = texto) {
-    if (!dicho.trim() || enviando) return;
+    if (!dicho.trim() || enviando || bloqueado) return;
     startTransition(async () => {
       // Sin red la acción tira: se avisa y el texto queda para reintentar.
-      const r = await hablarAccion(codigo, dicho, secreto).catch(() => ({
+      const r = await hablarAccion(codigo, dicho, secreto, reaccion).catch(() => ({
         ok: false as const,
         error: "No hay conexión: tu mensaje no se mandó. Probá de nuevo en un rato.",
       }));
       if (r.ok) {
         setTexto("");
         setSecreto(false);
+        setConReaccion(false);
         setError(null);
         // El aviso de Realtime puede llegar mientras la acción sigue en vuelo: quien habla recarga al terminar.
         router.refresh();
@@ -461,7 +438,45 @@ export function FormularioHablar({
         enviar();
       }}
     >
-      <label htmlFor="hablar" className="text-sm font-bold">
+      {combate?.miTurno && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border-2 border-dorado bg-oro/10 py-1 pr-1 pl-3">
+          <p role="status" className="font-bold text-lacre">
+            ¡Es tu turno!
+          </p>
+          {/* Le avisa al DM: él cierra tu turno, narra y mueve a los que siguen. */}
+          <button
+            type="button"
+            disabled={enviando}
+            onClick={() => enviar("Termino mi turno.")}
+            className="flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-cuero-oscuro px-3 text-sm font-bold text-sobre-lacre disabled:opacity-60"
+          >
+            <Check aria-hidden className="size-4" /> Terminar turno
+          </button>
+        </div>
+      )}
+      {espera && (
+        <div className="flex flex-col gap-1 rounded-xl border border-linea bg-papel-2 px-3 py-2 text-sm">
+          <p role="status" className="flex items-start gap-2">
+            <Hourglass aria-hidden className="mt-0.5 size-4 shrink-0 text-cuero" />
+            <span>
+              <b>Es el turno de {espera.de}.</b> Podés ir escribiendo: se manda cuando te toque.
+            </span>
+          </p>
+          {espera.reaccion && (
+            <label className="flex min-h-11 cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={conReaccion}
+                onChange={(e) => setConReaccion(e.target.checked)}
+                className="size-5 accent-lacre"
+              />
+              Usar mi reacción ahora (una por ronda)
+            </label>
+          )}
+          <Saltear key={combate!.paraSaltear} codigo={codigo} de={espera.de} faltan={combate!.paraSaltear} />
+        </div>
+      )}
+      <label htmlFor="hablar" className="text-sm font-bold bajo:sr-only">
         ¿Qué hace tu personaje?
       </label>
       <textarea
@@ -498,14 +513,14 @@ export function FormularioHablar({
         </label>
         <button
           type="submit"
-          disabled={enviando || !texto.trim()}
+          disabled={enviando || bloqueado || !texto.trim()}
           className="min-h-11 cursor-pointer rounded-xl bg-lacre px-5 font-bold text-sobre-lacre shadow-sm transition-colors hover:bg-[#741818] disabled:cursor-default disabled:opacity-50"
         >
-          {enviando ? "Mandando…" : "Mandar"}
+          {enviando ? "Mandando…" : bloqueado ? "Esperá" : "Mandar"}
         </button>
       </div>
       <BotonHablar
-        deshabilitado={enviando}
+        deshabilitado={enviando || bloqueado}
         alOir={setTexto}
         alTerminar={(dicho) => {
           setTexto(dicho);
@@ -513,6 +528,45 @@ export function FormularioHablar({
         }}
       />
     </form>
+  );
+}
+
+/** Cuando quien tiene el turno hace rato que no juega: cualquiera puede pedir que la pelea siga. */
+function Saltear({ codigo, de, faltan }: { codigo: string; de: string; faltan: number }) {
+  const router = useRouter();
+  const [listo, setListo] = useState(faltan === 0);
+  const [error, setError] = useState<string | null>(null);
+  const [salteando, startTransition] = useTransition();
+  useEffect(() => {
+    const t = setTimeout(() => setListo(true), faltan);
+    return () => clearTimeout(t);
+  }, [faltan]);
+  if (!listo) return null;
+  return (
+    <>
+      <button
+        type="button"
+        disabled={salteando}
+        onClick={() =>
+          startTransition(async () => {
+            const r = await saltearAccion(codigo).catch(() => ({
+              ok: false as const,
+              error: "No hay conexión. Probá de nuevo en un rato.",
+            }));
+            setError(r.ok ? null : r.error);
+            router.refresh();
+          })
+        }
+        className="min-h-11 cursor-pointer rounded-lg border border-cuero bg-papel px-3 font-bold disabled:opacity-60"
+      >
+        {salteando ? "Avisando al DM…" : `${de} no contesta: saltear su turno`}
+      </button>
+      {error && (
+        <p role="alert" className="text-enemigo">
+          {error}
+        </p>
+      )}
+    </>
   );
 }
 

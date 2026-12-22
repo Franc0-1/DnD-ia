@@ -6,17 +6,28 @@ import {
   esPared,
   nombreCasilla,
   puedeActuar,
-  reconocerClase,
   tamanio,
   type Casilla,
   type Modo,
+  deEsteTurno,
+  reconocerMontura,
+  sinVelocidad,
+  type Montura,
+  enClase,
 } from "@/modulos/reglas";
+import { buscarConjuro, nombreDeConjuro } from "@/modulos/personajes";
 import {
   activo,
   ALCANCE_CUERPO_A_CUERPO,
   buscar,
   claveTurno,
+  combateActivo,
   condicionesDe,
+  contarGolpe,
+  golpearMontura,
+  restantes,
+  tamanioDeRaza,
+  turnoActual,
   enPie,
   esEnemigo,
   guardarCondiciones,
@@ -31,12 +42,15 @@ import {
 } from "./combate";
 import {
   bonoDe,
+  daniarMontura,
   efectosDe,
   ErrorHerramienta,
   guardarEfectos,
   herramienta,
+  modoDeSigilo,
   modoPorRasgos,
   nombrePersonaje,
+  normalizar,
   pedirTirada,
   personaje,
   textoPedido,
@@ -116,6 +130,10 @@ export const HERRAMIENTAS_ACCIONES = [
         .boolean()
         .default(false)
         .describe("Con la acción astuta del pícaro: como acción adicional"),
+      de_la_montura: z
+        .boolean()
+        .default(false)
+        .describe("Montado: esquiva su montura y no él (correr y destrabarse ya los hace la montura sola)"),
     }),
     async (c, e) => {
       const co = await activo(c);
@@ -131,7 +149,7 @@ export const HERRAMIENTAS_ACCIONES = [
       if (e.adicional) {
         if (!["correr", "destrabarse", "esconderse"].includes(e.accion))
           throw new ErrorHerramienta("Como acción adicional solo se puede correr, destrabarse o esconderse.");
-        if (reconocerClase(pj.clase) !== "picaro" || pj.nivel < 2)
+        if (enClase(pj as never, "picaro").nivel < 2)
           throw new ErrorHerramienta("Eso como acción adicional es la acción astuta del pícaro (nivel 2+).");
       }
       const ef = { ...efectosDe(pj) };
@@ -159,8 +177,27 @@ export const HERRAMIENTAS_ACCIONES = [
         };
       };
 
+      // La montura corre, se destraba o esquiva por él, sin gastar la acción del jinete: una de las tres por turno.
+      const m = ef.montura?.montado ? ef.montura : null;
+      const conMontura = !!m && (e.accion === "correr" || e.accion === "destrabarse" || e.de_la_montura);
+      if (e.de_la_montura && (!m || !["correr", "destrabarse", "esquivar"].includes(e.accion)))
+        throw new ErrorHerramienta(
+          m ? "La montura solo puede correr, destrabarse o esquivar." : `${yo.nombre} no está montado.`,
+        );
+      if (conMontura) {
+        const t = deEsteTurno(ef.este_turno, clave);
+        if (t.montura) throw new ErrorHerramienta(`${m.nombre} ya hizo su acción en este turno.`);
+        ef.este_turno = { ...t, montura: true };
+      }
+      const gratis = conMontura ? ` Lo hace ${m.nombre}: ${yo.nombre} conserva su acción.` : "";
+
       switch (e.accion) {
         case "esquivar":
+          if (conMontura) {
+            ef.montura = { ...m, esquiva: true };
+            await guardar(`${m.nombre} de ${yo.nombre} se pone a esquivar`);
+            return { efecto: `Hasta su próximo turno atacan a ${m.nombre} con desventaja.${gratis}` };
+          }
           ef.esquiva = true;
           await guardar(`${yo.nombre} se pone a esquivar`);
           return {
@@ -170,7 +207,7 @@ export const HERRAMIENTAS_ACCIONES = [
         case "destrabarse":
           ef.destrabado = clave;
           await guardar(`${yo.nombre} se destraba`);
-          return { efecto: "Este turno se mueve sin provocar ataques de oportunidad." };
+          return { efecto: `Este turno se mueve sin provocar ataques de oportunidad.${gratis}` };
         case "correr": {
           const antes: NonNullable<typeof ef.carrera> | Record<string, never> =
             ef.carrera?.turno === clave ? ef.carrera : {};
@@ -179,7 +216,7 @@ export const HERRAMIENTAS_ACCIONES = [
             throw new ErrorHerramienta(`${yo.nombre} ya corrió así en este turno.`);
           ef.carrera = { ...antes, turno: clave, [como]: true };
           await guardar(`${yo.nombre} corre`);
-          return { efecto: `Una velocidad más de movimiento este turno (+${yo.velocidad} pies).` };
+          return { efecto: `Una velocidad más de movimiento este turno (+${yo.velocidad} pies).${gratis}` };
         }
         case "preparar":
           if (!e.que) throw new ErrorHerramienta("Decí qué prepara y ante qué, en 'que'.");
@@ -222,7 +259,7 @@ export const HERRAMIENTAS_ACCIONES = [
             accion: "esconderse",
             nombre: `${nombre} para esconderse`,
             bono,
-            modo: modoPorRasgos(pj, atributo, "normal"),
+            modo: modoPorRasgos(pj, atributo, modoDeSigilo(pj)),
             contra: pasiva,
             contraTexto: `la Percepción pasiva de los enemigos (${pasiva})`,
           });
@@ -246,9 +283,12 @@ export const HERRAMIENTAS_ACCIONES = [
             tipo: "habilidad",
             habilidad: "atletismo",
           });
+          // Agarrar y empujar reemplazan un ataque de los de su acción.
+          const cuenta = await contarGolpe(c, co, pj, { nombre: `${e.accion} a ${o.nombre}`, danio: "" });
           const accion = e.accion === "agarrar" ? "agarrar" : e.empujon;
           return concurso({
             accion,
+            ...(cuenta.golpe && { golpe: cuenta.golpe }),
             nombre: `${nombre} para ${accion === "agarrar" ? "agarrar" : accion === "derribar" ? "derribar" : "alejar"} a ${o.nombre}`,
             bono,
             modo: modoPorRasgos(pj, atributo, "normal"),
@@ -297,6 +337,113 @@ export const HERRAMIENTAS_ACCIONES = [
           return { suelta: suyos.map((x) => co.participantes.get(x.quien)?.nombre) };
         }
       }
+    },
+  ),
+  herramienta(
+    "montura",
+    "Un personaje jugador monta o desmonta un animal que tiene (caballo, poni, mula, mastín… en lo que lleva, o el de Encontrar corcel o Corcel fantasmal). Tiene que ser al menos un tamaño más grande que él. En combate se hace una vez en su turno y cuesta la mitad de su velocidad; montado se mueve con la velocidad del animal, y los enemigos pueden pegarle a uno o al otro (lo decide el sistema). daniar y curar: a la montura, por algo que no es un ataque (una bola de fuego, una poción).",
+    z.object({
+      personaje: nombrePersonaje,
+      accion: z.enum(["montar", "desmontar", "daniar", "curar"]),
+      animal: z.string().min(1).max(80).optional().describe("Montar: cuál, como figura en lo que lleva"),
+      cantidad: z.number().int().min(1).max(200).optional().describe("Daniar o curar: cuántos PV"),
+    }),
+    async (c, e) => {
+      const pj = await personaje(c, e.personaje);
+      const co = await combateActivo(c);
+      const yo = co ? yoEn(co, pj.id) : null;
+      const ef = { ...efectosDe(pj) };
+      const contar = (texto: string) =>
+        c.tx`insert into evento (campania_id, tipo, actor, datos) values (${c.campaniaId}, 'rasgo', ${pj.id},
+          ${c.tx.json({ texto })})`;
+      if (e.accion === "daniar" || e.accion === "curar") {
+        const m = ef.montura;
+        if (!m) throw new ErrorHerramienta(`${pj.nombre} no tiene una montura con él.`);
+        if (!e.cantidad) throw new ErrorHerramienta("Decí cuántos PV, en 'cantidad'.");
+        if (e.accion === "curar") {
+          ef.montura = { ...m, pv: Math.min(m.pvMax, m.pv + e.cantidad) };
+          await guardarEfectos(c, pj.id, ef);
+          return { montura: `${m.nombre}: PV ${ef.montura.pv}/${m.pvMax}` };
+        }
+        if (co && yo) return { montura: await golpearMontura(c, co, yo, e.cantidad, "") };
+        const r = await daniarMontura(c, pj.id, ef, e.cantidad);
+        return { montura: r.pv ? `${r.nombre}: PV ${r.pv}/${r.pvMax}` : `${r.nombre} cae` };
+      }
+
+      const t = co && deEsteTurno(ef.este_turno, claveTurno(co));
+      if (co && yo) {
+        const turno = turnoActual(co);
+        if (turno.id !== yo.id)
+          throw new ErrorHerramienta(`Es el turno de ${turno.nombre}: se monta y se baja en el propio.`);
+        if (t!.monto) throw new ErrorHerramienta(`${pj.nombre} ya subió o bajó en este turno.`);
+        if (!enPie(yo) || sinVelocidad(condicionesDe(yo)))
+          throw new ErrorHerramienta(`${pj.nombre} no se puede mover: así no sube ni baja.`);
+      }
+      const mitad = Math.floor(pj.velocidad / 2);
+      if (e.accion === "desmontar") {
+        if (!ef.montura?.montado) throw new ErrorHerramienta(`${pj.nombre} no está montado.`);
+        ef.montura = { ...ef.montura, montado: false };
+      } else {
+        if (ef.montura?.montado) throw new ErrorHerramienta(`${pj.nombre} ya está montado.`);
+        if (ef.forma) throw new ErrorHerramienta(`${pj.nombre} está en forma de ${ef.forma.nombre}.`);
+        if (yo?.condiciones.includes("derribado"))
+          throw new ErrorHerramienta(`${pj.nombre} está derribado: primero se tiene que parar (mover).`);
+        const inv = await c.tx`select o.nombre from inventario i join objeto o on o.id = i.objeto_id
+          where i.personaje_id = ${pj.id}`;
+        const suyos: { de?: string; m: Montura }[] = [
+          ...(pj.equipo as string[]),
+          ...inv.map((f) => f.nombre as string),
+        ].flatMap((de) => {
+          const m = reconocerMontura(de);
+          return m ? [{ de, m }] : [];
+        });
+        for (const x of pj.conjuros as string[]) {
+          const cj = buscarConjuro(nombreDeConjuro(x))?.nombre;
+          if (cj === "Encontrar corcel")
+            suyos.push({ m: { ...reconocerMontura("caballo de guerra")!, nombre: "Corcel" } });
+          // Se desvanece con cualquier daño.
+          if (cj === "Corcel fantasmal")
+            suyos.push({
+              m: { nombre: "Corcel fantasmal", ca: 10, pv: 1, velocidad: 100, tamanio: "grande" },
+            });
+        }
+        const n = normalizar(e.animal ?? "");
+        const tipo = e.animal ? reconocerMontura(e.animal)?.nombre : undefined;
+        const elegido =
+          suyos.find((x) => n && (normalizar(x.de ?? "") === n || normalizar(x.m.nombre) === n)) ??
+          suyos.find((x) => n && normalizar(x.de ?? x.m.nombre).includes(n)) ??
+          suyos.find((x) => tipo && x.m.nombre === tipo) ??
+          (n ? undefined : suyos[0]);
+        if (!elegido)
+          throw new ErrorHerramienta(
+            `${pj.nombre} no tiene ${e.animal ? `"${e.animal}"` : "un animal"} para montar. ` +
+              (suyos.length
+                ? `Tiene: ${suyos.map((x) => x.de ?? x.m.nombre).join(", ")}.`
+                : "Lo puede comprar en un establo o conseguir jugando (dar_objeto)."),
+          );
+        if (indiceTamanio(elegido.m.tamanio) <= indiceTamanio(tamanioDeRaza(pj.raza ?? "")))
+          throw new ErrorHerramienta(`${elegido.m.nombre} es muy chico para ${pj.nombre}.`);
+        if (co && yo && restantes(co, yo) < mitad)
+          throw new ErrorHerramienta(
+            `Montar cuesta ${mitad} pies de movimiento y a ${pj.nombre} le quedan ${restantes(co, yo)}.`,
+          );
+        const mismo = ef.montura && ef.montura.nombre === elegido.m.nombre && ef.montura.de === elegido.de;
+        ef.montura = mismo
+          ? { ...ef.montura!, montado: true }
+          : { ...elegido.m, pvMax: elegido.m.pv, montado: true, ...(elegido.de && { de: elegido.de }) };
+      }
+      if (t) ef.este_turno = { ...t, monto: true };
+      await guardarEfectos(c, pj.id, ef);
+      // Al subir empieza a contar el movimiento del animal; al bajar, le queda la otra mitad del suyo.
+      if (yo)
+        await c.tx`update participante set movido = ${e.accion === "montar" ? 0 : mitad} where id = ${yo.id}`;
+      const m = ef.montura!;
+      await contar(`${pj.nombre} ${e.accion === "montar" ? "monta en" : "se baja de"} ${m.nombre}`);
+      return {
+        personaje: pj.nombre,
+        montura: `${m.nombre}: PV ${m.pv}/${m.pvMax}, CA ${m.ca}, ${m.velocidad} pies`,
+        montado: m.montado,
+      };
     },
   ),
 ];

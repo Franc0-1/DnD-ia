@@ -10,17 +10,20 @@ import {
   estabilizar,
   estaEstable,
   espaciosDe,
-  esSubclaseSrd,
   gastarDadoDeGolpe,
   modificador,
-  reconocerClase,
   rngDelSistema,
   tirar,
   tirarD20,
   type Rng,
+  dadosDe,
+  enClase,
+  gastarDado,
+  gastarEspacio,
+  guardarDados,
 } from "@/modulos/reglas";
 import { resolverConcurso } from "./acciones";
-import { revisarFinDelCombate, tirarAtaque, tirarDanioPedido } from "./combate";
+import { revisarFinDelCombate, tirarAtaque, tirarDanioPedido, type ParteDanio } from "./combate";
 import {
   daniarPersonaje,
   efectosDe,
@@ -36,6 +39,22 @@ import {
 } from "./herramienta";
 
 const dado = (d20: number[]) => (d20.length === 1 ? `dado ${d20[0]}` : `dados ${d20.join(" y ")}`);
+
+/** La cuenta del daño, a la vista: "1d8 → 7, +3, Ataque furtivo 2d6 → 4 y 2". */
+export const cuentaDanio = (partes: ParteDanio[]) =>
+  partes
+    .flatMap(({ por, dados, fijo }) => {
+      const caras = [...new Set(dados.map((d) => d.caras))];
+      return [
+        ...caras.map((k) => {
+          const suyos = dados.filter((d) => d.caras === k).map((d) => d.valor);
+          const lista = suyos.length > 1 ? `${suyos.slice(0, -1).join(", ")} y ${suyos.at(-1)}` : suyos[0];
+          return `${por ? `${por} ` : ""}${suyos.length}d${k} → ${lista}`;
+        }),
+        ...(fijo ? [signo(fijo)] : []),
+      ];
+    })
+    .join(", ");
 
 /** Los agregados de daño que se usan una vez por turno. */
 const UNA_VEZ_POR_TURNO = ["ataque_furtivo", "asesino_de_colosos", "golpe_divino"];
@@ -79,7 +98,7 @@ export async function tirarPedida(
     if (castigos.length > 1)
       throw new ErrorSala("El castigo divino se usa una vez por golpe: elegí un nivel.");
     // El espacio del castigo se gasta recién si el daño se tira (si la tirada ya no vale, no se pierde).
-    const espacios = espaciosDe(pj.clase, pj.subclase, pj.nivel, pj.espacios_conjuro);
+    const espacios = espaciosDe(pj as never, pj.espacios_conjuro);
     const espacio = castigos[0] && espacios[castigos[0].id.slice("castigo_".length)];
     if (castigos[0] && (!espacio || espacio.usados >= espacio.max))
       throw new ErrorSala(`No te quedan espacios de ese nivel para el castigo.`);
@@ -105,6 +124,8 @@ export async function tirarPedida(
     let exito: boolean | null = null;
     /** El d20 con el que se quedó (para animarlo en la mesa); null en el daño. */
     let dado20: number | null = null;
+    /** El golpe con su cuenta, para mostrar los dados del daño en la mesa. */
+    let golpe: Record<string, unknown> | null = null;
     let avisarDm = true;
     try {
       if (p.tipo === "prueba") {
@@ -132,18 +153,22 @@ export async function tirarPedida(
         const cierre = r.critico
           ? "¡crítico! Falta tirar el daño"
           : r.impacta
-            ? "pega. Falta tirar el daño"
+            ? "le pega. Falta tirar el daño"
             : "falla";
-        detalle = `ataque a ${p.objetivo}: ${r.tirada.total} contra CA ${r.ca} (${dado(r.tirada.d20)}, ${signo(p.bono)}) · ${cierre}`;
+        detalle = `ataque a ${p.objetivo}${p.con ? ` con ${p.con}` : ""}: ${r.tirada.total} contra CA ${r.ca} (${dado(r.tirada.d20)}, ${signo(p.bono)}) · ${cierre}`;
       } else if (p.tipo === "dado_golpe") {
         // Lo cura a él: el DM lo ve en sus PV del próximo turno, no hace falta despertarlo.
         avisarDm = false;
-        const dados = { caras: p.caras, total: pj.nivel, usados: pj.dados_golpe_usados };
-        const r = gastarDadoDeGolpe(vidaDe(pj), dados, p.bono, rng);
+        const dados = dadosDe(pj as never);
+        // Con multiclase, el dado es de la clase que lo tenga libre; si no queda ninguno así, gastarDadoDeGolpe avisa.
+        const libre = dados.find((d) => d.caras === p.caras && d.usados < d.total) ?? dados[0]!;
+        const r = gastarDadoDeGolpe(vidaDe(pj), libre, p.bono, rng);
         const cancion = p.cancion && r.vida.estado !== "muerto" ? entero(rng, 1, p.cancion) : 0;
         const vida = cancion ? curar(r.vida, cancion) : r.vida;
         await guardarVida(c, pj.id, vida);
-        await tx`update personaje set dados_golpe_usados = ${r.dados.usados} where id = ${pj.id}`;
+        const quedan = guardarDados(pj as never, gastarDado(dados, p.caras));
+        await tx`update personaje set dados_golpe_usados = ${quedan.dados_golpe_usados},
+          otras_clases = ${tx.json(quedan.otras_clases as never)} where id = ${pj.id}`;
         detalle = `dado de golpe (d${p.caras}${signo(p.bono)}): recupera ${r.curado + cancion} PV${cancion ? ` (${cancion} por la canción de descanso)` : ""}, queda con ${vida.pv} de ${vida.pvMax}`;
       } else if (p.tipo === "dado") {
         const total = Math.max(0, tirar(p.dados, rng).total);
@@ -182,10 +207,13 @@ export async function tirarPedida(
         const fin = await revisarFinDelCombate(c);
         detalle = `${p.nombre} contra ${p.contra}: ${d.total} contra ${p.cd} (${dado(d.d20)}, ${signo(p.bono)}) · ${exito ? "la pasa: la mitad del daño" : "fallo"} · ${danio} de daño ${p.tipoDanio}, ${queda}${r.volvio ? ` · pierde la forma de ${r.volvio}` : ""}${fin ? " · cayeron todos los personajes" : ""}`;
       } else {
-        const danio = [p.danio, ...extras.map((x) => x.dados)].join("+");
-        const r = await tirarDanioPedido(c, { ...p, danio });
+        const r = await tirarDanioPedido(
+          c,
+          p,
+          extras.map((x) => ({ por: x.texto.replace(/ \(.*| con un espacio.*/, ""), dados: x.dados })),
+        );
         if (espacio) {
-          espacio.usados++;
+          gastarEspacio(espacio);
           await tx`update personaje set espacios_conjuro = ${tx.json(espacios)} where id = ${pj.id}`;
         }
         // Lo que es una vez por turno queda marcado en este turno.
@@ -197,12 +225,8 @@ export async function tirarPedida(
         }
         // Bendición del oscuro (brujo infernal): al tumbar a un enemigo gana PV temporales.
         let bendicion = 0;
-        if (
-          r.estado === "caído" &&
-          reconocerClase(pj.clase) === "brujo" &&
-          esSubclaseSrd("brujo", pj.subclase)
-        ) {
-          bendicion = Math.max(1, modificador(pj.car) + pj.nivel);
+        if (r.estado === "caído" && enClase(pj as never, "brujo").srd) {
+          bendicion = Math.max(1, modificador(pj.car) + enClase(pj as never, "brujo").nivel);
           await guardarVida(c, pj.id, darPvTemporales(vidaDe(pj), bendicion));
         }
         const fin = !r.fin
@@ -210,10 +234,18 @@ export async function tirarPedida(
           : r.fin.resultado === "victoria"
             ? ` · ¡Ganaron el combate! ${r.fin.xp_por_personaje} XP cada uno`
             : " · cayeron todos los personajes";
-        const suma = extras.length
-          ? ` con ${extras.map((x) => x.texto.replace(/ \(.*/, "")).join(" y ")}`
-          : "";
-        detalle = `daño a ${p.objetivo}: ${r.danio} ${p.tipoDanio} (${danio}${p.sinDoblar ? `+${p.sinDoblar}` : ""}${p.critico ? ", crítico" : ""})${suma}${r.defensa ? ` · ${r.defensa}` : ""} · ${r.estado === "caído" ? "cae" : `queda ${r.estado}`}${r.fase ? ` · ¡${r.fase}!` : ""}${bendicion ? ` · gana ${bendicion} PV temporales` : ""}${fin}`;
+        const queda = r.estado === "caído" ? "cae" : `queda ${r.estado}`;
+        golpe = {
+          objetivo: p.objetivo,
+          con: p.con ?? null,
+          total: r.danio,
+          tipo: p.tipoDanio,
+          critico: p.critico,
+          partes: r.partes,
+          defensa: r.defensa,
+          queda,
+        };
+        detalle = `daño a ${p.objetivo}${p.con ? ` con ${p.con}` : ""}: ${r.danio} ${p.tipoDanio} (${p.critico ? "¡crítico, doble de dados! " : ""}${cuentaDanio(r.partes)})${r.defensa ? ` · ${r.defensa}` : ""} · ${queda}${r.fase ? ` · ¡${r.fase}!` : ""}${bendicion ? ` · gana ${bendicion} PV temporales` : ""}${fin}`;
       }
     } catch (e) {
       if (!(e instanceof ErrorHerramienta || e instanceof ErrorReglas)) throw e;
@@ -231,7 +263,7 @@ export async function tirarPedida(
     // Pedida en un turno privado: el resultado solo lo ven el jugador y el DM.
     const para = (t.datos as { para?: string }).para ?? null;
     await tx`insert into evento (campania_id, tipo, actor, datos) values (${t.campania_id}, 'tiro', ${t.personaje_id},
-      ${tx.json({ texto: `${t.nombre} tiró ${detalle}`, exito, dado: dado20, pedido: p, ...(para && { para }) } as never)})`;
+      ${tx.json({ texto: `${t.nombre} tiró ${detalle}`, exito, dado: dado20, golpe, pedido: p, ...(para && { para }) } as never)})`;
     if (avisarDm)
       await tx`insert into mensaje (campania_id, autor_tipo, personaje_id, destinatario_id, contenido)
         values (${t.campania_id}, 'jugador', ${t.personaje_id}, ${para}, ${`Tiré ${detalle}`})`;
