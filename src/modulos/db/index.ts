@@ -17,7 +17,16 @@ export function db(): Sql {
   // prepare: false porque el pooler de Supabase en modo transacción no admite sentencias preparadas.
   // max_pipeline: 1 porque Supavisor anterior a 2.10 pierde las respuestas de las consultas encadenadas y la mesa
   // se cuelga. query_timeout (segundos): si igual se pierde una, falla rápido en vez de esperar para siempre.
-  global.sqlDndIa = postgres(url, { prepare: false, max: 5, max_pipeline: 1, query_timeout: 20 });
+  // idle_timeout: en Vercel la instancia queda congelada entre pedidos; se sueltan las conexiones ociosas para
+  // no acaparar las del pooler. connect_timeout: si el pooler está saturado, falla rápido en vez de colgar el pedido.
+  global.sqlDndIa = postgres(url, {
+    prepare: false,
+    max: 5,
+    max_pipeline: 1,
+    query_timeout: 20,
+    idle_timeout: 20,
+    connect_timeout: 10,
+  });
   return global.sqlDndIa;
 }
 
