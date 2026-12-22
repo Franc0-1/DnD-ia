@@ -79,6 +79,49 @@ test("crear sala, unirse, importar el PDF y jugar un turno", async ({ browser })
   }
 });
 
+test("volver a la cuenta desde otro navegador con el código", async ({ browser }) => {
+  const compu = await (await browser.newContext()).newPage();
+  await compu.goto("/");
+  const crear = compu.locator("form", { hasText: "Crear una sala" });
+  await crear.getByLabel("Tu nombre").fill("Caro");
+  await crear.getByLabel("Nombre de la campaña").fill("Prueba cuenta");
+  await crear.getByRole("button", { name: "Crear sala" }).click();
+  await compu.waitForURL(/\/sala\/[A-Z0-9]{6}$/);
+  const sala = compu.url().split("/").at(-1)!;
+  salas.push(sala);
+  await compu.getByRole("button", { name: "Crear mi código" }).click();
+  const codigo = await compu.getByText(/^([A-Z2-9]{4}-){3}[A-Z2-9]{4}$/).innerText();
+
+  // Desde el enlace de la sala, en otro navegador: con un código errado avisa; con el suyo entra como Caro.
+  const celu = await (await browser.newContext({ viewport: { width: 375, height: 812 } })).newPage();
+  await celu.goto(`/sala/${sala}`);
+  await celu.getByText("¿Ya jugabas en otro celu o compu?").click();
+  await celu.getByLabel(/Escribí el código/).fill("AAAA-BBBB-CCCC-DDDD");
+  await celu.getByRole("button", { name: "Entrar con mi código" }).click();
+  await expect(celu.getByText("Ese código no existe")).toBeVisible();
+  await celu.getByLabel(/Escribí el código/).fill(codigo.toLowerCase());
+  await celu.getByRole("button", { name: "Entrar con mi código" }).click();
+  await expect(celu.getByText("Caro (vos)")).toBeVisible();
+  // El canal en vivo también lo reconoce: aparece en la sala.
+  await expect(celu.getByText("Jugadores (1 de 1 en la sala)")).toBeVisible();
+
+  // Si entra otro, la sala se recarga y el código recién creado sigue a la vista.
+  const dani = await (await browser.newContext()).newPage();
+  await dani.goto(`/sala/${sala}`);
+  await dani.getByLabel("Tu nombre").fill("Dani");
+  await dani.getByRole("button", { name: "Unirse" }).click();
+  await expect(compu.getByText("Dani")).toBeVisible();
+  await expect(compu.getByText(codigo)).toBeVisible();
+
+  await celu.goto("/");
+  await expect(celu.getByText("Prueba cuenta")).toBeVisible();
+  await celu.getByRole("button", { name: "Salir en este navegador" }).click();
+  await celu.getByRole("button", { name: "Sí, salir" }).click();
+  await expect(celu.getByText("Prueba cuenta")).toHaveCount(0);
+  await compu.goto("/");
+  await expect(compu.getByText("Prueba cuenta")).toBeVisible();
+});
+
 test("crear el personaje charlando con la IA", async ({ page }) => {
   await page.goto("/");
   const crear = page.locator("form", { hasText: "Crear una sala" });

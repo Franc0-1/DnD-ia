@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { codigoSala, verSala } from "@/modulos/campania";
+import { codigoSala, tieneCodigoDeCuenta, verSala } from "@/modulos/campania";
 import { idJugador } from "@/modulos/db";
 import { usoDeLaSesion } from "@/modulos/dm";
+import { CodigoDeCuenta, EntrarConCodigo } from "../../cuenta";
 import { FormularioUnirse } from "../../formularios-sala";
 import { personajesPorRevisar } from "@/modulos/personajes";
 import { Lobby } from "./lobby";
@@ -33,12 +34,14 @@ async function Sala({ params }: { params: Promise<{ codigo: string }> }) {
         <h1 className="font-titulo text-4xl font-bold text-lacre">Sala {codigo.data}</h1>
         <p className="font-narracion text-lg">Para entrar, decinos cómo te llamás.</p>
         <FormularioUnirse codigo={codigo.data} />
+        <EntrarConCodigo sala={codigo.data} />
       </>
     );
   }
   return (
     <>
       <Lobby sala={sala} yo={yo} />
+      <CodigoDeCuenta tiene={await tieneCodigoDeCuenta(yo.id)} soloSiFalta />
       {yo.rol === "duenio" && <PorRevisar duenioId={yo.id} campaniaId={sala.id} codigo={sala.codigo} />}
       {yo.rol === "duenio" && <UsoIa campaniaId={sala.id} />}
     </>

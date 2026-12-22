@@ -2,11 +2,14 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { db } from "@/modulos/db";
 import {
+  crearCodigoDeCuenta,
   crearSala,
+  entrarALaCuenta,
   ErrorSala,
   gestionarCampania,
   guardarPerfil,
   misCampanias,
+  salirDeLaCuenta,
   unirseASala,
   verSala,
 } from "./index";
@@ -38,6 +41,39 @@ describe.skipIf(!process.env.DATABASE_URL)("salas (base real)", () => {
       { id: beto, nombre: "Beto", rol: "jugador", personaje: null },
     ]);
     expect(await verSala(ajeno, codigo)).toBeNull();
+  });
+
+  it("con su código, el jugador entra a su cuenta desde otro navegador y puede volver a la de antes", async () => {
+    const celu = crypto.randomUUID();
+    const cuenta = async () =>
+      (await db()`select perfil_id from acceso where usuario_id = ${celu}`)[0]?.perfil_id;
+    const viejo = await crearCodigoDeCuenta(ana);
+    const codigo = await crearCodigoDeCuenta(ana);
+    expect(codigo).toMatch(/^([A-Z2-9]{4}-){3}[A-Z2-9]{4}$/);
+    // El código no queda guardado, y el anterior ya no sirve.
+    const [r] = await db()`select huella from recuperacion where perfil_id = ${ana}`;
+    expect(r!.huella).not.toContain(codigo.slice(0, 4));
+    await expect(entrarALaCuenta(celu, viejo)).rejects.toThrow(ErrorSala);
+    expect(await cuenta()).toBeUndefined();
+    // Escrito como salga.
+    await entrarALaCuenta(celu, ` ${codigo.toLowerCase().replaceAll("-", " ")} `);
+    expect(await cuenta()).toBe(ana);
+    // Los avisos en vivo y la lectura desde el navegador van por los permisos de la base: valen para la cuenta.
+    const ve = (usuario: string) =>
+      db().begin(async (tx) => {
+        await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: usuario })}, true)`;
+        await tx`set local role authenticated`;
+        return (await tx`select es_miembro(id) as es from campania`).length;
+      });
+    expect(await ve(ana)).toBeGreaterThan(0);
+    expect(await ve(celu)).toBe(await ve(ana));
+    expect(await ve(ajeno)).toBe(0);
+    await salirDeLaCuenta(celu);
+    expect(await cuenta()).toBeUndefined();
+    // Con el código propio no se crea un acceso; sin perfil no hay código.
+    await entrarALaCuenta(ana, codigo);
+    expect(await db()`select 1 from acceso where usuario_id = ${ana}`).toHaveLength(0);
+    await expect(crearCodigoDeCuenta(celu)).rejects.toThrow(/Primero/);
   });
 
   it("cada jugador ve sus campañas guardadas, la última jugada primero", async () => {

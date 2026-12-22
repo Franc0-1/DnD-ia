@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { misCampanias, type CampaniaGuardada } from "@/modulos/campania";
-import { idJugador } from "@/modulos/db";
+import { misCampanias, tieneCodigoDeCuenta, type CampaniaGuardada } from "@/modulos/campania";
+import { identidad } from "@/modulos/db";
+import { CodigoDeCuenta, EntrarConCodigo } from "./cuenta";
 import { FormularioCrear, FormularioUnirse, OpcionesCampania } from "./formularios-sala";
 
 export default function Home() {
@@ -21,6 +22,10 @@ export default function Home() {
         <FormularioCrear />
         <FormularioUnirse />
       </div>
+      <EntrarConCodigo />
+      <Suspense fallback={null}>
+        <TuCuenta />
+      </Suspense>
       <p className="text-tinta-suave">
         ¿Ya tenés personaje en D&amp;D Beyond?{" "}
         <Link href="/importar" className="font-bold text-lacre underline">
@@ -34,8 +39,8 @@ export default function Home() {
 
 /** Las campañas guardadas del jugador, para volver a cualquiera. Nada si todavía no entró a ninguna. */
 async function TusCampanias() {
-  const id = await idJugador();
-  const campanias = id ? await misCampanias(id) : [];
+  const yo = await identidad();
+  const campanias = yo ? await misCampanias(yo.perfil) : [];
   if (campanias.length === 0) return null;
   const activas = campanias.filter((c) => !c.archivada);
   const archivadas = campanias.filter((c) => c.archivada);
@@ -53,6 +58,15 @@ async function TusCampanias() {
       )}
     </section>
   );
+}
+
+/** El código para volver a entrar. Nada si todavía no hay nada que perder. */
+async function TuCuenta() {
+  const yo = await identidad();
+  if (!yo) return null;
+  const prestada = yo.perfil !== yo.usuario;
+  if (!prestada && (await misCampanias(yo.perfil)).length === 0) return null;
+  return <CodigoDeCuenta tiene={await tieneCodigoDeCuenta(yo.perfil)} prestada={prestada} />;
 }
 
 function ListaCampanias({ campanias }: { campanias: CampaniaGuardada[] }) {

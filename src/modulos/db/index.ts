@@ -50,21 +50,36 @@ export async function supabaseServidor() {
   );
 }
 
-/** Id del jugador con sesión, o null. */
-export async function idJugador(): Promise<string | null> {
+/** Quién es el navegador (`usuario`, la sesión de Supabase) y qué cuenta usa (`perfil`): la suya u otra con su código. */
+export interface Identidad {
+  usuario: string;
+  perfil: string;
+}
+
+async function conPerfil(usuario: string): Promise<Identidad> {
+  const [a] = await db()`select perfil_id from acceso where usuario_id = ${usuario}`;
+  return { usuario, perfil: (a?.perfil_id as string | undefined) ?? usuario };
+}
+
+export async function identidad(): Promise<Identidad | null> {
   // getUser() mira el reloj (vencimiento del token): con Cache Components eso no puede ir al prerender.
   await io();
   const { data } = await (await supabaseServidor()).auth.getUser();
-  return data.user?.id ?? null;
+  return data.user ? conPerfil(data.user.id) : null;
 }
 
-/** Id del jugador; si no tiene sesión, entra como anónimo. Solo en Server Actions (escribe cookies). */
-export async function entrarComoJugador(): Promise<string> {
+/** Id del jugador con sesión, o null. */
+export async function idJugador(): Promise<string | null> {
+  return (await identidad())?.perfil ?? null;
+}
+
+/** El jugador; si no tiene sesión, entra como anónimo. Solo en Server Actions (escribe cookies). */
+export async function entrarComoJugador(): Promise<Identidad> {
   const supabase = await supabaseServidor();
   const { data } = await supabase.auth.getUser();
-  if (data.user) return data.user.id;
+  if (data.user) return conPerfil(data.user.id);
   // shortcut: el tope de entradas anónimas por IP es el de Supabase (30/hora); sumar captcha si se publica abierto.
   const nuevo = await supabase.auth.signInAnonymously();
   if (nuevo.error || !nuevo.data.user) throw new Error(`No se pudo entrar: ${nuevo.error?.message}`);
-  return nuevo.data.user.id;
+  return { usuario: nuevo.data.user.id, perfil: nuevo.data.user.id };
 }

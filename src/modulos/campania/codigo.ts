@@ -3,9 +3,9 @@ import { z } from "zod";
 // Sin 0/O ni 1/I para que el código se pueda dictar por Discord sin confusiones.
 const ALFABETO = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-/** Código de sala de 6 caracteres. Son ~10⁹ combinaciones: alcanza para que no se adivine uno por azar. */
-export function generarCodigo(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(6));
+/** Código al azar; el de sala tiene 6 caracteres. Son ~10⁹ combinaciones: alcanza para que no se adivine uno por azar. */
+export function generarCodigo(largo = 6): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(largo));
   return Array.from(bytes, (b) => ALFABETO[b % ALFABETO.length]).join("");
 }
 

@@ -34,7 +34,7 @@ export async function crearSalaAccion(
     modoMuerte: texto(form, "modoMuerte"),
   });
   if (!datos.success) return { error: primerError(datos.error) };
-  const id = await entrarComoJugador();
+  const { perfil: id } = await entrarComoJugador();
   await guardarPerfil(id, datos.data.nombreJugador);
   const codigo = await crearSala({
     perfilId: id,
@@ -56,7 +56,7 @@ export async function unirseAccion(_anterior: EstadoFormulario, form: FormData):
     codigo: texto(form, "codigo"),
   });
   if (!datos.success) return { error: primerError(datos.error) };
-  const id = await entrarComoJugador();
+  const { perfil: id } = await entrarComoJugador();
   await guardarPerfil(id, datos.data.nombreJugador);
   try {
     await unirseASala(id, datos.data.codigo);
