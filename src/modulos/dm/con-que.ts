@@ -4,6 +4,7 @@ import {
   ataquesConLoQueSabe,
   buscarConjuro,
   claseDelConjuro,
+  conjurosListos,
   fichaDesdeFila,
   nombreDeConjuro,
   type Magia,
@@ -12,6 +13,7 @@ import {
   ATRIBUTO_DE_CONJUROS,
   ATRIBUTOS,
   bonoCompetencia,
+  CONJUROS_CON_EFECTO,
   leerLineaDeAtaque,
   lineaAtaqueMagico,
   modificador,
@@ -132,12 +134,13 @@ export async function conQueAtaca(
   };
   const desarmado = (): ConQue => {
     const g = ataqueDelManual("Golpe desarmado", "", quien)!;
+    const fauces = !!efectosDe(pj).fauces;
     return {
       nombre: "Golpe desarmado",
       bono: g.bono,
       danio: g.danio,
-      tipo: "contundente",
-      alcance: { normal: 5 },
+      tipo: fauces ? "fuego" : "contundente",
+      alcance: { normal: fauces ? 15 : 5 },
     };
   };
   const tiene = () =>
@@ -159,6 +162,9 @@ export async function conQueAtaca(
   }
 
   const n = normalizar(e.con);
+  const { companero } = efectosDe(pj);
+  if (companero && (/companero|bestia/.test(n) || n.includes(normalizar(companero.nombre))))
+    return { ...companero.ataque, nombre: `${companero.nombre} (${companero.ataque.nombre})` };
   const arma = reconocerArma(e.con);
   const elegida =
     armas.find((a) => normalizar(a.nombre) === n) ??
@@ -195,7 +201,7 @@ export async function conQueAtaca(
       alcance: { normal: 30 },
       sinTirar: true,
     };
-  // El compañero del explorador (Señor de las Bestias) no está en la hoja: valen los números del DM.
+  // Una bestia de antes, sin anotar con usar_rasgo companero: valen los números del DM.
   if (/companero|bestia/.test(n) && /bestias/.test(normalizar(quien.subclase ?? "")) && e.dados)
     return {
       nombre: e.con,
@@ -235,13 +241,17 @@ export async function conQueAtaca(
 export async function verExtra(c: Contexto, pj: Record<string, unknown>, por: string) {
   const n = normalizar(por);
   const grupo = await c.tx<{ conjuros: string[]; concentracion: string | null }[]>`
-    select conjuros, concentracion from personaje where campania_id = ${c.campaniaId} and estado <> 'muerto'`;
+    select conjuros, preparados, rasgos, clase, subclase, nivel, otras_clases, concentracion from personaje where campania_id = ${c.campaniaId} and estado <> 'muerto'`;
   const cj = buscarConjuro(nombreDeConjuro(por));
+  if (cj && CONJUROS_CON_EFECTO[cj.nombre])
+    throw new ErrorHerramienta(
+      `${cj.nombre} lo suma solo el sistema a quienes lo recibieron con lanzar_conjuro ('sobre'): atacá de nuevo sin 'extra'.`,
+    );
   if (cj) {
     const vale = grupo.some((p) =>
       cj.concentracion
         ? p.concentracion === cj.nombre
-        : p.conjuros.some((x) => buscarConjuro(nombreDeConjuro(x))?.nombre === cj.nombre),
+        : conjurosListos(p as never).some((x) => buscarConjuro(nombreDeConjuro(x))?.nombre === cj.nombre),
     );
     if (vale) return;
     throw new ErrorHerramienta(

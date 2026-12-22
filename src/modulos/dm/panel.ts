@@ -179,6 +179,8 @@ export interface Mesa {
     caras: number;
     mia: boolean;
     conInspiracion: boolean;
+    /** Es una reacción: se toca una de las opciones de `extras`, o se deja pasar. */
+    elige: boolean;
     extras: { id: string; texto: string }[];
   }[];
   /** El personaje de este jugador tiene inspiración para gastar. */
@@ -390,7 +392,8 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
       and e.tipo in ('tirada', 'tiro', 'pedir_tirada', 'aplicar_danio', 'curar', 'tirar_dados', 'anotar_pnj', 'anotar_faccion', 'mision_personal', 'dar_inspiracion', 'abrir_votacion', 'compra', 'pocion', 'nivel', 'aviso', 'mover', 'dar_monedas', 'abrir_tienda', 'tirar_botin', 'dar_objeto', 'quitar_objeto', 'disparar_trampa', 'marcar_trampa', 'plantear_acertijo', 'dar_pista', 'cerrar_acertijo', 'conjuro', 'rasgo', 'condicion', 'descanso', 'luz', 'viaje', 'equipo')
     order by e.created_at desc limit ${TIRADAS}`;
   const pendientes =
-    await sql`select t.datos, p.nombre, p.efectos, p.perfil_id = ${perfilId} as mia from tirada t
+    await sql`select t.datos, p.nombre, p.efectos, p.clase, p.subclase, p.nivel, p.otras_clases, p.rasgos, p.recursos,
+      p.fue, p.des, p.con, p.intel, p.sab, p.car, p.perfil_id = ${perfilId} as mia from tirada t
     join personaje p on p.id = t.personaje_id
     where t.campania_id = ${c.id} and t.estado = 'pendiente'
       and (t.datos->>'para' is null or p.perfil_id = ${perfilId}) order by t.created_at`;
@@ -510,6 +513,8 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
       texto: textoPedido(t.datos as Pedido),
       ...explicarPedido(t.datos as Pedido),
       mia: t.mia,
+      // Una reacción se elige con un botón por opción; lo demás se suma antes de tirar.
+      elige: t.datos.tipo === "reaccion",
       // Inspiración: solo para pruebas y ataques propios que no tengan ya ventaja.
       conInspiracion: t.mia && c.inspiracion && "modo" in t.datos && t.datos.modo !== "ventaja",
       // Lo que puede sumar al tirar (ataque furtivo, castigo divino, inspiración bárdica…).

@@ -8,6 +8,7 @@ import { idJugador } from "@/modulos/db";
 import {
   cambiarFoto,
   cambiarPuesto,
+  completarElecciones,
   ErrorImportacion,
   guardarHistoria,
   MAX_BYTES_FOTO,
@@ -106,6 +107,24 @@ export async function subirNivelAccion(
   if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
   try {
     return { ok: true, texto: (await subirDeNivel(id, sala.data, e.data)).texto };
+  } catch (err) {
+    if (err instanceof ErrorImportacion) return { ok: false, error: err.message };
+    throw err;
+  }
+}
+
+/** El jugador completa lo que le faltaba elegir a su personaje. */
+export async function completarAccion(
+  codigo: string,
+  elegido: unknown,
+): Promise<{ ok: true; texto: string } | { ok: false; error: string }> {
+  const sala = codigoSala.safeParse(codigo);
+  const e = z.record(z.string().max(40), z.array(z.string().max(80)).max(8)).safeParse(elegido);
+  if (!sala.success || !e.success) return { ok: false, error: "Eso no se puede elegir." };
+  const id = await idJugador();
+  if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
+  try {
+    return { ok: true, texto: (await completarElecciones(id, sala.data, e.data)).texto };
   } catch (err) {
     if (err instanceof ErrorImportacion) return { ok: false, error: err.message };
     throw err;

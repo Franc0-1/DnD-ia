@@ -14,7 +14,18 @@ export interface EsteTurno {
   rafaga?: boolean;
   /** Conjuro acelerado: uno de acción sale con la adicional. */
   acelerado?: boolean;
-  conjuros?: { nombre: string; rayos: number; adicional: boolean; nivel?: number }[];
+  conjuros?: {
+    nombre: string;
+    rayos: number;
+    adicional: boolean;
+    nivel?: number;
+    /** El espacio que gastó. */
+    espacio?: number;
+    /** Ya se resolvió su área. */
+    area?: boolean;
+    /** Lo lanzó escondido (Emboscada mágica): salvan con desventaja. */
+    emboscada?: boolean;
+  }[];
   /** Lo demás que gastó su acción (esquivar, tomar una poción) o la adicional (la furia). */
   otras?: { que: string; adicional: boolean }[];
   /** Subió o bajó de su montura: una vez por turno. */
@@ -30,7 +41,8 @@ export const deEsteTurno = (t: EsteTurno | undefined, clave: string): EsteTurno 
 /** Un ataque del turno propio (los de reacción no cuentan). */
 export interface Golpe {
   turno: string;
-  uso: "arma" | "conjuro" | "adicional" | "rafaga" | "acelerar";
+  /** "varios": Descarga o Ataque giratorio (todos son una sola acción); "aparte": Rompehordas, que no gasta nada. */
+  uso: "arma" | "conjuro" | "adicional" | "rafaga" | "acelerar" | "varios" | "aparte";
   con: string;
   /** Un conjuro que pega sin tirar (a uno o a varios): cuenta el conjuro, no cada objetivo. */
   seguro?: boolean;
@@ -68,7 +80,9 @@ export function golpeAdicional(
   };
   if (desarmado && enClase(p, "monje").nivel) return { por: "artes marciales", tras: true };
   if (enFuria && sub("barbaro", 3, /berser|frene|furi/i)) return { por: "frenesí", tras: false };
-  if (sub("clerigo", 1, /guerra|war/i)) return { por: "sacerdote de guerra", tras: true };
+  if (sub("clerigo", 1, /guerra|war/i)) return { por: "clérigo de guerra", tras: true };
+  if (t.otras?.some((x) => x.que === "correr" && !x.adicional) && tieneRasgo(p, /^dote: cargar/))
+    return { por: "cargar (+5 al daño)", tras: false };
   if (
     t.conjuros?.length &&
     (sub("guerrero", 7, /arcano|sobrenatural|eldritch/i) || sub("bardo", 14, /valor|valentia/i))
@@ -81,8 +95,6 @@ export function golpeAdicional(
     return { por: "experto en ballestas", tras: true };
   if (!arma.largo && tieneRasgo(p, /gran experto en armas|great weapon master/))
     return { por: "gran experto en armas (solo si hizo un crítico o bajó a alguien)", tras: true };
-  if (tieneRasgo(p, /rompehordas|horde breaker/))
-    return { por: "rompehordas (a otro enemigo, al lado del primero)", tras: true };
   return null;
 }
 
@@ -91,7 +103,7 @@ export function ataquesDelTurno(p: ConEquipo, t: EsteTurno, golpes: Golpe[]) {
   const nivel = clasesDe(p).reduce((n, c) => n + c.nivel, 0);
   const deConjuro = golpes.filter((g) => g.uso === "conjuro");
   const lanzados = t.conjuros ?? [];
-  let acciones = 0;
+  let acciones = golpes.some((g) => g.uso === "varios") ? 1 : 0;
   let adicionales = golpes.filter((g) => g.uso === "adicional").length + (t.rafaga ? 1 : 0);
   for (const nombre of new Set([...lanzados.map((x) => x.nombre), ...deConjuro.map((g) => g.con)])) {
     const veces = lanzados.filter((x) => x.nombre === nombre);

@@ -3,6 +3,8 @@ import {
   ATRIBUTOS,
   clasesDe,
   conjurosPreparados,
+  conjurosSiempreListos,
+  DEL_PATRON,
   enClase,
   ErrorReglas,
   faltaParaMulticlase,
@@ -12,9 +14,12 @@ import {
   NOMBRE_ATRIBUTO,
   NOMBRE_CLASE,
   nivelPorXp,
+  PREFIJOS_DE_CONJUROS,
   queTraeElNivel,
   reconocerClase,
+  ritualesDeSubclase,
   rngDelSistema,
+  subclaseDe,
   subirNivel,
   type Atributo,
   type Clase,
@@ -35,7 +40,7 @@ const MARCA = new RegExp(
   ` \\((?:(truco|arcano místico)(?:, )?)?(${Object.values(NOMBRE_CLASE).join("|")})?\\)$`,
 );
 export const nombreDeConjuro = (c: string) => c.replace(MARCA, "");
-const esTruco = (c: string) => MARCA.exec(c)?.[1] === "truco";
+export const esTruco = (c: string) => MARCA.exec(c)?.[1] === "truco";
 /** La clase sumada de la que es (su nombre), o undefined si es de la primera. */
 export const claseDelConjuro = (c: string) => MARCA.exec(c)?.[2];
 /** Cómo se anota un conjuro de esa clase en la ficha de `p`. */
@@ -43,10 +48,10 @@ export function anotarConjuro(p: ConClases, clase: Clase, nombre: string, que?: 
   const marca = [que, clase !== reconocerClase(p.clase) && NOMBRE_CLASE[clase]].filter(Boolean).join(", ");
   return marca ? `${nombre} (${marca})` : nombre;
 }
-const canonico = (c: string) => buscarConjuro(nombreDeConjuro(c))?.nombre ?? c;
+export const canonico = (c: string) => buscarConjuro(nombreDeConjuro(c))?.nombre ?? c;
 
 /** Lo que ya tiene, para no repetir elecciones y para sus requisitos. */
-const estadoDe = (p: {
+export const estadoDe = (p: {
   competencias: string[];
   rasgos: string[] | null;
   conjuros: string[];
@@ -61,7 +66,7 @@ const porNivel = (a: { nivel: number; nombre: string }, b: { nivel: number; nomb
 
 /** Un conjuro para elegir, con lo que hace en una línea. */
 export type OpcionConjuro = { nombre: string; nivel: number; queHace?: string };
-const comoOpcion = ({ nombre, nivel }: OpcionConjuro): OpcionConjuro => ({
+export const comoOpcion = ({ nombre, nivel }: OpcionConjuro): OpcionConjuro => ({
   nombre,
   nivel,
   queHace: QUE_HACE.get(nombre),
@@ -86,9 +91,11 @@ type ParaSubir = ConClases & {
 export function subidaDe(p: ParaSubir, en?: Clase): Subida | null {
   if (p.nivel >= 20 || nivelPorXp(p.xp) <= p.nivel || !reconocerClase(p.clase)) return null;
   const t = queTraeElNivel({ ...p, estado: estadoDe(p) }, en);
-  const ya = new Set(p.conjuros.map(canonico));
+  const ya = new Set([...p.conjuros.map(canonico), ...conjurosSiempreListos(p).map((c) => c.nombre)]);
   const libres = CONJUROS.filter(
-    (c) => !ya.has(c.nombre) && (t.magia.deCualquierClase || c.clases.includes(t.clase)),
+    (c) =>
+      !ya.has(c.nombre) &&
+      (t.magia.deCualquierClase || c.clases.includes(t.clase) || delPatron(p, t.clase).includes(c.nombre)),
   ).sort(porNivel);
   return {
     ...t,
@@ -102,6 +109,10 @@ export function subidaDe(p: ParaSubir, en?: Clase): Subida | null {
     },
   };
 }
+
+/** Los que su patrón le suma a la lista del brujo. */
+const delPatron = (p: ConClases, clase: Clase) =>
+  (clase === "brujo" && DEL_PATRON[subclaseDe(clase, enClase(p, clase).subclase)?.nombre ?? ""]) || [];
 
 /** Las otras clases en las que puede subir (las que ya sumó y las nuevas), y lo que le falta para las demás. */
 export type Multiclase = { opciones: Subida[]; faltan: { clase: Clase; falta: string[] }[] };
@@ -126,22 +137,27 @@ export async function verMulticlase(perfilId: string, codigoSala: string): Promi
   return r;
 }
 
-const atributosDe = (p: Record<string, unknown>) =>
+export const atributosDe = (p: Record<string, unknown>) =>
   Object.fromEntries(ATRIBUTOS.map((a) => [a, p[a]])) as Record<Atributo, number>;
 
-/** Clérigo, druida y paladín preparan cada día conjuros de toda su lista: cuántos, de qué nivel y cuáles tiene. */
+/**
+ * Clérigo, druida y paladín preparan cada día conjuros de toda su lista, y el mago de su libro: cuántos, de qué
+ * nivel y cuáles tiene.
+ */
 export type Preparacion = {
   clase: Clase;
   cuantos: number;
   nivelMaximo: number;
   opciones: OpcionConjuro[];
   preparados: string[];
+  /** Un mago que todavía no eligió: por ahora los tiene todos. */
+  sinElegir: boolean;
 };
+type ConConjuros = ConClases & { conjuros: string[]; rasgos?: string[] | null; preparados?: string[] | null };
 
 /** Una por cada clase suya que prepara (vacío si ninguna). */
-export function preparacionesDe(
-  p: ConClases & { atributos: Record<Atributo, number>; conjuros: string[] },
-): Preparacion[] {
+export function preparacionesDe(p: ConConjuros & { atributos: Record<Atributo, number> }): Preparacion[] {
+  const siempre = conjurosSiempreListos(p).map((c) => c.nombre);
   const mods = Object.fromEntries(ATRIBUTOS.map((a) => [a, modificador(p.atributos[a])])) as Record<
     Atributo,
     number
@@ -150,21 +166,71 @@ export function preparacionesDe(
     const cuantos = clase && conjurosPreparados(clase, nivel, mods);
     if (!clase || !cuantos) return [];
     const nivelMaximo = nivelMaximoDeConjuro(clase, nivel);
+    const suyos = p.conjuros.filter((c) => esPreparadoDe(p, clase, c)).map(canonico);
+    const mago = clase === "mago";
     return {
       clase,
       cuantos,
       nivelMaximo,
-      opciones: CONJUROS.filter((c) => c.clases.includes(clase) && c.nivel >= 1 && c.nivel <= nivelMaximo)
+      opciones: CONJUROS.filter((c) =>
+        mago
+          ? suyos.includes(c.nombre)
+          : c.clases.includes(clase) && c.nivel >= 1 && c.nivel <= nivelMaximo && !siempre.includes(c.nombre),
+      )
         .sort(porNivel)
         .map(comoOpcion),
-      preparados: p.conjuros.filter((c) => esPreparadoDe(p, clase, c)).map(canonico),
+      preparados: suyos.filter((c) =>
+        mago ? !p.preparados || p.preparados.includes(c) : !siempre.includes(c),
+      ),
+      sinElegir: mago && !p.preparados,
     };
   });
 }
 
+/** Los conjuros que eligió por una dote, su pacto o su subclase ("Conjuro de iniciado: Escudo"). */
+export const elegidosPorRasgo = (rasgos: readonly string[]) =>
+  PREFIJOS_DE_CONJUROS.flatMap((x) =>
+    rasgos.filter((r) => r.startsWith(`${x}: `)).flatMap((r) => r.slice(x.length + 2).split(", ")),
+  );
+
+/** Los que tiene en la hoja pero solo puede lanzar como rituales: los de Ritualista y los del libro sin preparar. */
+export function ritualesDe(p: ConConjuros): string[] {
+  const listos = conjurosListos(p).map(canonico);
+  return [...new Set([...p.conjuros.map(canonico), ...ritualesDeSubclase(p)])].filter(
+    (c) => !listos.includes(c) && buscarConjuro(c)?.ritual,
+  );
+}
+
+/**
+ * Los conjuros que puede lanzar hoy, como van en la ficha: los suyos (el mago, solo los que preparó de su libro) y los
+ * que su subclase le tiene siempre listos.
+ */
+export function conjurosListos(p: ConConjuros): string[] {
+  const deRitual =
+    p.rasgos?.flatMap((r) => /^Rituales del libro: (.+)$/.exec(r)?.[1]?.split(", ") ?? []) ?? [];
+  const suyos = p.conjuros.filter(
+    (c) =>
+      !deRitual.includes(canonico(c)) &&
+      (!p.preparados ||
+        !enClase(p, "mago").nivel ||
+        !esPreparadoDe(p, "mago", c) ||
+        p.preparados.includes(canonico(c))),
+  );
+  const ya = suyos.map(canonico);
+  return [
+    ...suyos,
+    ...conjurosSiempreListos(p)
+      .filter((c) => !ya.includes(c.nombre))
+      .map((c) => anotarConjuro(p, c.clase, c.nombre, c.truco ? "truco" : undefined)),
+  ];
+}
+
 /** Si ese conjuro de la ficha (no un truco) es de los de esa clase. */
-const esPreparadoDe = (p: ConClases, clase: Clase, c: string) =>
-  !esTruco(c) && claseDelConjuro(c) === (clase === reconocerClase(p.clase) ? undefined : NOMBRE_CLASE[clase]);
+const esPreparadoDe = (p: ConClases & { rasgos?: string[] | null }, clase: Clase, c: string) =>
+  !esTruco(c) &&
+  MARCA.exec(c)?.[1] !== "arcano místico" &&
+  !elegidosPorRasgo(p.rasgos ?? []).includes(canonico(c)) &&
+  claseDelConjuro(c) === (clase === reconocerClase(p.clase) ? undefined : NOMBRE_CLASE[clase]);
 
 /**
  * Cambia los conjuros preparados de una clase (los trucos y los de sus otras clases quedan). Fuera de combate: es lo
@@ -192,8 +258,17 @@ export async function prepararConjuros(
       throw new ErrorImportacion(`Podés tener ${prep.cuantos} preparados, no ${elegidos.length}.`);
     for (const n of elegidos)
       if (!prep.opciones.some((o) => o.nombre === n))
-        throw new ErrorImportacion(`"${n}" no es un conjuro de tu lista de nivel 1 a ${prep.nivelMaximo}.`);
+        throw new ErrorImportacion(
+          prep.clase === "mago"
+            ? `"${n}" no está en tu libro.`
+            : `"${n}" no es un conjuro de tu lista de nivel 1 a ${prep.nivelMaximo}.`,
+        );
     // shortcut: no lleva la cuenta de los descansos; se cambian fuera de combate, como acuerden con el DM
+    if (prep.clase === "mago") {
+      await tx`update personaje set preparados = ${elegidos}, version = version + 1, updated_at = now()
+        where id = ${p.id}`;
+      return { preparados: elegidos };
+    }
     await tx`update personaje set conjuros = ${[
       ...p.conjuros.filter((c: string) => !esPreparadoDe(pj, prep.clase, c)),
       ...elegidos.map((n) => anotarConjuro(pj, prep.clase, n)),
@@ -203,6 +278,16 @@ export async function prepararConjuros(
     return { preparados: elegidos };
   });
 }
+
+/** Sus ataques anotados, con los números de hoy si son mejores que los que tenía. */
+export const ataquesAlDia = (ataques: string[], p: Parameters<typeof ataqueDelManual>[2]) =>
+  ataques.map((linea) => {
+    const a = leerLineaDeAtaque(linea);
+    const n = a && ataqueDelManual(a.nombre, a.danio, p);
+    // El estilo de Duelo no cambia el bono, solo el daño.
+    const suma = (d: string) => Number(/([+-]\d+)\s*$/.exec(d.replace(/\s/g, ""))?.[1] ?? 0);
+    return n && (n.bono > a.bono || (n.bono === a.bono && suma(n.danio) > suma(a.danio))) ? n.linea : linea;
+  });
 
 /**
  * El jugador sube su personaje un nivel con lo que eligió en la ficha. Queda en el registro de la mesa,
@@ -262,7 +347,9 @@ export async function subirDeNivel(
         !c ||
         c.nivel < min ||
         c.nivel > max ||
-        (!(que === "conjuro" && r.magia.deCualquierClase) && !c.clases.includes(r.clase))
+        (!(que === "conjuro" && r.magia.deCualquierClase) &&
+          !c.clases.includes(r.clase) &&
+          !delPatron(p as never, r.clase).includes(c.nombre))
       )
         throw new ErrorImportacion(
           `"${nombre}" no es ${como} que pueda aprender un ${NOMBRE_CLASE[r.clase]}.`,
@@ -278,21 +365,13 @@ export async function subirDeNivel(
         : []),
     ];
     // Con más competencia o mejores atributos, sus armas pegan mejor (nunca peor que lo que ya tenía anotado).
-    const ataques = (p.ataques as string[]).map((linea) => {
-      const a = leerLineaDeAtaque(linea);
-      const n =
-        a &&
-        ataqueDelManual(a.nombre, a.danio, {
-          clase: p.clase,
-          ...r.clases,
-          nivel: r.nivel,
-          atributos: r.atributos,
-          raza: p.raza,
-          rasgos: [...((p.rasgos as string[]) ?? []), ...r.rasgos],
-        });
-      // El estilo de Duelo no cambia el bono, solo el daño.
-      const suma = (d: string) => Number(/([+-]\d+)\s*$/.exec(d.replace(/\s/g, ""))?.[1] ?? 0);
-      return n && (n.bono > a.bono || (n.bono === a.bono && suma(n.danio) > suma(a.danio))) ? n.linea : linea;
+    const ataques = ataquesAlDia(p.ataques, {
+      clase: p.clase,
+      ...r.clases,
+      nivel: r.nivel,
+      atributos: r.atributos,
+      raza: p.raza,
+      rasgos: [...((p.rasgos as string[]) ?? []), ...r.rasgos],
     });
     // Inconsciente sigue en 0: los PV nuevos suben el máximo, no lo despiertan.
     await tx`update personaje set nivel = ${r.nivel}, fue = ${r.atributos.fue}, des = ${r.atributos.des},

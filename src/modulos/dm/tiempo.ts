@@ -45,11 +45,15 @@ const VIDAS = Object.keys(COSTO_DE_VIDA) as [Vida_Diaria, ...Vida_Diaria[]];
 const OFICIOS = Object.keys(VIDA_DEL_OFICIO) as [Oficio, ...Oficio[]];
 const GENERICAS = ["herramientas", "herramienta", "utiles", "suministros", "instrumento", "juego", "para"];
 
-/** Si en su hoja figura que sabe usar esa herramienta: busca la palabra que la distingue ("herrero", "laúd"). */
-export function sabeUsar(p: { rasgos: string[]; competencias: string[] }, cual: string) {
-  const palabras = normalizar(cual)
+/** Las palabras que distinguen a una herramienta: "herrero", "laud". */
+export const distingue = (cual: string) =>
+  normalizar(cual)
     .split(/[^a-zñ]+/)
     .filter((x) => x.length > 3 && !GENERICAS.includes(x));
+
+/** Si en su hoja figura que sabe usar esa herramienta. */
+export function sabeUsar(p: { rasgos: string[]; competencias: string[] }, cual: string) {
+  const palabras = distingue(cual);
   return [...p.rasgos, ...p.competencias].some((l) => palabras.some((x) => normalizar(l).includes(x)));
 }
 

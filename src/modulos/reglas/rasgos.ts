@@ -5,9 +5,13 @@ import { reconocerClase, type Clase } from "./clases";
 import { bonoCompetencia, modificador, type Atributo } from "./ficha";
 import { clasesDe, type ConClases } from "./multiclase";
 import { esSubclaseSrd } from "./progresion";
+import type { ConjuroActivo } from "./conjuros-activos";
+import type { Modo } from "./dados";
+import { activosDe, RASGOS_ACTIVOS, superioridad, tieneDote } from "./rasgos-activos";
+import { tieneSubclase } from "./subclases";
 
-// Los rasgos de clase que se gastan o cambian una tirada, con sus números (SRD 5.1). Lo narrativo (evasión,
-// sentido del peligro…) lo lleva el DM con la lista de rasgos de la hoja.
+// Los rasgos de clase que se gastan o cambian una tirada, con sus números (SRD 5.1). Lo narrativo lo lleva el DM con
+// la lista de rasgos de la hoja; los de subclase y las dotes que se usan a propósito, rasgos-activos.ts.
 
 export type Descanso = "corto" | "largo";
 /** Un rasgo con usos. `max` null: sin límite (la furia del bárbaro 20). */
@@ -16,27 +20,12 @@ export interface Recurso {
   max: number | null;
   recupera: Descanso;
 }
-export const RECURSOS = [
-  "furia",
-  "segundo_aliento",
-  "oleada_de_accion",
-  "indomable",
-  "inspiracion_bardica",
-  "canalizar_divinidad",
-  "imposicion_de_manos",
-  "sentido_divino",
-  "forma_salvaje",
-  "puntos_de_hechiceria",
-  "ki",
-  "recuperacion_arcana",
-  "recuperacion_natural",
-  "golpe_de_suerte",
-  "suerte_del_oscuro",
-] as const;
-export type IdRecurso = (typeof RECURSOS)[number];
+/** "furia", "ki"… o el id de un rasgo de rasgos-activos.ts con usos propios. */
+export type IdRecurso = string;
 
 /** Lo justo de la hoja para saber qué rasgos tiene. */
 export interface Quien extends ConClases {
+  rasgos?: readonly string[] | null;
   atributos: Record<Atributo, number>;
 }
 
@@ -47,23 +36,63 @@ const desde = <T>(nivel: number, tabla: [number, T][]) =>
  * Los usos máximos de cada rasgo que tiene, por el nivel en cada clase. Canalizar divinidad de clérigo y de paladín
  * no se suman: valen los de la que da más.
  */
-export function recursosMaximos(q: Quien): Partial<Record<IdRecurso, Recurso>> {
-  const r: Partial<Record<IdRecurso, Recurso>> = {};
+export function recursosMaximos(q: Quien): Record<IdRecurso, Recurso> {
+  const r: Record<IdRecurso, Recurso> = {};
   for (const c of clasesDe(q))
-    for (const [id, x] of Object.entries(recursosDeClase({ ...c, atributos: q.atributos })) as [
-      IdRecurso,
-      Recurso,
-    ][])
+    for (const [id, x] of Object.entries(recursosDeClase({ ...c, atributos: q.atributos })))
       if ((r[id]?.max ?? 0) < (x.max ?? Infinity)) r[id] = x;
+  return { ...r, ...recursosDeSubclase(q) };
+}
+
+/** Los usos que dan las subclases y las dotes. */
+function recursosDeSubclase(q: Quien) {
+  const r: Record<IdRecurso, Recurso> = {};
+  const mod = (a: Atributo) => Math.max(1, modificador(q.atributos[a]));
+  const poner = (si: boolean, id: IdRecurso, nombre: string, max: number, recupera: Descanso) => {
+    if (si) r[id] = { nombre, max, recupera };
+  };
+  for (const id of activosDe(q)) {
+    const { nombre, usos } = RASGOS_ACTIVOS[id];
+    if (usos) poner(true, id, nombre, typeof usos.max === "number" ? usos.max : usos.max(q), usos.recupera);
+  }
+  const s = superioridad(q);
+  poner(!!s, "superioridad", `Dados de superioridad (d${s?.caras})`, s?.cuantos ?? 0, "corto");
+  poner(tieneDote(q, "Afortunado"), "suerte", "Puntos de suerte", 3, "largo");
+  const sub = (c: Clase, nombre: string, nivel = 1) => tieneSubclase(q, c, nombre, nivel);
+  poner(sub("brujo", "El Gran Antiguo", 6), "guardia_entropica", "Guardia entrópica", 1, "corto");
+  poner(
+    sub("clerigo", "Dominio de la Guerra"),
+    "clerigo_de_guerra",
+    "Clérigo de guerra",
+    mod("sab"),
+    "largo",
+  );
+  poner(sub("clerigo", "Dominio de la Luz"), "fulgor_protector", "Fulgor protector", mod("sab"), "largo");
+  poner(
+    sub("clerigo", "Dominio de la Tempestad"),
+    "ira_de_la_tormenta",
+    "Ira de la tormenta",
+    mod("sab"),
+    "largo",
+  );
+  poner(sub("mago", "Escuela de Ilusión", 10), "ser_ilusorio", "Ser ilusorio", 1, "corto");
+  poner(sub("mago", "Escuela de Transmutación", 10), "cambiaformas", "Cambiaformas", 1, "corto");
+  poner(
+    sub("paladin", "Juramento de los Ancestros", 15),
+    "centinela_imperecedero",
+    "Centinela imperecedero",
+    1,
+    "largo",
+  );
   return r;
 }
 
-function recursosDeClase(q: Quien): Partial<Record<IdRecurso, Recurso>> {
+function recursosDeClase(q: Quien): Record<IdRecurso, Recurso> {
   const c = reconocerClase(q.clase);
   const n = q.nivel;
   const mod = (a: Atributo) => modificador(q.atributos[a]);
   const sub = (k: Clase) => c === k && esSubclaseSrd(k, q.subclase);
-  const r: Partial<Record<IdRecurso, Recurso>> = {};
+  const r: Record<IdRecurso, Recurso> = {};
   const poner = (id: IdRecurso, nombre: string, max: number | null | undefined, recupera: Descanso) => {
     if (max !== undefined) r[id] = { nombre, max, recupera };
   };
@@ -141,7 +170,7 @@ export function recursosDe(q: Quien, gastados: Record<string, number>) {
       id,
       { ...x, usados: Math.max(0, Math.min(x.max ?? Infinity, gastados[id] ?? 0)) },
     ]),
-  ) as Partial<Record<IdRecurso, Recurso & { usados: number }>>;
+  ) as Record<IdRecurso, Recurso & { usados: number }>;
 }
 
 /** Lo que queda después de descansar: el corto solo devuelve los de descanso corto; el largo, todos. */
@@ -295,6 +324,54 @@ export interface Efectos {
   /** Lo que preparó para hacer con su reacción, hasta que empiece su próximo turno. */
   preparada?: string;
   forma?: Forma;
+  /** Los conjuros que tiene encima y cambian sus números (Bendecir, Armadura de mago…). */
+  conjuros?: ConjuroActivo[];
+  /** Lanzó Escudo con su reacción: +5 a la CA hasta que empiece su próximo turno. */
+  escudo?: boolean;
+  /** Pega con un arma en cada mano (Luchador a dos armas): +1 a la CA. */
+  dos_armas?: boolean;
+  /** Lo que suma a la CA en este turno (Juego de piernas evasivo). */
+  ca_extra?: number;
+  /** Fauces de la serpiente de fuego: en este turno (claveTurno) sus golpes llegan más lejos y son de fuego. */
+  fauces?: string;
+  /** Lo tomaron por sorpresa: pierde su primer turno y no reacciona hasta que pase. */
+  sorprendido?: boolean;
+  /** El último golpe que recibió, para la reacción de otro que lo cuida. */
+  golpe_recibido?: GolpeRecibido;
+  /** Lo que cambia su próxima tirada de d20, y se gasta. */
+  proxima?: { por: string; ventaja?: boolean; bono?: number; dados?: string }[];
+  /** Portento: su próximo d20 sale esto. */
+  dado_fijo?: number;
+  /** Ataca con ventaja a esos enemigos (los ids del combate): toda la pelea, o ese turno. */
+  contra?: { quien: string; por: string; turno?: string; una_vez?: boolean }[];
+  /** Conocimiento de las edades: la competencia que tiene por un rato ("habilidad:arcanos"). */
+  saber?: string;
+  /** Bendición del tramposo: ventaja en Sigilo. */
+  sigilo?: boolean;
+  /** Guardián arcano: la barrera que recibe el daño primero. */
+  guardian?: { pv: number; max: number };
+  /** Los dados de Portento que le quedan. */
+  portento?: number[];
+  /** El dado que suma a su próximo golpe (Ataque en finta, Contraataque, Ordenar ataque). */
+  dado_danio?: { por: string; caras: number };
+  /** Ágil: a quiénes atacó de cerca en ese turno, que no lo atacan al irse. */
+  agil?: { turno: string; de: string[] };
+  /** Ya lo atendió un Sanador en este descanso. */
+  sanado?: boolean;
+  /** Su compañero animal (Señor de las Bestias). */
+  companero?: Forma;
+  /** La munición que tiró en la pelea: después recupera la mitad. */
+  tiradas?: Record<string, number>;
+  /** El dado de inspiración bárdica es del Colegio del Valor: sirve también para el daño y la CA. */
+  inspiracion_valor?: boolean;
+  /** (Enemigos) Ataca con desventaja a quien no sea este, hasta terminar su turno. */
+  provocado?: string;
+  /** (Enemigos) El próximo ataque de alguien que no sea este tiene ventaja. */
+  distraido?: string;
+  /** (Enemigos) Salva con desventaja contra el próximo conjuro de este. */
+  golpe_arcano?: string;
+  /** (Enemigos) Ya jugó su turno: la pelea esperaba la reacción de alguien. */
+  jugo?: boolean;
   /** El semiorco ya usó su Resistencia implacable: vuelve con el descanso largo. */
   implacable?: boolean;
   /** Las caras del dado de inspiración bárdica que le dieron. */
@@ -307,6 +384,41 @@ export interface Efectos {
   montura?: Montura & { pvMax: number; montado: boolean; de?: string; esquiva?: boolean };
   /** Lo que lleva encendido (antorcha, linterna…): alumbra donde esté. */
   luz?: FuenteDeLuz;
+}
+/** Un golpe que ya se aplicó, con lo que hace falta para rehacerlo si alguien reacciona. */
+export interface GolpeRecibido {
+  /** En qué turno del combate fue. */
+  turno: string;
+  /** El participante que pegó. */
+  deId: string;
+  de: string;
+  /** Los d20 que salieron y con qué modo. */
+  d20: number[];
+  modo: Modo;
+  natural: number;
+  total: number;
+  ca: number;
+  critico: boolean;
+  /** El daño que recibió, ya con sus resistencias; y lo que habría sido sin el crítico. */
+  danio: number;
+  sinCritico: number;
+  tipo: string;
+  /** Le pegó de lejos. */
+  lejos: boolean;
+  /** Cómo estaba antes. */
+  antes: {
+    pv: number;
+    temp: number;
+    condiciones: string[];
+    concentracion: string | null;
+    furia?: Efectos["furia"];
+    /** Los conjuros suyos que tenían otros encima (los pierden si deja de concentrarse). */
+    sostiene: { quien: string; conjuro: ConjuroActivo }[];
+  };
+  /** Los PV con los que quedó. */
+  quedo: number;
+  /** Lo dejó a 0 PV. */
+  cayo: boolean;
 }
 export interface Forma {
   nombre: string;
@@ -322,6 +434,20 @@ export interface Forma {
 /** Lo activo, en palabras: "en furia", "en forma de Lobo (PV 9/11, CA 13)"… */
 export function textoEfectos(e: Efectos): string[] {
   return [
+    e.sorprendido && "sorprendido: pierde su primer turno",
+    e.conjuros?.length && `con ${e.conjuros.map((x) => x.nombre).join(", ")}`,
+    e.escudo && "Escudo: +5 a la CA",
+    e.guardian && `guardián arcano (${e.guardian.pv}/${e.guardian.max} PV)`,
+    e.portento?.length && `portento: ${e.portento.join(" y ")}`,
+    e.proxima?.length && `próxima tirada: ${e.proxima.map((x) => x.por).join(", ")}`,
+    e.dado_fijo && `su próximo d20 es un ${e.dado_fijo} (Portento)`,
+    e.contra?.length && `ventaja contra uno (${e.contra.map((x) => x.por).join(", ")})`,
+    e.sigilo && "ventaja en Sigilo",
+    e.saber && `Conocimiento de las edades: sabe ${e.saber.replace("habilidad:", "").replaceAll("_", " ")}`,
+    e.provocado && "provocado: ataca a los demás con desventaja",
+    e.distraido && "distraído: el próximo ataque de otro tiene ventaja",
+    e.companero &&
+      `compañero animal: ${e.companero.nombre} (PV ${e.companero.pv}/${e.companero.pvMax}, CA ${e.companero.ca}; ${e.companero.ataque.nombre} +${e.companero.ataque.bono}, ${e.companero.ataque.danio} ${e.companero.ataque.tipo})`,
     e.furia && "en furia",
     e.arma_sagrada && `arma sagrada (+${e.arma_sagrada.bono} al ataque)`,
     e.forma &&
@@ -350,4 +476,14 @@ export const EFECTOS_DE_COMBATE = [
   "escondido",
   "tapado",
   "preparada",
+  "escudo",
+  "dos_armas",
+  "ca_extra",
+  "fauces",
+  "sorprendido",
+  "golpe_recibido",
+  "contra",
+  "tiradas",
+  "dado_danio",
+  "agil",
 ] as const;

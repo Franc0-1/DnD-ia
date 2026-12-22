@@ -146,7 +146,7 @@ describe("subir en otra clase", () => {
     expect(queTraeElNivel(base, "mago").magia).toMatchObject({ trucos: 3, conjuros: 6, nivelMaximo: 1 });
     const clerigo = queTraeElNivel(base, "clerigo");
     expect(clerigo.magia).toMatchObject({ conjuros: 0, preparados: 3 });
-    expect(clerigo.subclaseSrd?.nombre).toBeTruthy();
+    expect(clerigo.subclases?.map((s) => s.nombre)).toContain("Dominio de la Vida");
   });
 
   it("la mejora de atributos va por el nivel de clase; Defensa sin armadura no se repite", () => {

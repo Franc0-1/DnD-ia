@@ -1314,21 +1314,26 @@ function Pendientes({ codigo, pendientes }: { codigo: string; pendientes: Mesa["
   const [conInspiracion, setConInspiracion] = useState(false);
   if (pendientes.length === 0) return null;
 
-  // El castigo divino es uno por golpe: elegir un nivel saca el otro.
+  // El castigo divino y las maniobras son uno por golpe: elegir uno saca el otro.
   function alternar(id: string) {
     setElegidos((ya) =>
       ya.includes(id)
         ? ya.filter((x) => x !== id)
-        : [...ya.filter((x) => !(id.startsWith("castigo_") && x.startsWith("castigo_"))), id],
+        : [
+            ...ya.filter(
+              (x) => !["castigo_", "maniobra_"].some((uno) => id.startsWith(uno) && x.startsWith(uno)),
+            ),
+            id,
+          ],
     );
   }
 
-  function tirar() {
+  function tirar(conEsto = elegidos) {
     startTransition(async () => {
       const r = await tirarPedidaAccion(
         codigo,
         conInspiracion && pendientes.some((t) => t.mia && t.conInspiracion),
-        elegidos,
+        conEsto,
       ).catch(() => ({
         ok: false as const,
         error: "No hay conexión: no se tiró. Probá de nuevo en un rato.",
@@ -1345,7 +1350,33 @@ function Pendientes({ codigo, pendientes }: { codigo: string; pendientes: Mesa["
   return (
     <section aria-label="Tiradas pedidas" className="flex flex-col gap-2">
       {pendientes.map((t) =>
-        t.mia ? (
+        t.mia && t.elige ? (
+          <fieldset
+            key={t.personaje}
+            disabled={tirando}
+            className="flex flex-col gap-2 rounded-2xl border-2 border-oro bg-oro/10 p-3"
+          >
+            <legend className="px-1 font-titulo text-xl font-bold text-lacre">Tu reacción</legend>
+            <p className="text-sm">{t.explica}</p>
+            {t.extras.map((x) => (
+              <button
+                key={x.id}
+                type="button"
+                onClick={() => tirar([x.id])}
+                className="min-h-11 cursor-pointer rounded-lg bg-lacre px-3 py-2 text-left font-bold text-papel disabled:cursor-wait disabled:opacity-60"
+              >
+                {x.texto}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => tirar([])}
+              className="min-h-11 cursor-pointer rounded-lg border border-cuero bg-papel px-3 font-bold disabled:cursor-wait disabled:opacity-60"
+            >
+              {tirando ? "Un momento…" : "Dejarlo pasar"}
+            </button>
+          </fieldset>
+        ) : t.mia ? (
           <div key={t.personaje} className="flex flex-col gap-2">
             {(t.extras.length > 0 || t.conInspiracion) && (
               <fieldset className="flex flex-col gap-1 rounded-xl border border-oro/50 bg-oro/10 px-3 py-2">
@@ -1379,7 +1410,7 @@ function Pendientes({ codigo, pendientes }: { codigo: string; pendientes: Mesa["
             {/* Toda la tarjeta es el botón: se toca el dado (o cualquier parte) y rueda. */}
             <button
               type="button"
-              onClick={tirar}
+              onClick={() => tirar()}
               disabled={tirando}
               aria-label={t.boton}
               aria-describedby="tirada-explica"
@@ -1405,7 +1436,7 @@ function Pendientes({ codigo, pendientes }: { codigo: string; pendientes: Mesa["
           </div>
         ) : (
           <p key={t.personaje} role="status" className="rounded-xl border border-oro/40 bg-oro/10 px-3 py-2">
-            Esperando a que <strong>{t.personaje}</strong> tire {t.texto}
+            Esperando a que <strong>{t.personaje}</strong> {t.elige ? "decida" : "tire"} {t.texto}
           </p>
         ),
       )}

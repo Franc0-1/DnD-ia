@@ -6,6 +6,8 @@ import {
   esPared,
   nombreCasilla,
   puedeActuar,
+  eligio,
+  talentoConfiable,
   tamanio,
   type Casilla,
   type Modo,
@@ -158,8 +160,13 @@ export const HERRAMIENTAS_ACCIONES = [
       if (e.adicional) {
         if (!["correr", "destrabarse", "esconderse"].includes(e.accion))
           throw new ErrorHerramienta("Como acción adicional solo se puede correr, destrabarse o esconderse.");
-        if (enClase(pj as never, "picaro").nivel < 2)
-          throw new ErrorHerramienta("Eso como acción adicional es la acción astuta del pícaro (nivel 2+).");
+        // En furia, el Tótem del Águila también corre con la adicional.
+        const aguila =
+          e.accion === "correr" && !!efectosDe(pj).furia && eligio(pj as never, "Tótem", "Águila");
+        if (enClase(pj as never, "picaro").nivel < 2 && !aguila)
+          throw new ErrorHerramienta(
+            "Eso como acción adicional es la acción astuta del pícaro (nivel 2+), o correr en furia con el Tótem del Águila.",
+          );
       }
       const animal = efectosDe(pj).montura?.montado ? efectosDe(pj).montura : null;
       // Lo que no es su acción: soltar, lo que hace su montura, y agarrar y empujar (van en vez de un ataque).
@@ -182,6 +189,8 @@ export const HERRAMIENTAS_ACCIONES = [
         await c.tx`insert into evento (campania_id, tipo, actor, datos) values (${c.campaniaId}, 'rasgo', ${pj.id},
           ${c.tx.json({ texto })})`;
       };
+      const confiable = (competente: boolean) =>
+        competente && talentoConfiable(pj as never) ? { confiable: true } : {};
       const concurso = async (p: Omit<Concurso, "tipo" | "modo"> & { modo?: Modo }) => {
         const pedido: Concurso = { tipo: "concurso", modo: "normal", ...p };
         await pedirTirada(c, pj.id, pedido);
@@ -275,9 +284,13 @@ export const HERRAMIENTAS_ACCIONES = [
           const pasiva = enemigos.length
             ? Math.max(...enemigos.map((x) => 10 + (x.stats?.percepcion ?? 0)))
             : 10;
-          const { nombre, bono, atributo } = await bonoDe(c, pj, { tipo: "habilidad", habilidad: "sigilo" });
+          const { nombre, bono, atributo, competente } = await bonoDe(c, pj, {
+            tipo: "habilidad",
+            habilidad: "sigilo",
+          });
           return concurso({
             accion: "esconderse",
+            ...confiable(competente),
             tapado: e.tapado,
             nombre: `${nombre} para esconderse`,
             bono,
@@ -301,7 +314,7 @@ export const HERRAMIENTAS_ACCIONES = [
           // El monstruo elige lo mejor que tiene: Atletismo (Fuerza) o Acrobacias (Destreza).
           const s = o.stats ?? { fue: 0, des: 0 };
           const t = s.fue >= s.des ? tiradaDe(c, o, s.fue, "Atletismo") : tiradaDe(c, o, s.des, "Acrobacias");
-          const { nombre, bono, atributo } = await bonoDe(c, pj, {
+          const { nombre, bono, atributo, competente } = await bonoDe(c, pj, {
             tipo: "habilidad",
             habilidad: "atletismo",
           });
@@ -310,6 +323,7 @@ export const HERRAMIENTAS_ACCIONES = [
           const accion = e.accion === "agarrar" ? "agarrar" : e.empujon;
           return concurso({
             accion,
+            ...confiable(competente),
             ...(cuenta.golpe && { golpe: cuenta.golpe }),
             nombre: `${nombre} para ${accion === "agarrar" ? "agarrar" : accion === "derribar" ? "derribar" : "alejar"} a ${o.nombre}`,
             bono,
@@ -333,6 +347,7 @@ export const HERRAMIENTAS_ACCIONES = [
           const mejor = a!.bono >= b!.bono ? a! : b!;
           return concurso({
             accion: "escapar",
+            ...confiable(mejor.competente),
             nombre: `${mejor.nombre} para escapar de ${o.nombre}`,
             bono: mejor.bono,
             modo: modoPorRasgos(pj, mejor.atributo, "normal"),

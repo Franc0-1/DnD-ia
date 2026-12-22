@@ -7,6 +7,7 @@ import {
   ALCANCE_CUERPO_A_CUERPO,
   anotarEnElTurno,
   combateActivo,
+  dejarDeSerInvisible,
   gastarAccion,
   HERRAMIENTAS_COMBATE,
   revisarFinDelCombate,
@@ -18,7 +19,9 @@ import { HERRAMIENTAS_RASGOS } from "./rasgos";
 import { HERRAMIENTAS_ACCIONES } from "./acciones";
 import { HERRAMIENTAS_TRAMPAS } from "./trampas";
 import { dormir, esquemaAgua, esquemaComida, HERRAMIENTAS_VIAJE, pasanDias, sumarAgotamiento } from "./viaje";
-import { HERRAMIENTAS_TIEMPO, sabeUsar } from "./tiempo";
+import { distingue, HERRAMIENTAS_TIEMPO, sabeUsar } from "./tiempo";
+import { aplicarConjuro, HERRAMIENTAS_AREA } from "./area";
+import { alLanzar } from "./rasgos-de-subclase";
 import {
   bonoDe,
   condicionesDePj,
@@ -99,10 +102,13 @@ import {
   type Atributo,
   type Rng,
   dadosDe,
+  clasesDe,
   enClase,
   gastarEspacio,
   mejorDado,
   bonoCompetencia,
+  talentoConfiable,
+  tieneSubclase,
   PERICIA_LADRON,
   recuperarPacto,
 } from "@/modulos/reglas";
@@ -154,12 +160,21 @@ const HERRAMIENTAS = [
         .describe(
           "Para abrir una cerradura o desarmar una trampa con sus herramientas de ladrón (tirada 'des')",
         ),
+      herramienta: z
+        .string()
+        .min(1)
+        .max(60)
+        .optional()
+        .describe(
+          "Cualquier otra herramienta, instrumento o juego que usa y lleva ('laúd', 'herramientas de herrero', 'kit de disfraz'): la tirada es un atributo y el sistema suma su competencia si la sabe usar",
+        ),
     }),
     async (c, e) => {
       const p = await personaje(c, e.personaje);
       const t = tirable(e.tirada);
       const suyo = await bonoDe(c, p, t);
       const { atributo } = suyo;
+      let { competente } = suyo;
       let { nombre, bono } = suyo;
       if (e.herramientas_de_ladron) {
         if (e.tirada !== "des")
@@ -173,7 +188,19 @@ const HERRAMIENTAS = [
           /criminal|hu[eé]rfan/i.test((p.trasfondo as string) ?? "") ||
           sabeUsar(p as never, "herramientas de ladrón");
         const veces = ((p.rasgos ?? []) as string[]).includes(PERICIA_LADRON) ? 2 : sabe ? 1 : 0;
-        bono += veces * bonoCompetencia(p.nivel);
+        bono += veces ? veces * bonoCompetencia(p.nivel) - suyo.medio : 0;
+        competente = veces > 0;
+      } else if (e.herramienta) {
+        if (t.tipo !== "atributo")
+          throw new ErrorHerramienta(
+            "Con una herramienta la tirada es un atributo ('des', 'intel', 'car'…).",
+          );
+        const palabras = distingue(e.herramienta);
+        if (!palabras.length || !(await lleva(c, p, new RegExp(palabras.join("|")))))
+          throw new ErrorHerramienta(`${p.nombre} no lleva "${e.herramienta}": sin eso no puede hacerlo.`);
+        nombre += ` con ${e.herramienta}`;
+        competente = sabeUsar(p as never, e.herramienta);
+        if (competente) bono += bonoCompetencia(p.nivel) - suyo.medio;
       }
       const porque = t.tipo === "salvacion" && fallaSola(p, atributo);
       if (porque)
@@ -186,7 +213,15 @@ const HERRAMIENTAS = [
         e.tirada === "sigilo" ? modoDeSigilo(p) : "normal",
       ] as const;
       const modo = modoPorRasgos(p, atributo, combinarModos(...pedido), t.tipo === "salvacion");
-      await pedirTirada(c, p.id, { tipo: "prueba", nombre, bono, cd: e.cd, modo });
+      await pedirTirada(c, p.id, {
+        tipo: "prueba",
+        nombre,
+        bono,
+        cd: e.cd,
+        modo,
+        ...(t.tipo === "salvacion" && { salvacion: atributo }),
+        ...(t.tipo !== "salvacion" && competente && talentoConfiable(p as never) && { confiable: true }),
+      });
       return { pendiente: true, personaje: p.nombre, tirada: nombre, bono, cd: e.cd };
     },
   ),
@@ -857,7 +892,7 @@ const HERRAMIENTAS = [
             .map(([, r]) => r.nombre);
           if (vuelven.length) recuperan.push(`${p.nombre}: ${vuelven.join(", ")}`);
           await c.tx`update personaje set recursos = ${c.tx.json(despues)},
-            efectos = efectos - ${[...EFECTOS_DE_COMBATE, "inspiracion_bardica"]}::text[] where id = ${p.id}`;
+            efectos = efectos - ${[...EFECTOS_DE_COMBATE, "inspiracion_bardica", "inspiracion_valor", "proxima", "dado_fijo", "saber", "sigilo", "sanado"]}::text[] where id = ${p.id}`;
         }
         // La magia del pacto: el brujo recupera sus espacios de conjuro con el descanso corto.
         if (enClase(p as never, "brujo").nivel > 0 && p.pv_actual > 0) {
@@ -909,7 +944,7 @@ const HERRAMIENTAS = [
   ),
   herramienta(
     "lanzar_conjuro",
-    "Un personaje jugador lanza un conjuro de su hoja: gasta el espacio (los trucos y los rituales no gastan) y, si es de concentración, suelta el que sostenía. Llamala antes de resolver el efecto; después, si hace daño o pide una salvación, seguí con atacar, pedir_tirada o aplicar_danio. A nivel superior pasá `nivel` y subí vos los dados según el conjuro. Si no le quedan espacios, no lo puede lanzar: decíselo.",
+    "Un personaje jugador lanza un conjuro de su hoja: gasta el espacio (los trucos y los rituales no gastan) y, si es de concentración, suelta el que sostenía. Llamala antes de resolver el efecto; después, si ataca seguí con atacar, y si en combate hace tirar una salvación (Bola de fuego, Manos ardientes, Inmovilizar persona), con hacer_salvar. Los que cambian números los aplica acá mismo el sistema, a quienes pases en 'sobre': Bendecir, Perdición, Orientación divina, Resistencia, Armadura de mago, Escudo de la fe, Piel robliza, Acelerar, Ralentizar, Contorno borroso, Protección contra el bien y el mal, Favor divino y Arma mágica (los enemigos salvan solos). A nivel superior pasá `nivel` y subí vos los dados según el conjuro. Si no le quedan espacios, no lo puede lanzar: decíselo.",
     z.object({
       personaje: nombrePersonaje,
       conjuro: z.string().min(1).max(80).describe("Nombre del conjuro, como figura en su hoja"),
@@ -926,6 +961,11 @@ const HERRAMIENTAS = [
         .describe(
           "Como ritual: tarda 10 minutos más y no gasta espacio (solo conjuros ritual, fuera de combate)",
         ),
+      sobre: z
+        .array(z.string().min(1))
+        .max(12)
+        .optional()
+        .describe("A quiénes les cambia los números: los nombres de los aliados o de los enemigos"),
     }),
     async (c, e) => {
       const p = await personaje(c, e.personaje);
@@ -935,7 +975,12 @@ const HERRAMIENTAS = [
           `"${e.conjuro}" no está en el Manual del Jugador: no existe y no pasa nada. Decíselo y ofrecele un conjuro de su hoja.`,
         );
       const sabe = (p.conjuros as string[]).flatMap((x) => buscarConjuro(nombreDeConjuro(x))?.nombre ?? []);
-      if (!sabe.includes(cj.nombre))
+      const soloRitual = !sabe.includes(cj.nombre) && (p.rituales as string[]).includes(cj.nombre);
+      if (soloRitual && !e.ritual)
+        throw new ErrorHerramienta(
+          `${p.nombre} no tiene ${cj.nombre} preparado: solo lo puede lanzar como ritual (ritual: true, tarda 10 minutos más).`,
+        );
+      if (!sabe.includes(cj.nombre) && !soloRitual)
         throw new ErrorHerramienta(
           `${p.nombre} no tiene ${cj.nombre} en su hoja. ${sabe.length ? `Tiene: ${sabe.join(", ")}` : "No sabe ningún conjuro"}. ` +
             "Si es de un pergamino, una varita u otro objeto que lleva, resolvelo sin esta herramienta y sacale el objeto o la carga.",
@@ -947,6 +992,7 @@ const HERRAMIENTAS = [
       if (e.ritual && !cj.ritual) throw new ErrorHerramienta(`${cj.nombre} no se puede lanzar como ritual.`);
       if (
         e.ritual &&
+        !soloRitual &&
         !["bardo", "clerigo", "druida", "mago"].some((k) => enClase(p as never, k as Clase).nivel) &&
         !tieneRasgo(p as never, /lanzador ritual|libro de los secretos ancestrales|ritual caster/)
       )
@@ -978,7 +1024,17 @@ const HERRAMIENTAS = [
       const arcano = (p.conjuros as string[]).some(
         (x) => /arcano m[ií]stico/i.test(x) && buscarConjuro(nombreDeConjuro(x))?.nombre === cj.nombre,
       );
-      if (arcano) {
+      // El de Iniciado en la magia: una vez por descanso largo sin espacio; más veces, solo si es de una clase suya.
+      const deIniciado = (p.rasgos as string[]).includes(`Conjuro de iniciado: ${cj.nombre}`);
+      const deSuClase = clasesDe(p as never).some((x) => x.id && cj.clases.includes(x.id));
+      const gratis = deIniciado && !e.ritual && !e.nivel && !p.recursos.iniciado;
+      if (deIniciado && !gratis && !deSuClase && !e.ritual)
+        throw new ErrorHerramienta(
+          `${p.nombre} ya usó ${cj.nombre} (Iniciado en la magia, siempre a nivel 1): vuelve con el descanso largo.`,
+        );
+      if (gratis)
+        await c.tx`update personaje set recursos = ${c.tx.json({ ...p.recursos, iniciado: 1 })} where id = ${p.id}`;
+      else if (arcano) {
         const id = `arcano_${cj.nivel}`;
         if (p.recursos[id])
           throw new ErrorHerramienta(
@@ -1006,6 +1062,8 @@ const HERRAMIENTAS = [
         gastarEspacio(espacios[gasta]!);
         await c.tx`update personaje set espacios_conjuro = ${c.tx.json(espacios)} where id = ${p.id}`;
       }
+      // Emboscada mágica (bribón arcano 9): si lo lanza escondido, salvan con desventaja.
+      const emboscada = !!ef.escondido && tieneSubclase(p as never, "picaro", "Bribón arcano", 9);
       if (co)
         await anotarEnElTurno(c, co, p, (t) => ({
           conjuros: [
@@ -1015,25 +1073,40 @@ const HERRAMIENTAS = [
               rayos: rayosDe(cj.nombre, p.nivel, gasta ?? 0),
               adicional: /adicional/i.test(cj.tiempo),
               nivel: cj.nivel,
+              ...(gasta && { espacio: gasta }),
+              ...(emboscada && { emboscada }),
             },
           ],
         }));
       // Lanzar un conjuro delata al que estaba escondido.
       ef = efectosDe(p);
       const sale = !!ef.escondido;
-      if (sale) {
+      const pelea = await combateActivo(c);
+      const yo = pelea && [...pelea.participantes.values()].find((x) => x.personajeId === p.id);
+      const levanta = cj.nombre === "Escudo" && !!yo;
+      if (sale || levanta) {
+        ef = { ...ef, ...(levanta && { escudo: true }) };
         delete ef.escondido;
         await guardarEfectos(c, p.id, ef);
       }
+      if (pelea && yo) await dejarDeSerInvisible(c, pelea, yo);
       const suelta = cj.concentracion && p.concentracion !== cj.nombre ? p.concentracion : null;
-      if (cj.concentracion) await c.tx`update personaje set concentracion = ${cj.nombre} where id = ${p.id}`;
+      if (cj.concentracion) {
+        // Primero suelta el que sostenía, aunque sea el mismo: la base saca lo que les hacía a los demás.
+        await c.tx`update personaje set concentracion = null where id = ${p.id}`;
+        await c.tx`update personaje set concentracion = ${cj.nombre} where id = ${p.id}`;
+      }
+      const efecto = await aplicarConjuro(c, p, cj, gasta ?? cj.nivel, e.sobre);
+      const notas = await alLanzar(c, p, cj, gasta);
       const como = gasta
         ? `con un espacio de nivel ${gasta}`
         : cj.nivel === 0
           ? "(truco)"
           : arcano
             ? "con su Arcano místico"
-            : "como ritual";
+            : gratis
+              ? "sin gastar espacio (Iniciado en la magia)"
+              : "como ritual";
       await c.tx`insert into evento (campania_id, tipo, actor, datos) values (${c.campaniaId}, 'conjuro', ${p.id},
         ${c.tx.json({ texto: `${p.nombre} lanza ${cj.nombre} ${como}${suelta ? ` y suelta ${suelta}` : ""}` })})`;
       return {
@@ -1045,6 +1118,9 @@ const HERRAMIENTAS = [
         ...(cj.concentracion && { concentracion: cj.nombre }),
         ...(suelta && { deja_de_concentrarse_en: suelta }),
         ...(sale && { deja_de_estar_escondido: true }),
+        ...(efecto && { ...efecto, nota: "Los números ya los lleva el sistema: no los sumes." }),
+        ...(levanta && { efecto: "+5 a la CA hasta que empiece su próximo turno (lo aplica el sistema)" }),
+        ...(notas.length && { ademas: notas }),
         ...(conReaccion && { usa_su_reaccion: "si hace daño, seguí con atacar y reaccion" }),
         tiempo: cj.tiempo,
         alcance: cj.alcance,
@@ -1065,6 +1141,7 @@ const HERRAMIENTAS = [
   ),
   ...HERRAMIENTAS_RASGOS,
   ...HERRAMIENTAS_COMBATE,
+  ...HERRAMIENTAS_AREA,
   ...HERRAMIENTAS_ACCIONES,
   ...HERRAMIENTAS_TRAMPAS,
   ...HERRAMIENTAS_ACERTIJOS,

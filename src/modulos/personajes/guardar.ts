@@ -69,7 +69,7 @@ export async function guardarPersonaje(
   };
   // Otro personaje: la foto era del anterior. El mismo que se vuelve a importar la conserva.
   await sql`with otro as (
-      update personaje set foto = null where campania_id = ${c.id} and perfil_id = ${perfilId}
+      update personaje set foto = null, subclase = null, preparados = null where campania_id = ${c.id} and perfil_id = ${perfilId}
         and estado <> 'muerto' and nombre <> ${b.nombre} returning id)
     delete from retrato where personaje_id in (select id from otro)`;
   await sql`insert into personaje ${sql({ ...ficha, campania_id: c.id, perfil_id: perfilId, origen })}

@@ -49,6 +49,7 @@ import { Espacios, ListaAtaques, ListaConjuros, RasgosConUsos } from "../mesa/ex
 import { Condiciones } from "../mesa/personal";
 import { TuTirada } from "../tirada";
 import { tirarAccion, tomarPocionAccion } from "./acciones";
+import { FaltaElegir } from "./faltan";
 import { FotoPersonaje } from "./foto";
 import { Historia } from "./historia";
 import { PrepararConjuros } from "./preparar";
@@ -134,6 +135,7 @@ export function HojaPersonaje({
   return (
     <div className="flex flex-col gap-4">
       <Portada hoja={h} sala={sala} />
+      <FaltaElegir faltan={h.faltan} sala={sala} />
       <SubirNivel hoja={h} multiclase={multiclase} sala={sala} />
 
       {h.inspiracion && (

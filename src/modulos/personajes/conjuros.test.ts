@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buscarConjuro, CONJUROS, conjurosDe } from "./conjuros";
-import { DE_SUBCLASE } from "./permitido";
+import { conjurosPorSubclase, NOMBRE_CLASE, type Clase } from "@/modulos/reglas";
 import { QUE_HACE } from "./que-hacen";
 
 describe("catálogo de conjuros", () => {
@@ -12,7 +12,8 @@ describe("catálogo de conjuros", () => {
   it("cada uno dice qué hace, y los de las subclases existen", () => {
     expect(CONJUROS.filter((c) => !QUE_HACE.get(c.nombre)).map((c) => c.nombre)).toEqual([]);
     expect(QUE_HACE.size).toBe(361);
-    const deSubclase = Object.values(DE_SUBCLASE).flat();
+    const deSubclase = (Object.keys(NOMBRE_CLASE) as Clase[]).flatMap(conjurosPorSubclase);
+    expect(deSubclase.length).toBeGreaterThan(190);
     expect(deSubclase.filter((n) => buscarConjuro(n)?.nombre !== n)).toEqual([]);
   });
 

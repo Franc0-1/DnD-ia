@@ -1,7 +1,8 @@
 import type { Sql, TransactionSql } from "postgres";
 import { db } from "@/modulos/db";
+import { tieneReaccionPropia } from "@/modulos/reglas";
 import { buscarConjuro } from "./conjuros";
-import { nombreDeConjuro } from "./nivel";
+import { conjurosListos, nombreDeConjuro } from "./nivel";
 import { ErrorImportacion } from "./pdf";
 
 export const PREFIJO_REACCION = "Con mi reacción: ";
@@ -18,8 +19,8 @@ export async function turnoDeOtro(
   campaniaId: string,
   personajeId: string,
 ): Promise<{ de: string; reaccion: boolean } | null> {
-  const [t] =
-    await db()`select tp.nombre as de, yo.reaccion, p.conjuros, p.estado, p.efectos ? 'preparada' as preparada
+  const [t] = await db()`select tp.nombre as de, yo.reaccion, p.conjuros, p.preparados, p.rasgos, p.clase,
+        p.subclase, p.nivel, p.otras_clases, p.estado, p.efectos ? 'preparada' as preparada
     from combate co
     join participante t on t.id = co.orden[co.turno_idx + 1]
     join personaje tp on tp.id = t.personaje_id
@@ -27,13 +28,23 @@ export async function turnoDeOtro(
     join personaje p on p.id = yo.personaje_id
     where co.campania_id = ${campaniaId} and co.estado = 'activo' and t.personaje_id <> ${personajeId}
       and not exists (select 1 from participante where combate_id = co.id and iniciativa is null)`;
-  if (!t) return null;
-  const conConjuro = (t.conjuros as string[]).some((x) =>
+  if (!t) {
+    // En el turno de un enemigo la pelea espera a quien cayó y todavía puede reaccionar al golpe.
+    const [r] = await db()`select p.nombre from tirada t join personaje p on p.id = t.personaje_id
+      join combate co on co.campania_id = t.campania_id and co.estado = 'activo'
+      where t.campania_id = ${campaniaId} and t.tipo = 'reaccion' and t.estado = 'pendiente'
+        and (t.datos->'golpe'->>'cayo')::boolean and t.personaje_id <> ${personajeId} limit 1`;
+    return r ? { de: r.nombre, reaccion: false } : null;
+  }
+  const conConjuro = conjurosListos(t as never).some((x) =>
     /reacci/i.test(buscarConjuro(nombreDeConjuro(x))?.tiempo ?? ""),
   );
   return {
     de: t.de,
-    reaccion: !t.reaccion && t.estado === "consciente" && (t.preparada || conConjuro),
+    reaccion:
+      !t.reaccion &&
+      t.estado === "consciente" &&
+      (t.preparada || conConjuro || tieneReaccionPropia(t as never)),
   };
 }
 

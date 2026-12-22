@@ -2,10 +2,13 @@
 import { importarHoja } from "./importar";
 import { leerCamposPdf } from "./pdf";
 
+export { completarElecciones, conHoja, faltantesDe } from "./faltan";
 export { cambiarFoto, guardarHistoria, leerFoto, MAX_BYTES_FOTO } from "./foto";
 export { guardarPersonaje } from "./guardar";
 export {
   bonoDeTirada,
+  competenciasDeHoy,
+  modoDeSigilo,
   modoPorRasgos,
   fichaDesdeFila,
   DADOS_LIBRES,
@@ -21,11 +24,13 @@ export {
   type ResultadoTirada,
   type Tirable,
 } from "./hoja";
-export { buscarConjuro } from "./conjuros";
+export { buscarConjuro, type Conjuro } from "./conjuros";
 export {
   claseDelConjuro,
+  conjurosListos,
   nombreDeConjuro,
   prepararConjuros,
+  ritualesDe,
   subirDeNivel,
   verMulticlase,
   type Multiclase,

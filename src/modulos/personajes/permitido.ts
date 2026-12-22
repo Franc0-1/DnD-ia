@@ -3,6 +3,7 @@ import {
   clasesDe,
   CLASES_INICIALES,
   CONJUROS_INICIALES,
+  conjurosPorSubclase,
   dadoArtesMarciales,
   enClase,
   esSubclaseArcana,
@@ -11,10 +12,10 @@ import {
   modDeArma,
   modificador,
   nivelMaximoDeConjuro,
+  PREFIJOS_DE_CONJUROS,
   reconocerArma,
   SIMPLES,
   type Atributo,
-  type Clase,
   sabeUsarArma,
   type ConClases,
   type ConEquipo,
@@ -57,49 +58,6 @@ const RAZAS_DEL_MANUAL =
   /human|elf|drow|enan|dwarf|median|halfling|draconid|dragonborn|gnom|semiorc|half-?orc|tiflin|tiefling/;
 export const esRazaDelManual = (raza: string) => RAZAS_DEL_MANUAL.test(clave(raza));
 
-/** Conjuros de otra lista que da la subclase (dominios, juramentos, círculos de la tierra y patrones). */
-export const DE_SUBCLASE: Partial<Record<Clase, string[]>> = {
-  clerigo: [
-    ...[
-      "Identificar",
-      "Sugestión",
-      "Indetectabilidad",
-      "Ojo arcano",
-      "Confusión",
-      "Conocimiento de leyendas",
-    ],
-    ...["Favor divino", "Arma mágica", "Manto del cruzado", "Piel pétrea", "Inmovilizar monstruo", "Luz"],
-    ...["Manos ardientes", "Fuego feérico", "Esfera flamígera", "Rayo abrasador", "Bola de fuego"],
-    ...["Muro de fuego", "Amistad con los animales", "Hablar con los animales", "Piel robliza"],
-    ...["Brote de espinas", "Crecimiento vegetal", "Muro de viento", "Dominar bestia", "Hiedras atrapadoras"],
-    ...["Zancada arbórea", "Hechizar persona", "Disfrazarse", "Imagen múltiple", "Pasar sin dejar rastro"],
-    ...["Intermitencia", "Puerta dimensional", "Polimorfar", "Dominar persona", "Modificar recuerdo"],
-    ...["Nube brumosa", "Onda atronadora", "Ráfaga de viento", "Estallar", "Llamar al relámpago"],
-    ...["Tormenta de granizo", "Tormenta de hielo", "Onda destructiva"],
-  ],
-  brujo: [
-    ...["Fuego feérico", "Dormir", "Calmar emociones", "Fuerza fantasmal", "Intermitencia"],
-    ...["Crecimiento vegetal", "Dominar bestia", "Invisibilidad mayor", "Dominar persona", "Similitud"],
-    ...["Manos ardientes", "Orden imperiosa", "Ceguera/Sordera", "Rayo abrasador", "Bola de fuego"],
-    ...["Nube apestosa", "Escudo de fuego", "Muro de fuego", "Descarga flamígera", "Sacralizar"],
-    ...["Susurros disonantes", "Terribles carcajadas de Tasha", "Detectar pensamientos", "Clarividencia"],
-    ...["Recado", "Tentáculos negros de Evard", "Telequinesia"],
-  ],
-  paladin: [
-    ...["Santuario", "Faro de esperanza", "Libertad de movimiento", "Guardián de la fe", "Comunión"],
-    ...["Descarga flamígera", "Impacto enmarañador", "Hablar con los animales", "Rayo de luna"],
-    ...["Paso brumoso", "Crecimiento vegetal", "Protección contra la energía", "Tormenta de hielo"],
-    ...["Piel pétrea", "Comunión con la naturaleza", "Zancada arbórea", "Perdición", "Marca del cazador"],
-    ...["Inmovilizar persona", "Acelerar", "Puerta dimensional", "Inmovilizar monstruo", "Escudriñamiento"],
-  ],
-  druida: [
-    ...["Imagen múltiple", "Paso brumoso", "Contorno borroso", "Silencio", "Crear comida y agua"],
-    ...["Trepar cual arácnido", "Adivinación", "Invisibilidad", "Acelerar", "Rayo relampagueante"],
-    ...["Pasamiento", "Oscuridad", "Flecha ácida de Melf", "Nube apestosa", "Telaraña", "Forma gaseosa"],
-    ...["Invisibilidad mayor", "Nube aniquiladora", "Ralentizar", "Cono de frío", "Localizar criatura"],
-  ],
-};
-
 /** Los que da la raza: a los elfos altos un truco de mago; a tiflins, gnomos de los bosques y drows, los suyos. */
 function deRaza(raza: string, nivel: number, c: Conjuro) {
   const r = clave(raza);
@@ -131,19 +89,33 @@ function deRaza(raza: string, nivel: number, c: Conjuro) {
 /** Si lo puede saber con sus clases, su nivel, su raza y sus dotes. */
 export function puedeSaber(p: ConClases & { raza: string; rasgos: string[] }, c: Conjuro): boolean {
   if (deRaza(p.raza, p.nivel, c)) return true;
+  // Los que eligió por una dote, su pacto o su subclase quedan anotados en un rasgo.
+  if (
+    p.rasgos.some((r) =>
+      PREFIJOS_DE_CONJUROS.some(
+        (x) =>
+          r.startsWith(`${x}: `) &&
+          r
+            .slice(x.length + 2)
+            .split(", ")
+            .includes(c.nombre),
+      ),
+    )
+  )
+    return true;
   if (c.nivel <= 1 && p.rasgos.some((r) => /iniciado en la magia|magic initiate/.test(clave(r)))) return true;
   return clasesDe(p).some(({ id, nivel, subclase }) => {
     if (!id) return false;
     // Caballero arcano y bribón arcano: conjuros de mago desde el nivel 3 (en el PDF no figura la subclase).
     if ((id === "guerrero" || id === "picaro") && nivel >= 3 && (!subclase || esSubclaseArcana(id, subclase)))
-      return c.clases.includes("mago") && c.nivel <= (nivel >= 19 ? 4 : nivel >= 13 ? 3 : nivel >= 7 ? 2 : 1);
+      return c.clases.includes("mago") && c.nivel <= nivelMaximoDeConjuro(id, nivel, true);
     const lanza = c.nivel === 0 ? !!CONJUROS_INICIALES[id] : nivelMaximoDeConjuro(id, nivel) > 0;
     // Arcano místico del brujo: del 6 al 9.
     const tope =
       id === "brujo" && nivel >= 11 ? Math.min(9, Math.ceil(nivel / 2)) : nivelMaximoDeConjuro(id, nivel);
     const deSuLista =
       c.clases.includes(id) ||
-      !!DE_SUBCLASE[id]?.includes(c.nombre) ||
+      conjurosPorSubclase(id).includes(c.nombre) ||
       (id === "bardo" && nivel >= 10) ||
       (id === "brujo" && nivel >= 3 && c.nivel === 0);
     return lanza && c.nivel <= tope && deSuLista;

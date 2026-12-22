@@ -13,7 +13,10 @@ import {
   METAMAGIA,
   modificador,
   recursosDe,
-  tirarD20,
+  ELEMENTALES,
+  IDS_ACTIVOS,
+  tieneSubclase,
+  type IdActivo,
   topeRecuperacion,
   vdDestruirMuertos,
   type IdRecurso,
@@ -58,6 +61,9 @@ import {
   type Resultado,
 } from "./herramienta";
 
+import { salvaEnemigo } from "./area";
+import { ESPECIALES, usarActivo, usarEspecial, type Especial } from "./rasgos-de-subclase";
+
 const ACCIONES = [
   "furia",
   "terminar_furia",
@@ -84,6 +90,7 @@ const ACCIONES = [
   "recuperacion_natural",
   "golpe_de_suerte",
   "suerte_del_oscuro",
+  "cambiaformas",
 ] as const;
 type Accion = (typeof ACCIONES)[number];
 
@@ -95,6 +102,7 @@ const CON_ACCION: Accion[] = [
   "imposicion_de_manos",
   "sentido_divino",
   "forma_salvaje",
+  "cambiaformas",
 ];
 const CON_ADICIONAL: Accion[] = [
   "furia",
@@ -131,6 +139,7 @@ const RECURSO: Partial<Record<Accion, IdRecurso>> = {
   imposicion_de_manos: "imposicion_de_manos",
   sentido_divino: "sentido_divino",
   forma_salvaje: "forma_salvaje",
+  cambiaformas: "cambiaformas",
   crear_espacio: "puntos_de_hechiceria",
   metamagia: "puntos_de_hechiceria",
   rafaga_de_golpes: "ki",
@@ -152,17 +161,8 @@ interface DatosBestia {
   ataque: { nombre: string; bono: number; danio: string; tipo: string };
 }
 
-/** El modificador de Constitución de un monstruo sale de sus dados de golpe: "2d8+4" son +2 por dado. */
-const modConDe = (dadosPv: string) => {
-  const m = /^(\d+)d\d+([+-]\d+)?$/.exec(dadosPv.replace(/\s/g, ""));
-  return m ? Math.floor(Number(m[2] ?? 0) / Number(m[1])) : 0;
-};
-
-async function datosDe(c: Contexto, p: Participante) {
-  const [m] =
-    await c.tx`select m.datos from participante pa join monstruo m on m.id = pa.monstruo_id where pa.id = ${p.id}`;
-  return (m?.datos ?? {}) as { sab?: number; dados_pv?: string };
-}
+const esActivo = (r: string): r is IdActivo => (IDS_ACTIVOS as string[]).includes(r);
+const esEspecial = (r: string): r is Especial => (ESPECIALES as readonly string[]).includes(r);
 
 async function ponerCondicion(c: Contexto, p: Participante, condicion: string) {
   if (p.condiciones.includes(condicion)) return;
@@ -192,10 +192,14 @@ export const HERRAMIENTAS_RASGOS = [
       "crear_espacio y convertir_espacio (hechicero, 'nivel') · metamagia (hechicero, 'metamagia'; duplicado con el 'nivel' del conjuro) · " +
       "rafaga_de_golpes, defensa_paciente, paso_del_viento, golpe_aturdidor (monje, con 'objetivo' después de pegar cuerpo a cuerpo) · " +
       "recuperacion_arcana (mago) y recuperacion_natural (druida de la Tierra) en un descanso corto, con 'niveles' · golpe_de_suerte (pícaro 20) · suerte_del_oscuro (brujo infernal). " +
-      "El ataque furtivo, el castigo divino, el asesino de colosos y el golpe divino no van acá: se los ofrece al jugador el sistema cuando pega.",
+      "Rasgos de subclase y dotes (el estado dice cuáles tiene cada uno en 'Puede usar'): todos gastan lo suyo, tiran las salvaciones de los enemigos y aplican lo que hacen; pasá 'objetivo' si es a uno. " +
+      "Los que hacen elegir: presencia_feerica y delirio_oscuro ('condicion'), los que lo teletransportan ('casilla'), conocimiento_de_las_edades ('habilidad'), curvar_la_suerte ('resta' para restar). " +
+      "portento (mago adivino: sin 'cantidad' muestra sus dados del día; con 'cantidad' y 'objetivo' hace que ese dado salga en su próxima tirada) · maniobra (Alentar, Ataque en finta, Juego de piernas evasivo, Ordenar ataque, Contraataque; las demás se las ofrece el sistema) · disciplina (monje de los Cuatro Elementos; 'cantidad' de ki si gasta más) · " +
+      "companero (explorador Señor de las Bestias: 'bestia' para conseguirlo, 'cantidad' para el daño que recibe) · curar_forma (druida de la Luna, transformado: 'nivel' del espacio) · cambiaformas (mago transmutador: 'bestia') · proteger (con su reacción cuida a 'objetivo' del último golpe que recibió: estilo Protección, Fulgor protector, Amortiguar elementos, Guardián arcano). " +
+      "El ataque furtivo, el castigo divino, el asesino de colosos, el golpe divino, las maniobras de golpe y las reacciones al recibir un golpe (Esquiva asombrosa, Escudo, Desviar proyectiles…) no van acá: se los ofrece al jugador el sistema.",
     z.object({
       personaje: nombrePersonaje,
-      rasgo: z.enum(ACCIONES),
+      rasgo: z.enum([...ACCIONES, ...IDS_ACTIVOS, ...ESPECIALES]),
       objetivo: z
         .string()
         .min(1)
@@ -203,7 +207,15 @@ export const HERRAMIENTAS_RASGOS = [
         .describe(
           "A quién: un personaje (inspiración bárdica, imposición de manos) o un enemigo del combate (golpe aturdidor)",
         ),
-      cantidad: z.number().int().min(1).max(100).optional().describe("PV de la imposición de manos"),
+      cantidad: z
+        .number()
+        .int()
+        .min(1)
+        .max(100)
+        .optional()
+        .describe(
+          "PV de la imposición de manos, el dado del portento, el ki de una disciplina o el daño al compañero",
+        ),
       curar_veneno: z
         .boolean()
         .default(false)
@@ -225,7 +237,30 @@ export const HERRAMIENTAS_RASGOS = [
         .min(1)
         .max(60)
         .optional()
-        .describe("Forma salvaje: en qué bestia del catálogo se convierte"),
+        .describe("Forma salvaje, cambiaformas o compañero: qué bestia del catálogo"),
+      condicion: z
+        .enum(["asustado", "hechizado"])
+        .optional()
+        .describe("Lo que deja, en los que dejan elegir"),
+      casilla: z
+        .string()
+        .regex(/^[A-Za-z]\d{1,2}$/, "Una casilla como 'C4'")
+        .optional()
+        .describe("A dónde se teletransporta"),
+      habilidad: z
+        .string()
+        .min(1)
+        .max(40)
+        .optional()
+        .describe("Conocimiento de las edades: cuál, ej. 'arcanos'"),
+      resta: z.boolean().optional().describe("Curvar la suerte: resta en vez de sumar"),
+      maniobra: z.string().min(1).max(40).optional().describe("Cuál, como figura en su hoja"),
+      disciplina: z.string().min(1).max(60).optional().describe("Cuál, como figura en su hoja"),
+      excepto: z
+        .array(z.string().min(1))
+        .max(10)
+        .optional()
+        .describe("Enemigos a los que no quiere alcanzar"),
       metamagia: z.enum(Object.keys(METAMAGIA) as [keyof typeof METAMAGIA]).optional(),
       como: z
         .enum(["correr", "destrabarse"])
@@ -239,6 +274,8 @@ export const HERRAMIENTAS_RASGOS = [
     }),
     async (c, e) => {
       const p = await personaje(c, e.personaje);
+      if (esActivo(e.rasgo)) return usarActivo(c, p, e.rasgo, e);
+      if (esEspecial(e.rasgo)) return usarEspecial(c, p, e.rasgo, e);
       const q = quienDe(p);
       const en = (k: Clase) => enClase(q, k);
       const luna = /luna|moon/i.test(en("druida").subclase ?? "");
@@ -262,10 +299,13 @@ export const HERRAMIENTAS_RASGOS = [
           if (ef.furia) no("ya está en furia");
           const co = await combateActivo(c);
           ef.furia = { ronda: co?.ronda ?? null };
+          // Instinto salvaje: así se sacude la sorpresa.
+          delete ef.sorprendido;
           // En furia no puede lanzar conjuros ni concentrarse.
           if (p.concentracion) {
             await c.tx`update personaje set concentracion = null where id = ${p.id}`;
             r.deja_de_concentrarse_en = p.concentracion;
+            ef.conjuros = ef.conjuros?.filter((x) => !(x.concentracion && x.de === p.id));
           }
           r.efecto =
             "Ventaja en pruebas y salvaciones de Fuerza, resistencia a daño contundente, perforante y cortante, y suma al daño cuerpo a cuerpo (lo hace el sistema). Dura 1 minuto (10 rondas); se corta si cae inconsciente.";
@@ -304,7 +344,11 @@ export const HERRAMIENTAS_RASGOS = [
             no("se la da a otro, no a sí mismo");
           if (efectosDe(o).inspiracion_bardica) no(`${o.nombre} ya tiene un dado de inspiración bárdica`);
           const caras = dadoInspiracionBardica(en("bardo").nivel);
-          await guardarEfectos(c, o.id, { ...efectosDe(o), inspiracion_bardica: caras });
+          await guardarEfectos(c, o.id, {
+            ...efectosDe(o),
+            inspiracion_bardica: caras,
+            ...(tieneSubclase(q, "bardo", "Colegio del Valor", 3) && { inspiracion_valor: true }),
+          });
           r.efecto = `${o.nombre} tiene un d${caras} para sumar a una prueba, ataque o salvación: lo elige él al tirar (dura 10 minutos).`;
           texto = `${p.nombre} inspira a ${o.nombre} (d${caras})`;
           break;
@@ -349,21 +393,19 @@ export const HERRAMIENTAS_RASGOS = [
             no("no hay muertos vivientes" + (paladin ? " ni infernales" : "") + " a 30 pies");
           const resultados = [];
           for (const x of afectados) {
-            const d = tirarD20((await datosDe(c, x)).sab ?? 0, "normal", c.rng);
-            if (d.total >= cd) {
-              resultados.push(`${x.nombre}: ${d.total} contra ${cd}, resiste`);
+            const s = await salvaEnemigo(c, x, "sab", cd);
+            if (s.pasa) {
+              resultados.push(s.texto);
             } else if (destruye !== null && x.vd <= destruye) {
               await daniar(c, co, x, x.pv, "destruido", false); // sin tipo de daño: ninguna defensa lo frena
-              resultados.push(`${x.nombre}: ${d.total} contra ${cd}, queda destruido`);
+              resultados.push(`${s.texto}, queda destruido`);
             } else {
               await ponerCondicion(c, x, "asustado");
               co.expiran = [
                 ...co.expiran.filter((k) => !(k.tipo === "expulsado" && k.quien === x.id)),
                 { tipo: "expulsado", quien: x.id, hasta: co.ronda + 10 },
               ];
-              resultados.push(
-                `${x.nombre}: ${d.total} contra ${cd}, huye (1 minuto, o hasta que lo lastimen)`,
-              );
+              resultados.push(`${s.texto}, huye (1 minuto, o hasta que lo lastimen)`);
             }
           }
           await guardarExpiran(c, co);
@@ -424,10 +466,14 @@ export const HERRAMIENTAS_RASGOS = [
             "Hasta el final de su próximo turno sabe dónde hay celestiales, infernales y muertos vivientes a 60 pies que no estén tras una cobertura total, y lugares consagrados o profanados.";
           texto = `${p.nombre} abre sus sentidos a lo divino`;
           break;
+        case "cambiaformas":
         case "forma_salvaje": {
+          const mago = e.rasgo === "cambiaformas";
           if (ef.forma) no(`ya está en forma de ${ef.forma.nombre}`);
           if (ef.montura?.montado) no("está montado: primero se baja (montura, desmontar)");
-          const lim = limiteFormaSalvaje(en("druida").nivel, luna) ?? no("es del druida de nivel 2 o más");
+          const lim = mago
+            ? { vd: 1, vuela: true, nada: true }
+            : (limiteFormaSalvaje(en("druida").nivel, luna) ?? no("es del druida de nivel 2 o más"));
           const bestias = (
             await c.tx`select nombre, slug, vd, datos from monstruo where tipo = 'bestia' order by vd, nombre`
           )
@@ -444,6 +490,20 @@ export const HERRAMIENTAS_RASGOS = [
                 (lim.nada || !b.datos.velocidad_nado),
             );
           const n = normalizar(e.bestia ?? "");
+          // La Luna, desde el nivel 10: un elemental, con dos usos.
+          const elemental =
+            !mago && luna && en("druida").nivel >= 10
+              ? ELEMENTALES.find((x) => normalizar(x.nombre) === n)
+              : undefined;
+          if (elemental) {
+            costo = 2;
+            ef.forma = { ...elemental, pvMax: elemental.pv };
+            r.forma = ef.forma;
+            r.efecto =
+              "Se transforma en elemental: usa sus números hasta que caiga o vuelva. No puede lanzar conjuros.";
+            texto = `${p.nombre} se transforma en ${elemental.nombre}`;
+            break;
+          }
           const b =
             bestias.find((x) => normalizar(x.nombre) === n || x.slug === n) ??
             no(`a su nivel puede ser: ${bestias.map((x) => x.nombre).join(", ")}`);
@@ -458,7 +518,7 @@ export const HERRAMIENTAS_RASGOS = [
             ataque: d.ataque,
           };
           r.forma = ef.forma;
-          r.efecto = `Hasta ${Math.floor(en("druida").nivel / 2)} horas. Usa los PV, la CA, la velocidad y el ataque de la bestia (atacar con ${d.ataque.nombre}: +${d.ataque.bono}, ${d.ataque.danio}); si la bestia cae, vuelve a su forma con el daño que sobra. No puede lanzar conjuros.`;
+          r.efecto = `Hasta ${mago ? "1 hora" : `${Math.floor(en("druida").nivel / 2)} horas`}. Usa los PV, la CA, la velocidad y el ataque de la bestia (atacar con ${d.ataque.nombre}: +${d.ataque.bono}, ${d.ataque.danio}); si la bestia cae, vuelve a su forma con el daño que sobra. No puede lanzar conjuros.`;
           texto = `${p.nombre} se transforma en ${b.nombre}`;
           break;
         }
@@ -549,8 +609,8 @@ export const HERRAMIENTAS_RASGOS = [
           const o = buscar(co, e.objetivo ?? no("falta el objetivo"));
           if (!esEnemigo(o) || !enPie(o)) no(`${o.nombre} no es un enemigo en pie`);
           const cd = cdDe(q, "sab");
-          const d = tirarD20(modConDe((await datosDe(c, o)).dados_pv ?? ""), "normal", c.rng);
-          if (d.total >= cd) r.salvacion = `${o.nombre}: ${d.total} contra ${cd}, resiste`;
+          const s = await salvaEnemigo(c, o, "con", cd);
+          if (s.pasa) r.salvacion = s.texto;
           else {
             await ponerCondicion(c, o, "aturdido");
             // Hasta el final del próximo turno del monje.
@@ -559,7 +619,7 @@ export const HERRAMIENTAS_RASGOS = [
               { tipo: "condicion", quien: o.id, condicion: "aturdido", de: yo.id, ronda: co.ronda },
             ];
             await guardarExpiran(c, co);
-            r.salvacion = `${o.nombre}: ${d.total} contra ${cd}, queda aturdido hasta el final del próximo turno de ${p.nombre}`;
+            r.salvacion = `${s.texto}, queda aturdido hasta el final del próximo turno de ${p.nombre}`;
           }
           texto = `${p.nombre} golpea un punto vital de ${o.nombre}: ${r.salvacion}`;
           break;

@@ -1,5 +1,6 @@
 import type { Clase } from "./clases";
 import type { Atributo } from "./ficha";
+import type { Subclase } from "./subclases";
 
 /**
  * Lo que gana cada clase al subir de nivel, del SRD 5.1 (CC BY 4.0): nombres de los rasgos con un resumen propio,
@@ -229,10 +230,7 @@ export const RASGOS_DE_NIVEL_1: Record<Clase, string[]> = {
 };
 
 /** La subclase del SRD de cada clase, en qué nivel se elige y qué da después. */
-export const SUBCLASES: Record<
-  Clase,
-  { nombre: string; claves: string[]; nivel: number; rasgos: Record<number, string[]> }
-> = {
+export const SUBCLASES: Record<Clase, Subclase & { nivel: number }> = {
   barbaro: {
     nombre: "Senda del Berserker",
     claves: ["berserker"],
@@ -253,9 +251,10 @@ export const SUBCLASES: Record<
         "Competencias adicionales: tres habilidades más",
         "Palabras cortantes: gastás inspiración para restar a la tirada de un enemigo",
       ],
-      6: ["Secretos mágicos adicionales: dos conjuros de cualquier clase, con el DM"],
+      6: ["Secretos mágicos adicionales: dos conjuros de cualquier clase"],
       14: ["Habilidad sin par: gastás inspiración para sumarla a tus propias pruebas"],
     },
+    elecciones: { 3: [["competencias_saber", 3]], 6: [["secretos_saber", 2]] },
   },
   brujo: {
     nombre: "El Infernal",
@@ -293,13 +292,14 @@ export const SUBCLASES: Record<
         "Truco adicional: uno más de druida",
         "Recuperación natural: en un descanso corto recuperás algunos espacios de conjuro",
       ],
-      3: ["Conjuros de círculo: según tu tierra, tenés conjuros siempre preparados (los anota el DM)"],
+      3: ["Conjuros de círculo: según tu tierra, tenés conjuros siempre preparados"],
       6: ["Zancada por la tierra: el terreno difícil no mágico no te frena"],
       10: [
         "Custodia de la naturaleza: inmune a venenos y enfermedades, y a encantos de elementales y feéricos",
       ],
       14: ["Santuario de la naturaleza: las bestias y plantas dudan antes de atacarte"],
     },
+    elecciones: { 2: [["truco_tierra", 1]], 3: [["tierra", 1]] },
   },
   explorador: {
     nombre: "Cazador",
@@ -310,6 +310,12 @@ export const SUBCLASES: Record<
       7: ["Tácticas defensivas: una defensa"],
       11: ["Ataque múltiple: atacás a varios de una vez"],
       15: ["Defensa superior del cazador: una defensa más"],
+    },
+    elecciones: {
+      3: [["presa", 1]],
+      7: [["tacticas", 1]],
+      11: [["multiple", 1]],
+      15: [["superior", 1]],
     },
   },
   guerrero: {
@@ -323,6 +329,7 @@ export const SUBCLASES: Record<
       15: ["Crítico superior: hacés crítico con 18, 19 o 20"],
       18: ["Superviviente: si estás herido, recuperás 5 + Constitución PV al empezar tu turno"],
     },
+    elecciones: { 10: [["estilo_guerrero", 1]] },
   },
   hechicero: {
     nombre: "Linaje dracónico",
@@ -337,6 +344,7 @@ export const SUBCLASES: Record<
       14: ["Alas de dragón: te salen alas y volás"],
       18: ["Presencia dracónica: con 5 puntos de hechicería, asustás o encantás a los que están cerca"],
     },
+    elecciones: { 1: [["ancestro", 1]] },
   },
   mago: {
     nombre: "Escuela de Evocación",
@@ -400,13 +408,7 @@ export const esSubclaseSrd = (clase: Clase, subclase: string | null) =>
   !!subclase &&
   [SUBCLASES[clase].nombre, ...SUBCLASES[clase].claves].some((k) => normal(subclase).includes(normal(k)));
 
-/** Los rasgos del SRD de la subclase hasta ese nivel (para cuando se elige tarde, o se pone al día). */
-export const rasgosDeSubclaseHasta = (clase: Clase, nivel: number) =>
-  Object.entries(SUBCLASES[clase].rasgos)
-    .filter(([n]) => Number(n) <= nivel)
-    .flatMap(([, r]) => r);
-
-/** La única dote del SRD; las demás se acuerdan con el DM. */
+/** La única dote del SRD; las demás están en manual.ts. */
 export const DOTE_SRD = {
   nombre: "Apresador",
   requisito: { atributo: "fue" as Atributo, minimo: 13 },
@@ -426,6 +428,7 @@ const COMPLETOS: Clase[] = ["bardo", "clerigo", "druida", "hechicero", "mago"];
 const PREPARAN: Partial<Record<Clase, { atributo: Atributo; mitad: boolean }>> = {
   clerigo: { atributo: "sab", mitad: false },
   druida: { atributo: "sab", mitad: false },
+  mago: { atributo: "intel", mitad: false },
   paladin: { atributo: "car", mitad: true },
 };
 
@@ -446,7 +449,9 @@ export const ATRIBUTO_DE_CONJUROS: Record<Clase, Atributo> = {
 };
 
 /** El nivel de conjuro más alto que puede aprender la clase en ese nivel (0 si todavía no lanza). */
-export function nivelMaximoDeConjuro(clase: Clase, nivel: number): number {
+export function nivelMaximoDeConjuro(clase: Clase, nivel: number, arcana = false): number {
+  // Caballero y bribón arcanos: un tercio de lanzador, desde el 3.
+  if (arcana) return nivel >= 19 ? 4 : nivel >= 13 ? 3 : nivel >= 7 ? 2 : nivel >= 3 ? 1 : 0;
   if (COMPLETOS.includes(clase)) return Math.min(9, Math.ceil(nivel / 2));
   if (clase === "brujo") return Math.min(5, Math.ceil(nivel / 2)); // del 6 al 9, con el Arcano místico
   if (clase === "paladin" || clase === "explorador") return nivel < 2 ? 0 : Math.min(5, Math.ceil(nivel / 4));
@@ -468,8 +473,8 @@ export function conjurosPreparados(
 const ARCANO: Record<number, number> = { 11: 6, 13: 7, 15: 8, 17: 9 };
 
 /**
- * Cuántos trucos y conjuros nuevos aprende al llegar a `nivel`. Los que preparan (clérigo, druida, paladín) no
- * aprenden: eligen cada día de toda su lista, hasta `preparados`.
+ * Cuántos trucos y conjuros nuevos aprende al llegar a `nivel`. El clérigo, el druida y el paladín no aprenden:
+ * eligen cada día de toda su lista, hasta `preparados`. El mago aprende dos y elige cada día de su libro.
  */
 export function magiaDelNivel(clase: Clase, nivel: number, mod: Record<Atributo, number>) {
   const trucos = CON_TRUCOS.includes(clase) && (nivel === 4 || nivel === 10) ? 1 : 0;

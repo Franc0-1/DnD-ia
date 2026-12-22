@@ -1,17 +1,13 @@
 import "server-only";
 import { z } from "zod";
-import { crearTrampa, PELIGROS, tirar, TRAMPAS, type Trampa } from "@/modulos/reglas";
+import { crearTrampa, PELIGROS, TRAMPAS, type Trampa } from "@/modulos/reglas";
+import { pedirSalvacion } from "./area";
 import { revisarFinDelCombate } from "./combate";
 import {
-  bonoDe,
-  daniarPersonaje,
   ErrorHerramienta,
-  fallaSola,
   herramienta,
   nombrePersonaje,
-  modoPorRasgos,
   normalizar,
-  pedirTirada,
   personaje,
   type Contexto,
 } from "./herramienta";
@@ -86,30 +82,16 @@ export const HERRAMIENTAS_TRAMPAS = [
       for (const nombre of new Set(e.personajes)) {
         const p = await personaje(c, nombre);
         // El paralizado o aturdido no tira: falla y recibe todo el daño.
-        const porque = fallaSola(p, t.datos.salvacion);
-        if (porque) {
-          const r = await daniarPersonaje(c, p, Math.max(0, tirar(t.datos.danio, c.rng).total), t.datos.tipo);
-          const texto = `${p.nombre} no puede esquivar ${t.nombre} (${porque}): falla la salvación · ${r.danio} de daño ${t.datos.tipo}, ${r.vida.estado === "consciente" ? `le quedan ${r.vida.pv} de ${r.vida.pvMax} PV` : `queda ${r.vida.estado}`}`;
-          await c.tx`insert into evento (campania_id, tipo, actor, datos) values (${c.campaniaId}, 'tiro', ${p.id},
-            ${c.tx.json({ texto, exito: false })})`;
-          fallanSolos.push(texto);
-          continue;
-        }
-        const { nombre: tirada, bono } = await bonoDe(c, p, {
-          tipo: "salvacion",
+        const s = await pedirSalvacion(c, null, p, {
           atributo: t.datos.salvacion,
-        });
-        await pedirTirada(c, p.id, {
-          tipo: "salvacion",
-          nombre: tirada,
-          bono,
           cd: t.datos.cd,
-          modo: modoPorRasgos(p, t.datos.salvacion, "normal", true),
           contra: t.nombre,
           danio: t.datos.danio,
-          tipoDanio: t.datos.tipo,
+          tipo: t.datos.tipo,
+          trampa: true,
         });
-        tiran.push(p.nombre);
+        if (s.tira) tiran.push(s.tira);
+        else fallanSolos.push(s.texto!);
       }
       await c.tx`update trampa set estado = 'disparada', updated_at = now() where id = ${t.id}`;
       const fin = fallanSolos.length > 0 && (await revisarFinDelCombate(c));

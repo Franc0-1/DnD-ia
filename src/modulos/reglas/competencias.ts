@@ -84,6 +84,7 @@ function fuentes(p: ConEquipo): Sabe[] {
     const x = enClase(p, c);
     return x.nivel >= nivel && patron.test(clave(x.subclase ?? ""));
   };
+  const dominadas = (p.rasgos ?? []).flatMap((x) => /^Arma que dominás: (.+)$/.exec(x)?.[1] ?? []);
   return [
     ...clasesDe(p).flatMap(({ id }, i) => (id ? [(i > 0 && AL_SUMAR[id]) || AL_EMPEZAR[id]] : [])),
     ...de(
@@ -109,8 +110,11 @@ function fuentes(p: ConEquipo): Sabe[] {
       [tieneRasgo(p, /ligeramente acorazado|lightly armored/), s(["ligera"], false, solo())],
       [tieneRasgo(p, /moderadamente acorazado|moderately armored/), s(["media"], true, solo())],
       [tieneRasgo(p, /fuertemente acorazado|heavily armored/), s(["pesada"], false, solo())],
-      // shortcut: la dote da cuatro armas a elección y no se guarda cuáles; valen todas.
-      [tieneRasgo(p, /(^|: ?)experto en armas(?! de)|weapon master/), s([], false, "todas")],
+      // Las cuatro armas de Experto en armas; una hoja importada que no dice cuáles las tiene todas.
+      [
+        tieneRasgo(p, /(^|: ?)experto en armas(?! de)|weapon master/),
+        s([], false, dominadas.length ? solo(...dominadas) : "todas"),
+      ],
     ),
   ];
 }
@@ -126,6 +130,9 @@ export const sabeUsarArma = (p: ConEquipo, arma: Arma) =>
       armas.ademas.includes(arma.nombre) ||
       (armas.simples && SIMPLES.includes(arma.nombre)),
   );
+
+export const sabeUsarArmadura = (p: ConEquipo, peso: PesoArmadura) =>
+  clasesDe(p).some((c) => !c.id) || fuentes(p).some((x) => x.armaduras.includes(peso));
 
 /** La armadura y el escudo que lleva puestos, como figuran en lo que lleva. */
 export interface Puesto {

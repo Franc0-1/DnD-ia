@@ -11,18 +11,17 @@ import { clasesDe, COMPETENCIAS_AL_SUMAR, enClase, faltaParaMulticlase, type Con
 import { ATRIBUTOS, bonoCompetencia, modificador, nivelPorXp, XP_POR_NIVEL, type Atributo } from "./ficha";
 import {
   DOTE_SRD,
-  esSubclaseSrd,
   conjurosPreparados,
   magiaDelNivel,
   nivelMaximoDeConjuro,
   RASGOS_DE_CLASE,
   RASGOS_DE_NIVEL_1,
-  rasgosDeSubclaseHasta,
   SUBCLASES,
 } from "./progresion";
-import { tieneRasgo } from "./competencias";
+import { sabeUsarArmadura, tieneRasgo } from "./competencias";
+import { rasgosHasta, subclaseDe, subclasesDe } from "./subclases";
 import { esEnanoDeLasColinas } from "./razas";
-import { enElManual, OTRAS_DOTES, OTRAS_SUBCLASES } from "./manual";
+import { dotesDe, enElManual, OTRAS_DOTES } from "./manual";
 import { NOMBRE_ATRIBUTO, NOMBRE_CLASE } from "./textos";
 
 /** XP que hace falta para llegar a ese nivel (SRD 5.1). */
@@ -72,14 +71,14 @@ export const pvDeMas = (p: ConClases & { raza?: string; rasgos?: readonly string
 });
 const sinTildes = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "");
 
-/** Los pies que suma su clase (el monje sin armadura y el bárbaro) y la dote Móvil. */
+/** Los pies que suma su clase (el monje sin armadura y el bárbaro) y la dote Ágil. */
 export function piesDeMas(p: ConClases & { rasgos?: readonly string[] | null }) {
   const monje = enClase(p, "monje").nivel;
   return (
     // shortcut: no mira si lleva armadura (el monje la pierde con cualquiera; el bárbaro, con una pesada).
     (monje >= 2 ? 10 + 5 * Math.floor((monje - 2) / 4) : 0) +
     (enClase(p, "barbaro").nivel >= 5 ? 10 : 0) +
-    (tieneRasgo(p, /^dote: movil/) ? 10 : 0)
+    (tieneRasgo(p, /(^|: ?)(agil|movil|mobile)\b/) ? 10 : 0)
   );
 }
 
@@ -115,6 +114,7 @@ export function queTraeElNivel(
   const nueva = antes === 0;
   const sub = SUBCLASES[clase];
   const eligeSubclase = !subclase && nivel >= sub.nivel;
+  const laSuya = subclaseDe(clase, subclase);
   // Defensa sin armadura no se gana dos veces.
   const yaSinArmadura = clasesDe(p).some((c) => c.id === "barbaro" || c.id === "monje");
   const alSumar = [
@@ -140,23 +140,21 @@ export function queTraeElNivel(
     rasgos: (nueva ? alSumar : (RASGOS_DE_CLASE[clase][nivel] ?? [])).filter(
       (r) => !p.estado.rasgos.includes(r),
     ),
-    /** null si no le toca; si le toca, la del SRD con lo que da y lo que se elige hasta este nivel. */
-    subclaseSrd: eligeSubclase
-      ? {
-          nombre: sub.nombre,
-          rasgos: rasgosDeSubclaseHasta(clase, nivel),
-          elecciones: eleccionesDeSubclase(clase, nivel, true, p.estado),
-        }
+    /** null si no le toca; si le toca, todas (la recomendada primero) con lo que dan y se elige hasta este nivel. */
+    subclases: eligeSubclase
+      ? subclasesDe(clase).map((s) => ({
+          nombre: s.nombre,
+          rasgos: rasgosHasta(s, nivel),
+          elecciones: eleccionesDeSubclase(s, nivel, true, p.estado),
+        }))
       : null,
-    /** Lo que se elige en este nivel por la clase (y por la subclase del SRD, si ya la tiene). */
+    /** Lo que se elige en este nivel por la clase (y por la subclase, si ya la tiene). */
     elecciones: [
       ...eleccionesDeClase(clase, nivel, p.estado),
-      ...(!eligeSubclase && esSubclaseSrd(clase, subclase)
-        ? eleccionesDeSubclase(clase, nivel, false, p.estado)
-        : []),
+      ...(laSuya ? eleccionesDeSubclase(laSuya, nivel, false, p.estado) : []),
     ],
-    /** Lo que suma su subclase en este nivel, si ya la tiene y es la del SRD. */
-    rasgosDeSubclase: !eligeSubclase && esSubclaseSrd(clase, subclase) ? (sub.rasgos[nivel] ?? []) : [],
+    /** Lo que suma su subclase en este nivel, si ya la tiene. */
+    rasgosDeSubclase: laSuya?.rasgos[nivel] ?? [],
     magia: nueva ? magiaAlSumar(clase, mods) : magiaDelNivel(clase, nivel, mods),
   };
 }
@@ -190,9 +188,8 @@ export function subirNivel(
     if (e.mejora.tipo === "dote") {
       const dote = enElManual(e.mejora.dote, [DOTE_SRD.nombre, ...Object.keys(OTRAS_DOTES)]);
       if (!dote) throw new ErrorReglas("Elegí una dote de la lista del manual.");
-      if (p.estado.rasgos.some((r) => r.startsWith(`Dote: ${dote}`)))
-        throw new ErrorReglas(`Ya tenés la dote ${dote}.`);
-      const pide = OTRAS_DOTES[dote];
+      if (dotesDe(p.estado.rasgos).includes(dote)) throw new ErrorReglas(`Ya tenés la dote ${dote}.`);
+      const pide = OTRAS_DOTES[dote]?.pide;
       if (Array.isArray(pide) && !pide.some((a) => atributos[a] >= 13))
         throw new ErrorReglas(`${dote} pide ${pide.map((a) => NOMBRE_ATRIBUTO[a]).join(" o ")} 13 o más.`);
       if (
@@ -201,6 +198,8 @@ export function subirNivel(
         !clasesDe(p).some((c) => c.id && nivelMaximoDeConjuro(c.id, c.nivel) > 0)
       )
         throw new ErrorReglas(`${dote} es para quien lanza conjuros.`);
+      if (pide && typeof pide === "object" && "armadura" in pide && !sabeUsarArmadura(p, pide.armadura))
+        throw new ErrorReglas(`${dote} pide saber usar armadura ${pide.armadura}.`);
       const srd = dote === DOTE_SRD.nombre;
       if (srd && atributos[DOTE_SRD.requisito.atributo] < DOTE_SRD.requisito.minimo)
         throw new ErrorReglas(`${DOTE_SRD.nombre} pide Fuerza ${DOTE_SRD.requisito.minimo} o más.`);
@@ -224,16 +223,17 @@ export function subirNivel(
   } else if (e.mejora) throw new ErrorReglas(`En el nivel ${nivel} no se mejoran atributos.`);
 
   let subclase = enClase(p, t.clase).subclase;
-  if (t.subclaseSrd) {
-    subclase = enElManual(e.subclase ?? "", [SUBCLASES[t.clase].nombre, ...OTRAS_SUBCLASES[t.clase]]);
-    if (!subclase) throw new ErrorReglas("Elegí tu subclase de la lista del manual.");
-    if (esSubclaseSrd(t.clase, subclase)) rasgos.push(...t.subclaseSrd.rasgos);
+  let deSubclase: NonNullable<typeof t.subclases>[number] | undefined;
+  if (t.subclases) {
+    subclase = enElManual(
+      e.subclase ?? "",
+      t.subclases.map((s) => s.nombre),
+    );
+    deSubclase = t.subclases.find((s) => s.nombre === subclase);
+    if (!deSubclase) throw new ErrorReglas("Elegí tu subclase de la lista del manual.");
+    rasgos.push(...deSubclase.rasgos);
   } else if (e.subclase) throw new ErrorReglas("En este nivel no se elige subclase.");
-  const pendientes = [
-    ...t.elecciones,
-    ...(t.subclaseSrd && esSubclaseSrd(t.clase, subclase) ? t.subclaseSrd.elecciones : []),
-  ];
-  const elegido = aplicarElecciones(pendientes, e.elecciones);
+  const elegido = aplicarElecciones([...t.elecciones, ...(deSubclase?.elecciones ?? [])], e.elecciones);
   rasgos.push(...elegido.rasgos);
   if (!!t.magia.arcano !== !!e.arcano?.trim())
     throw new ErrorReglas(

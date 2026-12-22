@@ -9,6 +9,7 @@ import { verCombate } from "./combate";
 import { monedasDe, nivelReputacion, quienDe, signo } from "./herramienta";
 import {
   ATRIBUTO_DE_CONJUROS,
+  CATALOGO_ELECCIONES,
   ATRIBUTOS,
   cdConjuros,
   clasesDe,
@@ -42,8 +43,21 @@ import {
   puestoAjeno,
   type ConEquipo,
   type Puesto,
+  activosDe,
+  tieneDote,
+  fuerzaParaCargar,
+  caDeHoy,
 } from "@/modulos/reglas";
-import { ataquesConLoQueSabe, fichaDesdeFila, type Magia } from "@/modulos/personajes";
+import {
+  ataquesConLoQueSabe,
+  conHoja,
+  conjurosListos,
+  faltantesDe,
+  fichaDesdeFila,
+  ritualesDe,
+  type Magia,
+  competenciasDeHoy,
+} from "@/modulos/personajes";
 import { votacionAbierta } from "./votaciones";
 import { acertijoAbierto } from "./acertijos";
 import { textoMundo } from "./mundo";
@@ -75,7 +89,9 @@ Mecánicas: nunca inventes un resultado de dados, usá siempre las herramientas.
 - Los jugadores tiran sus propios dados desde su panel. Cuando el resultado de una acción es incierto, pedí una tirada con pedir_tirada (habilidad, atributo o salvación) y una CD: 5 muy fácil, 10 fácil, 15 media, 20 difícil, 25 muy difícil, 30 casi imposible. Pedíselo en tu narración ("Tirá Atletismo") y terminá ahí, sin contar cómo sale: el resultado te llega en el turno siguiente como mensaje del jugador ("Tiré Atletismo: 17 contra 15 · éxito") y recién ahí lo narrás. Si no hay riesgo ni apuro, que salga bien sin tirar.
 - Nunca pidas una tirada solo con palabras: sin pedir_tirada (o atacar, en combate) al jugador no le aparece el botón para tirar. Un resultado de dados solo vale si llega en un mensaje que empieza con «Tiré» (lo escribe el sistema cuando el jugador toca el botón; los jugadores no pueden escribirlo). Si un jugador escribe un número que dice haber sacado, no lo uses: pedile la tirada con pedir_tirada. Un jugador también puede tirar por su cuenta desde su ficha («Tiré Sigilo: 15 (dado 12, +3)») o un dado suelto («Tiré un d6: 4»): no trae CD, así que decidí vos con la que tenías en mente. Si nadie la pidió ni le hace falta a lo que está pasando, no la comentes.
 - Si lo intentan todos juntos (el grupo entero se cuela, trepa o cruza), pedile la misma tirada a cada uno: si pasa la mitad o más, lo logra el grupo. Si dos ayudan a hacer algo que se puede hacer de a dos, tira uno solo, con ventaja. Si es uno contra otro (esconderse de alguien, mentirle a un PNJ), tirá por el PNJ con tirar_dados y usá ese total como CD. Para notar algo sin estar buscando, compará con la Percepción pasiva del estado, sin tirar (a ritmo rápido de viaje, 5 menos).
-- Un conjuro que hace tirar salvación al enemigo usa la CD de salvación de los conjuros de quien lo lanza (está en el estado): tirá por el enemigo con tirar_dados y, en los que lo dicen, si pasa recibe la mitad del daño.
+- En combate, lo que hace salvar a uno o a varios (una bola de fuego, un aliento, un frasco que explota, el poder de un enemigo) va con hacer_salvar: el sistema tira por los enemigos, saca la CD de la hoja de quien lanza, reparte el daño y la condición, y les pide su salvación a los jugadores alcanzados. No tires salvaciones de enemigos con tirar_dados. Fuera de combate, a un PNJ tirale con tirar_dados contra la CD de conjuros del estado.
+- Los conjuros que cambian números (Bendecir, Perdición, Armadura de mago, Escudo de la fe, Acelerar…) los aplica lanzar_conjuro a quienes pases en 'sobre', hasta que se corten: no los sumes vos ni los pongas en 'extra'.
+- Si usan una herramienta, un instrumento o un juego (tocar el laúd, forjar, disfrazarse), pasalo en 'herramienta' de pedir_tirada: el sistema mira que lo lleve y suma su competencia.
 - Quien se queda sin aire aguanta tantos minutos como 1 más su modificador de Constitución (30 segundos como mínimo) y después tantas rondas como ese modificador (1 como mínimo); pasado eso cae a 0 PV. Si a un enemigo lo dejan en 0 PV con un golpe cuerpo a cuerpo, el jugador puede elegir dejarlo inconsciente en vez de matarlo.
 - El daño y la curación se aplican con aplicar_danio y curar; el sistema lleva los PV y quién queda inconsciente.
 - Los objetos que encuentran, compran o les dan van con dar_objeto; lo que usan, gastan, venden o pierden, con quitar_objeto. Las tiradas sueltas (un ataque de un monstruo, una tabla) con tirar_dados.
@@ -90,8 +106,10 @@ Mecánicas: nunca inventes un resultado de dados, usá siempre las herramientas.
 - Al empezar, y cada vez que el objetivo del grupo cambia, usá fijar_mision: es lo que los jugadores ven como misión actual.
 - Cada personaje tiene además su misión personal, salida de su historia: si el estado dice que no tiene, creásela con mision_personal en las primeras escenas, ligada a la aventura (un PNJ, una facción o un lugar de la campaña). Hacé que avance de vez en cuando con pistas para ese personaje (un mensaje_secreto viene bien) y, cuando la cumpla o la pierda, cerrala con mision_personal y premiá el logro con dar_inspiracion.
 - Cuando el grupo se va a otro lugar o pasa bastante tiempo, usá cambiar_escena: la escena anterior queda resumida en tu memoria.
-- Lo que lleva cada personaje, sus ataques y conjuros están en el estado: respetalo (no tiene lo que no figura ahí, salvo que lo consiga jugando) y en atacar pasá en 'con' el nombre de ese ataque o conjuro: el sistema pone los números. Lo que se suma por un conjuro activo (Marca del cazador, Bendecir), un objeto o una dote va en 'extra'. Cuando alguien lanza un conjuro que no es truco, usá lanzar_conjuro antes de resolverlo: gasta el espacio y lleva la concentración; sin espacios libres no lo puede lanzar. Cuando usa un rasgo de su clase con usos (furia, segundo aliento, canalizar divinidad, forma salvaje, ki, puntos de hechicería…), usá usar_rasgo: lleva la cuenta y aplica lo que hace; sin usos no puede.
+- Lo que lleva cada personaje, sus ataques y conjuros están en el estado: respetalo (no tiene lo que no figura ahí, salvo que lo consiga jugando) y en atacar pasá en 'con' el nombre de ese ataque o conjuro: el sistema pone los números. Lo que se suma por Marca del cazador, Maleficio o un objeto va en 'extra'. Las flechas, virotes y demás munición las gasta el sistema, y al terminar la pelea recuperan la mitad: sin munición no hay disparo. Cuando alguien lanza un conjuro que no es truco, usá lanzar_conjuro antes de resolverlo: gasta el espacio y lleva la concentración; sin espacios libres no lo puede lanzar. Cuando usa un rasgo de su clase con usos (furia, segundo aliento, canalizar divinidad, forma salvaje, ki, puntos de hechicería…), usá usar_rasgo: lleva la cuenta y aplica lo que hace; sin usos no puede.
 - Si empieza una pelea, usá iniciar_combate con monstruos del catálogo (si no tenés claro cuántos, armar_encuentro te arma uno balanceado para el grupo; iniciar_combate te dice qué tan difícil quedó). En combate, resolvé solo la acción del personaje que tiene el turno. Si ataca, usá atacar: el jugador tira el ataque y el daño desde su panel, así que pedíselo y terminá ahí; cuando te llegue su mensaje con el resultado ("Tiré ataque a…" si falló, "Tiré daño a…" si pegó), narralo y, si el estado dice que le quedan ataques y quiere seguir, pedile el próximo con atacar; si no, usá pasar_turno. Si hace otra cosa, resolvela y usá pasar_turno. La iniciativa la tira cada jugador con su botón: después de iniciar_combate contá cómo aparece la amenaza, pedila y terminá ahí; con la última te llega el orden ("Tiré iniciativa: …"): si empieza un enemigo usá pasar_turno, y si no, decí a quién le toca. El que está a 0 PV tira su salvación de muerte en su turno, también con su botón: narrá el momento y esperá; cuando te llegue "Tiré salvación de muerte: …", narrala y usá pasar_turno (si se levantó, juega su turno). pasar_turno hace jugar solos a los enemigos y te devuelve lo que hicieron, para que lo narres. Lo que intenten los demás espera a su turno: si te llega algo de quien no tiene el turno, no lo resuelvas ni lo cuentes como hecho; decile en media línea que ya le toca. Si te llega un aviso de "Mesa" de que alguien no está, usá pasar_turno.
+- Emboscadas: si un bando toma al otro por sorpresa, pasá emboscan en iniciar_combate (grupo o enemigos). Si embosca el grupo, antes pediles Sigilo a todos. El sistema compara con la Percepción pasiva: el sorprendido pierde su primer turno y no reacciona hasta que pase.
+- Reacciones a un golpe (Esquiva asombrosa, Escudo, Desviar proyectiles, Parada…): cuando un enemigo le pega a quien puede hacer algo, el sistema le ofrece el botón. El resultado te llega como "Tiré su reacción: …": corregí lo narrado con eso (el golpe no entró, o dolió menos). No las resuelvas vos. Quien cuida a otro (estilo Protección y parecidos) va con usar_rasgo proteger.
 - El combate es en una grilla de casillas de 5 pies (columnas con letra, filas con número: "C4"). Cada uno se mueve en su turno hasta su velocidad: los jugadores mueven su ficha desde el panel; si un jugador dice que se acerca o se aleja, usá mover (con 'hacia' alguien, o 'a' una casilla). Un ataque cuerpo a cuerpo solo llega a 5 pies: si atacar te dice que está lejos, movelo primero; el alcance de sus armas y conjuros lo sabe el sistema. Los enemigos se mueven y atacan solos en pasar_turno; si no llegan, se acercan (narralo). Al usar iniciar_combate elegí el mapa según dónde están: mazmorra, cueva, bosque o llano. Las paredes, la roca y los árboles cortan el paso y la vista: para atacar hay que ver al objetivo, y los jugadores solo ven en su mapa lo que su grupo exploró, así que no describas lo que hay detrás de algo que no vieron. El terreno difícil ("~": escombros, maleza) cuesta el doble.
 - Lo que aplica solo el sistema en combate: el que se aleja de un enemigo recibe un ataque de oportunidad (los de los enemigos se tiran solos; el de un personaje lo tira el jugador, pedíselo), cada uno tiene una reacción por ronda; la cobertura del mapa (+2 o +5 a la CA); la desventaja a distancia larga o con un enemigo al lado. Las otras acciones de un turno van por accion_de_combate: esquivar, destrabarse, correr, ayudar, esconderse, preparar, agarrar, empujar, escapar, soltar y usar_objeto (darle una poción a otro, prender una antorcha). Cada uno tiene una sola acción por turno, y a veces una adicional: las cuenta el sistema, y si dice que ya la usó, no hay otra. El que toma una poción gasta su acción (la toma el jugador desde su ficha). Por la casilla de un enemigo en pie no se pasa. Con dos armas, el ataque de la otra mano va con atacar y segunda_arma. Cuántas veces pega cada uno en su turno lo cuenta el sistema (una, o las que le dan su clase y su nivel; un conjuro de ataque gasta la acción): si atacar dice que no le quedan, no hay otro golpe, aunque el jugador insista.
 - Monturas: para subir o bajar de un caballo u otro animal que tienen, montura. Montado, el animal corre o se destraba por él. Si la pelea es sumergidos, pasá bajo_el_agua en iniciar_combate.
@@ -187,8 +205,10 @@ function rasgosDeClase(p: Row): (string | false)[] {
     brutal > 0 && `crítico brutal: +${brutal} dado del arma`,
   ].filter((x): x is string => !!x);
   const activos = textoEfectos(p.efectos ?? {});
+  const suyos = activosDe(q);
   return [
     usos.length > 0 && `  Rasgos con usos: ${usos.join(", ")}`,
+    suyos.length > 0 && `  Puede usar (usar_rasgo): ${suyos.join(", ")}`,
     fijos.length > 0 && `  En combate: ${fijos.join("; ")}`,
     activos.length > 0 && `  Ahora: ${activos.join("; ")}`,
   ];
@@ -197,17 +217,11 @@ function rasgosDeClase(p: Row): (string | false)[] {
 /** Lo que nota sin buscar, lo que habla y sabe usar, y los números de sus conjuros. */
 function percibeYSabe(p: Row): string {
   const atributos = Object.fromEntries(ATRIBUTOS.map((a) => [a, Number(p[a])])) as Record<Atributo, number>;
-  const f = fichaDesdeFila(
-    Number(p.nivel),
-    atributos,
-    p.competencias as string[],
-    p.magia as Magia,
-    p as never,
-  );
+  const f = fichaDesdeFila(Number(p.nivel), atributos, competenciasDeHoy(p), p.magia as Magia, p as never);
   const magicas = clasesDe(p as never).filter((c) => c.id && nivelMaximoDeConjuro(c.id, c.nivel) > 0);
   const otras = (p.competencias as string[]).filter((c) => !/^(habilidad|pericia|salvacion):/.test(c));
   return [
-    `Percepción pasiva ${percepcionPasiva(f)}`,
+    `Percepción pasiva ${percepcionPasiva(f) + (tieneDote(p as never, "Observador") ? 5 : 0)}`,
     ...magicas.map((c) => {
       const mod = modificador(f.atributos[ATRIBUTO_DE_CONJUROS[c.id!]]);
       return `conjuros de ${NOMBRE_CLASE[c.id!]}: CD de salvación ${cdConjuros(f, ATRIBUTO_DE_CONJUROS[c.id!])}, modificador ${signo(mod)}`;
@@ -237,6 +251,11 @@ function ataquesCon(p: Row): string[] {
   ];
 }
 
+/** Los rasgos que dicen qué se eligió: "Tótem: Oso". */
+const ELEGIDOS = new Set(
+  Object.values(CATALOGO_ELECCIONES).flatMap((c) => (c.tipo === "rasgo" ? [c.prefijo] : [])),
+);
+
 /** Sus dotes, sin la palabra "Dote" adelante. */
 const dotes = (p: Row) =>
   ((p.rasgos as string[] | null) ?? []).filter((r) => r.startsWith("Dote: ")).map((r) => r.slice(6));
@@ -253,7 +272,7 @@ function textoPuesto(p: Row) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- una fila de postgres.js
 const cargaDelDm = (p: Record<string, any>) => {
   const k = cargaDe(
-    p.fue,
+    fuerzaParaCargar(p.fue, p),
     p.equipo_hoja,
     p.objetos_carga,
     p.mo_cobre + p.mo_plata + p.mo_electro + p.mo_oro + p.mo_platino,
@@ -294,7 +313,7 @@ export async function armarContexto(llm: Llm, campaniaId: string): Promise<Conte
   ]);
 
   const personajes =
-    await sql`select nombre, raza, clase, subclase, nivel, otras_clases, pv_actual, pv_tope as pv_max, pv_temp, puesto, agotamiento, estado, condiciones, idiomas, ataques, conjuros, espacios_conjuro, concentracion, recursos, efectos, rasgos, historia, inspiracion,
+    await sql`select nombre, raza, clase, subclase, nivel, otras_clases, preparados, pv_actual, pv_tope as pv_max, pv_temp, puesto, agotamiento, estado, condiciones, idiomas, ataques, conjuros, espacios_conjuro, concentracion, recursos, efectos, rasgos, historia, inspiracion,
       mo_cobre, mo_plata, mo_electro, mo_oro, mo_platino, fue, des, con, intel, sab, car, competencias,
       magia(p.id) as magia, ca + (magia(p.id)->>'ca')::int as ca, sin_comer, proyectos, equipo as equipo_hoja,
       coalesce((select jsonb_agg(jsonb_build_object('nombre', o.nombre, 'cantidad', i.cantidad))
@@ -357,10 +376,11 @@ export async function armarContexto(llm: Llm, campaniaId: string): Promise<Conte
     `Día ${dia} de la campaña (avanza al viajar y al descansar).`,
     "Personajes:",
     ...personajes.flatMap((p) => [
-      `- ${p.nombre} (${p.raza}, ${p.otras_clases.length ? `${textoClases(p as never)}, nivel total ${p.nivel}` : `${p.clase}${p.subclase ? ` (${p.subclase})` : ""} nivel ${p.nivel}`}): PV ${p.pv_actual}/${p.pv_max}${p.pv_temp ? ` (+${p.pv_temp} temporales)` : ""}, CA ${p.ca}, ${p.estado}${p.condiciones.length ? `, ${p.condiciones.join(", ")}` : ""}${p.agotamiento ? `, agotamiento ${p.agotamiento} (${textoAgotamiento(p.agotamiento)})` : ""}${visionDeRaza(p.raza) ? `, ve en la oscuridad (${visionDeRaza(p.raza)} pies)` : ""}${cargaDelDm(p)}${p.sin_comer ? `, ${p.sin_comer} ${p.sin_comer === 1 ? "día" : "días"} sin comer` : ""}${p.inspiracion ? ", con inspiración" : ""}`,
+      `- ${p.nombre} (${p.raza}, ${p.otras_clases.length ? `${textoClases(p as never)}, nivel total ${p.nivel}` : `${p.clase}${p.subclase ? ` (${p.subclase})` : ""} nivel ${p.nivel}`}): PV ${p.pv_actual}/${p.pv_max}${p.pv_temp ? ` (+${p.pv_temp} temporales)` : ""}, CA ${caDeHoy(p.ca, p.efectos ?? {}, { modDes: modificador(p.des), puesto: p.puesto, magia: p.magia.ca })}, ${p.estado}${p.condiciones.length ? `, ${p.condiciones.join(", ")}` : ""}${p.agotamiento ? `, agotamiento ${p.agotamiento} (${textoAgotamiento(p.agotamiento)})` : ""}${visionDeRaza(p.raza) ? `, ve en la oscuridad (${visionDeRaza(p.raza)} pies)` : ""}${cargaDelDm(p)}${p.sin_comer ? `, ${p.sin_comer} ${p.sin_comer === 1 ? "día" : "días"} sin comer` : ""}${p.inspiracion ? ", con inspiración" : ""}`,
       `  ${percibeYSabe(p)}`,
       ataquesCon(p).length > 0 && `  Ataques: ${ataquesCon(p).join("; ")}`,
-      p.conjuros.length > 0 && `  Conjuros: ${p.conjuros.join("; ")}`,
+      conjurosListos(p as never).length > 0 && `  Conjuros: ${conjurosListos(p as never).join("; ")}`,
+      ritualesDe(p as never).length > 0 && `  Solo como ritual: ${ritualesDe(p as never).join("; ")}`,
       textoEspacios(p) && `  Espacios libres: ${textoEspacios(p)}`,
       p.concentracion && `  Concentrado en ${p.concentracion}`,
       ...rasgosDeClase(p),
@@ -371,8 +391,13 @@ export async function armarContexto(llm: Llm, campaniaId: string): Promise<Conte
       dotes(p).length > 0 && `  Dotes: ${dotes(p).join("; ")}`,
       rasgosDe(p as never).length > 0 &&
         `  Rasgos: ${rasgosDe(p as never)
-          .map((x) => x.nombre)
-          .filter((x) => !x.startsWith("Dote"))
+          .filter((x) => !x.nombre.startsWith("Dote"))
+          // De lo que eligió, cuál: "Tótem: Oso".
+          .map((x) => (ELEGIDOS.has(x.nombre) ? `${x.nombre}: ${x.queHace.replace(/ \(.*$/, "")}` : x.nombre))
+          .join(", ")}`,
+      faltantesDe(conHoja(p)).length > 0 &&
+        `  Le falta elegir en su ficha (recordáselo una vez): ${faltantesDe(conHoja(p))
+          .map((x) => x.titulo)
           .join(", ")}`,
       p.historia &&
         `  Historia (su pasado: no le da poderes ni objetos): ${recortar(p.historia, MAX_HISTORIA)}`,

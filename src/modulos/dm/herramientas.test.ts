@@ -49,6 +49,7 @@ describe("definiciones de herramientas", () => {
       "luz",
       "pasar_turno",
       "terminar_combate",
+      "hacer_salvar",
       "accion_de_combate",
       "montura",
       "poner_trampa",

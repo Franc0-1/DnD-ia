@@ -240,7 +240,9 @@ describe.skipIf(!process.env.DATABASE_URL)("rasgos de clase (base real)", () => 
     const { campania } = await sala("Expulsar", ficha("Sera", "clérigo", 2));
     await pelea(campania, ["Esqueleto"]);
     const r = await usar(campania, "usar_rasgo", { personaje: "Sera", rasgo: "expulsar" }, fijo(0));
-    expect(r.datos.salvaciones).toEqual(["Esqueleto: 0 contra 13, huye (1 minuto, o hasta que lo lastimen)"]);
+    expect(r.datos.salvaciones).toEqual([
+      "Esqueleto: 0 contra 13 (dado 1, -1), falla, huye (1 minuto, o hasta que lo lastimen)",
+    ]);
     expect(JSON.stringify((await usar(campania, "pasar_turno", {})).datos)).toMatch(/huye_expulsado/);
 
     const alta = await sala("Destruir", ficha("Sera", "clérigo", 5));

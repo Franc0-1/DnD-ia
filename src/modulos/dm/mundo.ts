@@ -23,6 +23,7 @@ import {
   type Bioma,
   type Punto,
   type TipoLugar,
+  fuerzaParaCargar,
 } from "@/modulos/reglas";
 import type { Biblia } from "./biblia";
 import { ErrorHerramienta, herramienta, normalizar, type Contexto } from "./herramienta";
@@ -296,13 +297,13 @@ export const HERRAMIENTAS_MUNDO = [
       // El primer lugar de la campaña es donde empiezan: no hay viaje.
       let tramo = null;
       if (desde >= 0) {
-        const grupo = await c.tx`select nombre, agotamiento, fue, equipo,
+        const grupo = await c.tx`select nombre, agotamiento, fue, rasgos, equipo,
             mo_cobre + mo_plata + mo_electro + mo_oro + mo_platino as monedas,
             coalesce((select jsonb_agg(jsonb_build_object('nombre', o.nombre, 'cantidad', i.cantidad))
               from inventario i join objeto o on o.id = i.objeto_id where i.personaje_id = p.id), '[]') as objetos
           from personaje p where campania_id = ${c.campaniaId} and estado = 'consciente'`;
         const pesados = grupo.flatMap((p) => {
-          const k = cargaDe(p.fue, p.equipo, p.objetos, Number(p.monedas));
+          const k = cargaDe(fuerzaParaCargar(p.fue, p), p.equipo, p.objetos, Number(p.monedas));
           return k.velocidadMaxima !== null ? [`${p.nombre} (${textoCarga(k)})`] : [];
         });
         if (pesados.length)

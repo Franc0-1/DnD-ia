@@ -1,10 +1,13 @@
+import { conHoja, faltantesDe } from "./faltan";
 import { db } from "@/modulos/db";
 import {
   armaduraEn,
   armaduraRuidosa,
   ATRIBUTOS,
   bonoCompetencia,
+  caDeHoy,
   combinarModos,
+  sumaDeConjuros,
   condicionesEfectivas,
   enClase,
   esMediano,
@@ -18,13 +21,14 @@ import {
   puestoAjeno,
   puestosPosibles,
   type ConEquipo,
+  type Pendiente,
   type Puesto,
   entero,
   calcularFicha,
-  esAtributo,
   espaciosDe,
   recursosDe,
   cargaDe,
+  fuerzaParaCargar,
   lineaAgotamiento,
   textoEfectos,
   esHabilidad,
@@ -48,7 +52,15 @@ import {
   xpParaNivel,
 } from "@/modulos/reglas";
 import { buscarConjuro } from "./conjuros";
-import { nombreDeConjuro, preparacionesDe, subidaDe, type Preparacion, type Subida } from "./nivel";
+import {
+  conjurosListos,
+  nombreDeConjuro,
+  preparacionesDe,
+  ritualesDe,
+  subidaDe,
+  type Preparacion,
+  type Subida,
+} from "./nivel";
 import { QUE_HACE } from "./que-hacen";
 import { ErrorImportacion } from "./pdf";
 import { ataquesConLoQueSabe } from "./permitido";
@@ -109,6 +121,8 @@ export interface Hoja {
   xpSiguiente: number | null;
   /** Si ya le alcanza la XP: lo que trae el nivel nuevo, para guiar la subida. null si no (o si la clase no es del SRD). */
   subida: Subida | null;
+  /** Lo que le corresponde elegir y todavía no eligió. */
+  faltan: Pendiente[];
   /** Clérigo, druida y paladín: los conjuros que pueden preparar y los que tienen preparados, por cada clase suya. */
   prepara: Preparacion[];
   subclase: string | null;
@@ -186,7 +200,13 @@ export function fichaDesdeFila(
     >,
     bonoSalvaciones: magia.salvaciones ?? 0,
     bonoPruebas: magia.pruebas ?? 0,
-    salvacionesCompetentes: con("salvacion:").filter(esAtributo),
+    // Mente escurridiza (pícaro 15) suma Sabiduría; Alma de diamante (monje 14), todas.
+    salvacionesCompetentes: ATRIBUTOS.filter(
+      (a) =>
+        con("salvacion:").includes(a) ||
+        (quien && enClase(quien, "monje").nivel >= 14) ||
+        (quien && a === "sab" && enClase(quien, "picaro").nivel >= 15),
+    ),
     habilidadesCompetentes: con("habilidad:").filter(esHabilidad),
     pericias: con("pericia:").filter(esHabilidad),
     ...(quien && { aMedias: aMedias(quien) }),
@@ -216,7 +236,9 @@ export function modoPorRasgos(
   salvacion = false,
 ): Modo {
   const ef = (p.efectos ?? {}) as Efectos;
-  const ventaja = (ef.furia && atributo === "fue") || (ef.esquiva && salvacion && atributo === "des");
+  const ventaja =
+    (ef.furia && atributo === "fue") ||
+    (salvacion && atributo === "des" && (ef.esquiva || sumaDeConjuros(ef).ventajaDes));
   // La bestia de la forma salvaje no lleva la armadura.
   const estorba =
     (atributo === "fue" || atributo === "des") && !ef.forma && puestoAjeno(p as never, p.puesto as Puesto);
@@ -236,6 +258,21 @@ export function modoPorRasgos(
     estorba ? "desventaja" : "normal",
   );
 }
+
+/** Sigilo: desventaja con una armadura que hace ruido, ventaja con la Bendición del tramposo. */
+export const modoDeSigilo = (p: Record<string, unknown>): Modo => {
+  const ef = (p.efectos ?? {}) as Efectos;
+  return combinarModos(
+    !ef.forma && armaduraRuidosa(p as never, p.puesto as Puesto) ? "desventaja" : "normal",
+    ef.sigilo ? "ventaja" : "normal",
+  );
+};
+
+/** Lo que sabe hoy: lo de su hoja y lo que le presta el Conocimiento de las edades. */
+export const competenciasDeHoy = (p: Record<string, unknown>): string[] => {
+  const { saber } = (p.efectos ?? {}) as Efectos;
+  return [...(p.competencias as string[]), ...(saber ? [saber] : [])];
+};
 
 /** Qué se tira, con qué bono y de dónde sale ese bono (para explicárselo al jugador). */
 export function bonoDeTirada(f: Ficha, t: Tirable) {
@@ -266,7 +303,15 @@ export function bonoDeTirada(f: Ficha, t: Tirable) {
       : t.tipo === "salvacion"
         ? `Salvación de ${NOMBRE_ATRIBUTO[t.atributo]}`
         : NOMBRE_ATRIBUTO[t.atributo];
-  return { nombre, atributo, bono: mod + veces * prof + medio + magia, desglose: partes.join(" + ") };
+  return {
+    nombre,
+    atributo,
+    bono: mod + veces * prof + medio + magia,
+    desglose: partes.join(" + "),
+    /** Si sabe hacerlo, y la media competencia que ya tiene sumada. */
+    competente: veces > 0,
+    medio,
+  };
 }
 
 async function filaPersonaje(perfilId: string, codigoSala: string) {
@@ -324,6 +369,7 @@ export async function verHoja(perfilId: string, codigoSala: string): Promise<Hoj
       competencias: p.competencias,
       rasgos: p.rasgos,
     }),
+    faltan: faltantesDe(conHoja({ ...p, puesto })),
     prepara: preparacionesDe({
       clase: p.clase,
       subclase: p.subclase,
@@ -331,6 +377,8 @@ export async function verHoja(perfilId: string, codigoSala: string): Promise<Hoj
       otras_clases: p.otras_clases,
       atributos,
       conjuros: p.conjuros,
+      rasgos: p.rasgos,
+      preparados: p.preparados,
     }),
     subclase: p.subclase,
     otras_clases: p.otras_clases,
@@ -349,6 +397,7 @@ export async function verHoja(perfilId: string, codigoSala: string): Promise<Hoj
           subclase: p.subclase,
           nivel: p.nivel,
           otras_clases: p.otras_clases,
+          rasgos: p.rasgos,
           atributos,
         },
         p.recursos,
@@ -356,7 +405,11 @@ export async function verHoja(perfilId: string, codigoSala: string): Promise<Hoj
     ).map((r) => ({ nombre: r!.nombre, max: r!.max, usados: r!.usados, recupera: r!.recupera })),
     efectos: [...textoEfectos(p.efectos), ...lineaAgotamiento(p.agotamiento)],
     estado: p.estado,
-    ca: p.ca + p.magia.ca,
+    ca: caDeHoy(p.ca + p.magia.ca, p.efectos, {
+      modDes: modificador(p.des),
+      puesto,
+      magia: p.magia.ca,
+    }),
     puesto,
     armaduras: cosas.filter((x) => armaduraEn(x)),
     escudos: cosas.filter(esEscudo),
@@ -372,11 +425,19 @@ export async function verHoja(perfilId: string, codigoSala: string): Promise<Hoj
         lineaAtaqueMagico(a.nombre, a.arma, ficha, quien),
       ),
     ],
-    conjuros: p.conjuros,
-    conjurosExplicados: p.conjuros.map(explicarConjuro),
+    conjuros: conjurosListos(p as never),
+    conjurosExplicados: [
+      ...conjurosListos(p as never).map(explicarConjuro),
+      ...ritualesDe(p as never)
+        .map(explicarConjuro)
+        .map((c) => ({
+          ...c,
+          datos: `${c.datos} · solo como ritual: tarda 10 minutos más y no gasta espacio`,
+        })),
+    ],
     lleva: [...p.equipo, ...p.objetos],
     carga: cargaDe(
-      p.fue,
+      fuerzaParaCargar(p.fue, p),
       p.equipo,
       p.objetos_carga,
       p.mo_cobre + p.mo_plata + p.mo_electro + p.mo_oro + p.mo_platino,
@@ -425,18 +486,13 @@ export async function tirarDesdeHoja(
   }
   const atributos = Object.fromEntries(ATRIBUTOS.map((a) => [a, p[a]])) as Record<Atributo, number>;
   const { nombre, bono, desglose, atributo } = bonoDeTirada(
-    fichaDesdeFila(p.nivel, atributos, p.competencias, p.magia, p as never),
+    fichaDesdeFila(p.nivel, atributos, competenciasDeHoy(p), p.magia, p as never),
     que,
   );
   // Sus condiciones, su agotamiento, la furia, una armadura que no sabe usar, o una ruidosa para el sigilo.
   const suyo = combinarModos(
     modoPorRasgos(p, atributo, "normal", que.tipo === "salvacion"),
-    que.tipo === "habilidad" &&
-      que.habilidad === "sigilo" &&
-      !p.efectos?.forma &&
-      armaduraRuidosa(p as unknown as ConEquipo, p.puesto)
-      ? "desventaja"
-      : "normal",
+    que.tipo === "habilidad" && que.habilidad === "sigilo" ? modoDeSigilo(p) : "normal",
   );
   const modo = combinarModos(conInspiracion ? "ventaja" : "normal", suyo);
   const tirada = tirarD20(bono, modo, rng, esMediano(p.raza ?? ""));

@@ -118,6 +118,12 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
     for (let vuelta = 0; !estado.fin && vuelta < 100; vuelta++) {
       const combate = (await verCombate(campania))!;
       expect(combate.turnoDe).toBe(estado.turno_de);
+      // Según a quién le toque el azar, alguno cae: en su turno tira su salvación de muerte.
+      if ((await pendiente()) === "muerte") {
+        await tirarPedida(jugadores[NOMBRES.indexOf(estado.turno_de)]!, codigo, rng);
+        estado = (await herramienta(campania, "pasar_turno", {}, rng)).datos;
+        continue;
+      }
       const objetivo = combate.participantes.find((p) => p.enemigo && p.pv > 0)!;
       const paso = await herramienta(
         campania,

@@ -88,6 +88,7 @@ describe.skipIf(!process.env.DATABASE_URL)("multiclase (base real)", () => {
     expect(hoja.espacios).toMatchObject({ 1: { max: 4 }, 2: { max: 2 } });
     expect(hoja.prepara).toMatchObject([
       { clase: "clerigo", cuantos: 5, nivelMaximo: 1, preparados: ["Bendecir"] },
+      { clase: "mago", sinElegir: true },
     ]);
 
     await prepararConjuros(yo, codigo, ["Santuario"], "clerigo");

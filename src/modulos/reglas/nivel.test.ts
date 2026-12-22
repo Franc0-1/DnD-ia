@@ -64,22 +64,31 @@ describe("subir de nivel", () => {
     expect(subirNivel({ ...lia, nivel: 6, xp: 34000 }, { pv: "promedio" }, max).rasgos).toEqual([
       "Atleta extraordinario: sumás media competencia a Fuerza, Destreza y Constitución y saltás más",
     ]);
-    // Con una subclase propia, sus rasgos los cuenta el DM.
+    // Las demás del Manual, igual.
     expect(
-      subirNivel({ ...lia, nivel: 6, xp: 34000, subclase: "Maestro de batalla" }, { pv: "promedio" }, max)
-        .rasgos,
-    ).toEqual([]);
+      subirNivel(
+        { ...lia, nivel: 6, xp: 34000, subclase: "Maestro de batalla" },
+        { pv: "promedio", elecciones: { maniobra: ["Parada", "Alentar"] } },
+        max,
+      ).rasgos,
+    ).toEqual([
+      "Superioridad en combate: cinco dados",
+      "Conocé a tu enemigo: mirándolo un minuto sabés si te gana en algo",
+      expect.stringMatching(/^Maniobra: Parada/),
+      expect.stringMatching(/^Maniobra: Alentar/),
+    ]);
     expect(esSubclaseSrd("hechicero", "Draconic Bloodline")).toBe(true);
   });
 
-  it("al llegar al nivel de la subclase la elige: la del SRD trae sus rasgos, una propia no", () => {
+  it("al llegar al nivel de la subclase la elige: cada una trae sus rasgos", () => {
     const guerrero2 = { ...lia, nivel: 2, xp: 900, subclase: null };
     expect(() => subirNivel(guerrero2, { pv: "promedio" }, max)).toThrow(/Elegí tu subclase/);
     const srd = subirNivel(guerrero2, { pv: "promedio", subclase: "Campeón" }, max);
     expect(srd.subclase).toBe("Campeón");
     expect(srd.rasgos).toEqual(["Crítico mejorado: hacés crítico con 19 o 20"]);
     const propia = subirNivel(guerrero2, { pv: "promedio", subclase: "Caballero arcano" }, max);
-    expect(propia).toMatchObject({ subclase: "Caballero arcano", rasgos: [] });
+    expect(propia.subclase).toBe("Caballero arcano");
+    expect(propia.rasgos.join()).toContain("Vínculo con el arma");
     expect(() => subirNivel(lia, { pv: "promedio", subclase: "Campeón" }, max)).toThrow(
       /no se elige subclase/,
     );
@@ -127,7 +136,7 @@ describe("subir de nivel", () => {
       nivelMaximo: 1,
       deCualquierClase: false,
       arcano: null,
-      preparados: null,
+      preparados: 2, // Inteligencia 10 + nivel 2
     });
     expect(traer("mago", 3)).toMatchObject({ trucos: 1, conjuros: 2, nivelMaximo: 2 });
     expect(traer("bardo", 9)).toMatchObject({ conjuros: 2, nivelMaximo: 5, deCualquierClase: true });
@@ -189,7 +198,7 @@ describe("subir de nivel", () => {
     };
     const t = queTraeElNivel(bardo);
     expect(t.elecciones[0]!.opciones.map((o) => o.valor)).toEqual(["historia", "sigilo"]);
-    expect(t.subclaseSrd!.elecciones).toMatchObject([{ id: "competencias_saber", cuantos: 3 }]);
+    expect(t.subclases![0]!.elecciones).toMatchObject([{ id: "competencias_saber", cuantos: 3 }]);
     const b = subirNivel(
       bardo,
       {

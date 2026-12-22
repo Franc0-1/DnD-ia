@@ -19,6 +19,8 @@ describe("rasgos de la raza y de la hoja", () => {
     const r = rasgosDe({
       raza: "Elfo",
       clase: "barbaro",
+      subclase: null,
+      nivel: 1,
       rasgos: ["Vision en la oscuridad", "Furia: 4 usos"],
     });
     expect(r.filter((x) => x.nombre === "Furia")).toEqual([

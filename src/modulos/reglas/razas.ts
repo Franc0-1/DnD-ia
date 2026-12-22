@@ -1,6 +1,9 @@
-import type { Clase } from "./clases";
+import { reconocerClase } from "./clases";
 import type { TipoDanio } from "./danio";
+import { dotesDe, OTRAS_DOTES } from "./manual";
+import type { ConClases } from "./multiclase";
 import { RASGOS_DE_NIVEL_1 } from "./progresion";
+import { rasgosDeSubclases } from "./subclases";
 
 const VISION = "Visión en la oscuridad: ves 60 pies en la oscuridad como si hubiera poca luz";
 const FEERICO = "Linaje feérico: ventaja para que no te hechicen, y la magia no te duerme";
@@ -131,9 +134,16 @@ export function leerRasgos(lineas: string[]): Pick<Rasgo, "nombre" | "queHace">[
   return r.filter((x) => x.nombre);
 }
 
-/** Todos sus rasgos: los de su raza y los del nivel 1 de su clase, que la hoja no siempre anota, y los suyos. */
-export function rasgosDe(p: { raza: string; clase: string; rasgos: string[] }): Rasgo[] {
-  const suyos = leerRasgos(p.rasgos);
+/**
+ * Todos sus rasgos: los de su raza, los del nivel 1 de su clase y los de sus subclases, que la hoja no siempre anota,
+ * y los suyos. Las dotes van con su nombre y lo que hacen.
+ */
+export function rasgosDe(p: ConClases & { raza: string; rasgos: string[] }): Rasgo[] {
+  const suyos = leerRasgos(p.rasgos).map((x) => {
+    const [dote] = x.nombre === "Dote" ? dotesDe([`Dote: ${x.queHace}`]) : [];
+    return dote && OTRAS_DOTES[dote] ? { nombre: `Dote: ${dote}`, queHace: OTRAS_DOTES[dote].texto } : x;
+  });
+  const primera = reconocerClase(p.clase);
   const ya = new Set(suyos.map((x) => llana(x.nombre)));
   const faltan = (lineas: string[], de: Rasgo["de"]) =>
     leerRasgos(lineas)
@@ -141,7 +151,7 @@ export function rasgosDe(p: { raza: string; clase: string; rasgos: string[] }): 
       .map((x) => ({ ...x, de }));
   return [
     ...faltan(rasgosDeRaza(p.raza), "raza"),
-    ...faltan(RASGOS_DE_NIVEL_1[p.clase as Clase] ?? [], "clase"),
+    ...faltan([...(primera ? RASGOS_DE_NIVEL_1[primera] : []), ...rasgosDeSubclases(p)], "clase"),
     ...suyos.map((x) => ({ ...x, de: "hoja" as const })),
   ];
 }

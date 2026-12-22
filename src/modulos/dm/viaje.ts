@@ -17,6 +17,7 @@ import {
   recuperarEstable,
   salto,
   textoAgotamiento,
+  tieneSubclase,
   tirar,
 } from "@/modulos/reglas";
 import { cargar as cargarCombate, daniar, esEnemigo, revisarFinDelCombate } from "./combate";
@@ -34,6 +35,8 @@ import {
   vidaDe,
   type Contexto,
 } from "./herramienta";
+
+import { tirarPortento } from "./rasgos-de-subclase";
 
 export const COMIDAS = ["raciones", "del_lugar", "nada"] as const;
 export type Comida = (typeof COMIDAS)[number];
@@ -227,11 +230,18 @@ export async function dormir(c: Contexto, noches: number, tomaronAgua = true) {
       p as never,
       devolverDados(dadosDe(p as never), p.dados_golpe_usados - r.dados.usados),
     );
-    // Su montura también descansa: sigue con él y se cura.
-    const m = efectosDe(p).montura;
+    // Su montura y su compañero también descansan: siguen con él y se curan. El adivino tira sus dados de Portento.
+    const { montura: m, companero } = efectosDe(p);
+    const efectos = {
+      ...(m && { montura: { ...m, pv: m.pvMax } }),
+      ...(companero && { companero: { ...companero, pv: companero.pvMax } }),
+      ...(tieneSubclase(p as never, "mago", "Escuela de Adivinación", 2) && {
+        portento: tirarPortento(c, p as never),
+      }),
+    };
     await c.tx`update personaje set dados_golpe_usados = ${dados.dados_golpe_usados},
       otras_clases = ${c.tx.json(dados.otras_clases as never)}, condiciones = '{}', concentracion = null,
-      recursos = '{}', efectos = ${c.tx.json((m ? { montura: { ...m, pv: m.pvMax } } : {}) as never)}, agotamiento = ${agotamiento},
+      recursos = '{}', efectos = ${c.tx.json(efectos as never)}, agotamiento = ${agotamiento},
       espacios_conjuro = ${c.tx.json(recuperarEspacios(p.espacios_conjuro))} where id = ${p.id}`;
     resultado.push({
       personaje: p.nombre,

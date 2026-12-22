@@ -18,8 +18,17 @@ describe("tiradas desde la hoja", () => {
     expect(franco.pericias).toEqual(["sigilo"]);
   });
 
+  it("Mente escurridiza y Alma de diamante suman competencia en salvaciones", () => {
+    const de = (clase: string, nivel: number) =>
+      fichaDesdeFila(nivel, franco.atributos, ["salvacion:des"], {}, { clase, nivel, subclase: null })
+        .salvacionesCompetentes;
+    expect(de("pícaro", 14)).toEqual(["des"]);
+    expect(de("pícaro", 15)).toEqual(["des", "sab"]);
+    expect(de("monje", 14)).toHaveLength(6);
+  });
+
   it("explica de dónde sale cada bono", () => {
-    expect(bonoDeTirada(franco, { tipo: "habilidad", habilidad: "atletismo" })).toEqual({
+    expect(bonoDeTirada(franco, { tipo: "habilidad", habilidad: "atletismo" })).toMatchObject({
       nombre: "Atletismo",
       atributo: "fue",
       bono: 4,

@@ -206,10 +206,10 @@ describe.skipIf(!process.env.DATABASE_URL)("panel de la mesa (base real)", () =>
       caras: 20,
     };
     expect((await verMesa(ana, codigo))!.pendientes).toEqual([
-      { ...pedida, mia: true, conInspiracion: false, extras: [] },
+      { ...pedida, mia: true, conInspiracion: false, elige: false, extras: [] },
     ]);
     expect((await verMesa(beto, codigo))!.pendientes).toEqual([
-      { ...pedida, mia: false, conInspiracion: false, extras: [] },
+      { ...pedida, mia: false, conInspiracion: false, elige: false, extras: [] },
     ]);
     await tirarPedida(ana, codigo, crearRng(3));
 

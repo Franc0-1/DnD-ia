@@ -129,7 +129,7 @@ describe.skipIf(!process.env.DATABASE_URL)("condiciones, agotamiento y defensas 
     const r = await usar(campania, "disparar_trampa", { trampa: trampa.datos.trampa, personajes: ["Ana"] });
     expect(r.datos).toMatchObject({ pendiente: false, tiran: [] });
     expect(r.datos.fallan_solos[0]).toMatch(
-      /^Ana no puede esquivar Hoja oscilante \(paralizado\): falla la salvación · \d+ de daño cortante/,
+      /^Ana no puede evitar Hoja oscilante \(paralizado\): falla la salvación · \d+ de daño cortante/,
     );
   });
 

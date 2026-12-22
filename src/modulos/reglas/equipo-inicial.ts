@@ -26,7 +26,7 @@ export const INSTRUMENTOS = [
     "Viola",
   ],
 ];
-const DE_ARTESANO = [
+export const DE_ARTESANO = [
   ...["albañil", "alfarero", "alquimista", "calígrafo", "carpintero", "cartógrafo", "cervecero", "cocinero"],
   ...["herrero", "hojalatero", "joyero", "peletero", "pintor", "soplador de vidrio", "tallista", "tejedor"],
   ...["zapatero"],

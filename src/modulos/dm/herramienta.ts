@@ -6,8 +6,13 @@ import {
   ajustarCa,
   anotarPuesto,
   bonoDeTirada,
+  buscarConjuro,
+  competenciasDeHoy,
+  conjurosListos,
   fichaDesdeFila,
+  modoDeSigilo,
   modoPorRasgos,
+  ritualesDe,
   type Tirable,
 } from "@/modulos/personajes";
 import {
@@ -16,20 +21,25 @@ import {
   buscarObjetoMagico,
   PRECIO_RAREZA,
   ajustarDanio,
-  armaduraRuidosa,
   type Golpe,
-  type Puesto,
   aplicarDanio,
   condicionesEfectivas,
   esTipoDanio,
   esSemiorco,
   resistenciasDeRaza,
+  resistenciasDeSubclase,
+  tieneDote,
+  tieneSubclase,
   type TipoDanio,
   fallaSalvacionAutomatica,
   parsear,
   rangoDeDados,
+  recursosDe,
   validarVida,
   type Atributo,
+  type Casilla,
+  type Condicion,
+  type GolpeRecibido,
   type ModoMuerte,
   type Efectos,
   type Quien,
@@ -99,6 +109,9 @@ export async function personaje(c: Contexto, nombre: string) {
       `No hay ningún personaje llamado "${nombre}". Personajes en la mesa: ${nombres}.`,
     );
   }
+  // Lo que puede lanzar hoy: con lo que le da su subclase y, si es mago, solo lo que preparó.
+  p.rituales = ritualesDe(p as never);
+  p.conjuros = conjurosListos(p as never);
   return p;
 }
 
@@ -123,6 +136,10 @@ export type Pedido =
       bono: number;
       cd: number;
       modo: Modo;
+      /** Es una salvación (le suman Bendecir y Resistencia, no Orientación divina). */
+      salvacion?: Atributo;
+      /** Talento confiable: el dado no baja de 10. */
+      confiable?: boolean;
       estabiliza?: string;
       agota?: number;
     }
@@ -146,6 +163,12 @@ export type Pedido =
       golpe?: Golpe;
       /** Un ataque de oportunidad: si había otra tirada sin hacer, espera su lugar. */
       espera?: boolean;
+      /** Lo que puede sumar para pegar (Ataque de precisión, Impacto guiado…): elige él. */
+      extras?: Extra[];
+      /** Gasta una munición al tirar. */
+      municion?: boolean;
+      /** Centinela: si pega, el que se iba se queda en esta casilla. */
+      frena?: Casilla;
     }
   | {
       tipo: "danio";
@@ -160,7 +183,34 @@ export type Pedido =
       /** Dados que se suman sin duplicar por el crítico (el crítico brutal). */
       sinDoblar?: string;
       golpe?: Golpe;
+      /** Con cuánto pegó. */
+      total?: number;
     }
+  // El daño de algo que alcanza a varios: una sola tirada para todos. Los enemigos ya tiraron su salvación; a los
+  // `aliados` que quedaron en medio se les pide después, con ese mismo daño.
+  | {
+      tipo: "area";
+      con: string;
+      danio: string;
+      tipoDanio: string;
+      siPasa: "mitad" | "nada";
+      objetivos: { id: string; nombre: string; pasa: boolean }[];
+      aliados: string[];
+      salvacion: { atributo: Atributo; cd: number };
+      condicion?: {
+        condicion: Condicion;
+        atributo: Atributo;
+        cd: number;
+        conjuro: string | null;
+        turnos: number;
+        repite?: boolean;
+        alDanio?: boolean;
+      };
+      extras?: Extra[];
+    }
+  // Le pegaron y puede usar su reacción para cambiar el golpe (sin elegir ninguna, lo deja pasar).
+  // `pasada`: ya empezó su turno siguiente, así que no le gasta la reacción de ahora.
+  | { tipo: "reaccion"; golpe: GolpeRecibido; opciones: Extra[]; pasada?: boolean }
   // Una salvación contra algo que hace daño (una trampa): la mitad si la pasa.
   | {
       tipo: "salvacion";
@@ -171,6 +221,17 @@ export type Pedido =
       contra: string;
       danio: string;
       tipoDanio: string;
+      atributo?: Atributo;
+      /** Si la pasa no recibe nada, en vez de la mitad. */
+      siPasa?: "mitad" | "nada";
+      /** Queda así si la falla. */
+      condicion?: string;
+      /** Es un conjuro: a algunos les hace la mitad. */
+      conjuro?: boolean;
+      /** Recibe la mitad de ese daño (Explorador de mazmorras). */
+      resiste?: boolean;
+      /** Experto en escudos: con su reacción, si la pasa no recibe nada. */
+      extras?: Extra[];
     }
   // Descanso corto: gasta un dado de golpe y cura lo que sale más la Constitución.
   | {
@@ -180,7 +241,8 @@ export type Pedido =
       /** Canción de descanso del bardo: un dado más. */ cancion?: number;
     }
   // Los dados de un rasgo: si `cura`, curan a ese personaje; si no, el resultado le llega al DM.
-  | { tipo: "dado"; motivo: string; dados: string; cura?: string }
+  // `forma`: cura a la bestia en la que está transformado, no a él.
+  | { tipo: "dado"; motivo: string; dados: string; cura?: string; forma?: boolean }
   // Recibió daño mientras sostiene un conjuro: salvación de Constitución para no perderlo.
   | { tipo: "concentracion"; conjuro: string; bono: number; cd: number; modo: Modo }
   // Una prueba contra otro: agarrar, empujar (derribar o alejar) o escapar de un agarre, contra la tirada del
@@ -195,6 +257,8 @@ export type Pedido =
       contra: number;
       /** La tirada del otro, en palabras: "Goblin sacó 14 (dado 12, +2)". */
       contraTexto: string;
+      /** Talento confiable: el dado no baja de 10. */
+      confiable?: boolean;
       /** Esconderse: lo tapa algo que el mapa no muestra. */
       tapado?: boolean;
       /** A quién agarra, empuja o de quién escapa (el participante del combate). */
@@ -213,15 +277,12 @@ const IMPRESCINDIBLES = ["muerte", "iniciativa"];
 export async function bonoDe(c: Contexto, p: Record<string, unknown>, t: Tirable) {
   const atributos = Object.fromEntries(ATRIBUTOS.map((a) => [a, p[a]])) as Record<Atributo, number>;
   const [{ m }] = (await c.tx`select magia(${p.id as string}) as m`) as unknown as [{ m: never }];
-  return bonoDeTirada(
-    fichaDesdeFila(p.nivel as number, atributos, p.competencias as never, m, p as never),
-    t,
-  );
+  return bonoDeTirada(fichaDesdeFila(p.nivel as number, atributos, competenciasDeHoy(p), m, p as never), t);
 }
 
 /** Las que no se pierden aunque llegue otra: si hay una pendiente, esperan su lugar. */
 const noSePierde = (p: Pedido) =>
-  ["concentracion", "salvacion", "danio"].includes(p.tipo) ||
+  ["concentracion", "salvacion", "danio", "area", "reaccion"].includes(p.tipo) ||
   (p.tipo === "prueba" && !!p.agota) ||
   (p.tipo === "ataque" && !!p.espera);
 
@@ -243,6 +304,11 @@ export async function pedirTirada(c: Contexto, personajeId: string, p: Pedido) {
   const sobran = noSePierde(p)
     ? []
     : suyas.filter((t) => p.tipo === "muerte" || !noSePierde(t.datos as Pedido)).map((t) => t.id as string);
+  // La reacción a un golpe se decide antes que lo que trajo ese golpe (la concentración).
+  const primero =
+    p.tipo === "reaccion" && (suyas.find((t) => t.estado === "pendiente")?.datos as Pedido)?.tipo;
+  if (primero === "concentracion" || primero === "salvacion")
+    await c.tx`update tirada set estado = 'espera' where personaje_id = ${personajeId} and estado = 'pendiente'`;
   if (p.tipo === "iniciativa")
     await c.tx`update tirada set estado = 'espera' where personaje_id = ${personajeId} and estado = 'pendiente'
       and id <> all(${sobran}::uuid[])`;
@@ -287,6 +353,9 @@ export function textoPedido(p: Pedido): string {
   if (p.tipo === "dado") return `${p.motivo} (${p.dados})`;
   if (p.tipo === "concurso")
     return `${p.nombre} (d20${signo(p.bono)}${p.modo === "normal" ? "" : `, con ${p.modo}`})`;
+  if (p.tipo === "reaccion") return `si usa su reacción contra el golpe de ${p.golpe.de}`;
+  if (p.tipo === "area")
+    return `daño de ${p.con} a ${p.objetivos.map((x) => x.nombre).join(", ") || "todos"} (${p.danio})`;
   if (p.tipo === "concentracion")
     return `concentración en ${p.conjuro} (d20${signo(p.bono)}${p.modo === "normal" ? "" : `, con ${p.modo}`})`;
   return `daño a ${p.objetivo}${p.con ? ` con ${p.con}` : ""} (${p.danio}${p.critico ? ", crítico: dados dobles" : ""})`;
@@ -312,7 +381,7 @@ export function explicarPedido(p: Pedido): { boton: string; explica: string; car
 
 /** Qué dado dibujar: el primero que se tira. */
 const carasDe = (p: Pedido) =>
-  p.tipo === "danio"
+  p.tipo === "danio" || p.tipo === "area"
     ? (parsear(p.danio).grupos[0]?.caras ?? 6)
     : p.tipo === "dado"
       ? (parsear(p.dados).grupos[0]?.caras ?? 6)
@@ -332,6 +401,24 @@ function enCriollo(p: Pedido): { boton: string; explica: string } {
         (p.sinDoblar ? ` Sumás ${p.sinDoblar} por tu crítico brutal.` : ""),
     };
   }
+  if (p.tipo === "area") {
+    const [min, max] = rangoDeDados(p.danio);
+    const pasan = p.objetivos.filter((x) => x.pasa).map((x) => x.nombre);
+    return {
+      boton: `Tirar el daño de ${p.con}`,
+      explica:
+        `${dadosEnPalabras(p.danio)}: entre ${min} y ${max} de daño ${p.tipoDanio}, para todos los que alcanza` +
+        ` (${[...p.objetivos.map((x) => x.nombre), ...p.aliados].join(", ")}).` +
+        (pasan.length
+          ? ` ${pasan.join(", ")} ${pasan.length > 1 ? "aguantaron" : "aguantó"}: ${p.siPasa === "mitad" ? "la mitad" : "nada"}.`
+          : ""),
+    };
+  }
+  if (p.tipo === "reaccion")
+    return {
+      boton: "Dejarlo pasar",
+      explica: `${p.golpe.de} te pegó: ${p.golpe.danio} de daño ${p.golpe.tipo}${p.golpe.cayo ? ", y te deja en el piso" : ""}. Podés usar tu reacción${p.pasada ? "" : " (una por ronda)"} para cambiarlo.`,
+    };
   if (p.tipo === "dado")
     return {
       boton: `Tirar ${p.motivo}`,
@@ -367,7 +454,7 @@ function enCriollo(p: Pedido): { boton: string; explica: string } {
   if (p.tipo === "salvacion")
     return {
       boton: `Tirar ${p.nombre}`,
-      explica: `Para esquivar o aguantar: ${p.contra}. ${dado} Si te sale, recibís la mitad del daño.`,
+      explica: `Para esquivar o aguantar: ${p.contra}. ${dado} Si te sale, ${p.danio === "0" ? "no te pasa nada" : p.siPasa === "nada" ? "no recibís daño" : "recibís la mitad del daño"}.`,
     };
   if (p.tipo === "concentracion")
     return {
@@ -388,6 +475,10 @@ export interface Extra {
   id: string;
   texto: string;
   dados: string;
+  /** El rasgo con usos que gasta. */
+  recurso?: string;
+  /** Lo que cambia fijo al ataque y a su daño. */
+  ajuste?: { bono: number; danio: number };
 }
 
 export type { Efectos } from "@/modulos/reglas";
@@ -398,6 +489,7 @@ export const quienDe = (p: Record<string, unknown>): Quien => ({
   subclase: (p.subclase as string | null) ?? null,
   nivel: p.nivel as number,
   otras_clases: p.otras_clases as OtraClase[],
+  rasgos: (p.rasgos as string[] | null) ?? [],
   atributos: Object.fromEntries(ATRIBUTOS.map((a) => [a, p[a]])) as Record<Atributo, number>,
 });
 
@@ -411,11 +503,11 @@ export async function guardarEfectos(c: Contexto, id: string, e: Efectos) {
 export const condicionesDePj = (p: Record<string, unknown>) =>
   condicionesEfectivas(p.condiciones as string[], vidaDe(p as never));
 
-export { modoPorRasgos };
+export { modoDeSigilo, modoPorRasgos };
 
-/** Sigilo con una armadura que hace ruido: desventaja. */
-export const modoDeSigilo = (p: Record<string, unknown>): Modo =>
-  !efectosDe(p).forma && armaduraRuidosa(p as never, p.puesto as Puesto) ? "desventaja" : "normal";
+/** Conjurador de guerra: ventaja para no perder la concentración. */
+export const modoDeConcentracion = (p: Record<string, unknown>): Modo =>
+  tieneDote(p as never, "Conjurador de guerra") ? "ventaja" : "normal";
 
 /** Paralizado, petrificado, aturdido o inconsciente: falla sola esa salvación. Devuelve por qué, o null. */
 export function fallaSola(p: Record<string, unknown>, atributo: Atributo): string | null {
@@ -426,13 +518,28 @@ export function fallaSola(p: Record<string, unknown>, atributo: Atributo): strin
 
 /** Lo que el jugador puede sumar a una tirada pendiente: los del daño y el dado de inspiración bárdica. */
 export function extrasDeTirada(p: Record<string, unknown>, pedido: Pedido): Extra[] {
-  const d = efectosDe(p).inspiracion_bardica;
+  const { inspiracion_bardica: d, inspiracion_valor } = efectosDe(p);
+  const conD20 = "modo" in pedido;
+  // La del Colegio del Valor sirve también para el daño.
   const bardica =
-    d &&
-    ["prueba", "ataque", "salvacion", "concentracion", "concurso", ...IMPRESCINDIBLES].includes(pedido.tipo)
+    d && (conD20 || (inspiracion_valor && pedido.tipo === "danio"))
       ? [{ id: "inspiracion_bardica", texto: `Inspiración bárdica (+1d${d})`, dados: `1d${d}` }]
       : [];
-  return [...(pedido.tipo === "danio" ? (pedido.extras ?? []) : []), ...bardica];
+  const suerte = conD20 && recursosDe(quienDe(p), (p.recursos ?? {}) as Record<string, number>).suerte;
+  return [
+    ...(pedido.tipo === "reaccion" ? pedido.opciones : "extras" in pedido ? (pedido.extras ?? []) : []),
+    ...bardica,
+    ...(suerte && suerte.usados < suerte.max!
+      ? [
+          {
+            id: "suerte",
+            texto: `Punto de suerte: un d20 más y vale el mejor (te quedan ${suerte.max! - suerte.usados})`,
+            dados: "0",
+            recurso: "suerte",
+          },
+        ]
+      : []),
+  ];
 }
 
 const RESISTE_EN_FURIA: TipoDanio[] = ["contundente", "perforante", "cortante"];
@@ -453,16 +560,23 @@ export async function daniarPersonaje(
 ) {
   const ef = { ...efectosDe(p) };
   // Petrificado resiste todo; la furia, el daño físico; y lo de su raza. Aunque se junten, es una sola mitad.
-  const recibe = esTipoDanio(tipo)
+  let recibe = esTipoDanio(tipo)
     ? ajustarDanio(danio, tipo, {
         condiciones: condicionesDePj(p),
         resistencias: [
           ...resiste,
           ...(ef.furia ? RESISTE_EN_FURIA : []),
+          ...resistenciasDeSubclase(p as never, !!ef.furia),
           ...resistenciasDeRaza({ raza: (p.raza as string) ?? "", rasgos: p.rasgos as string[] | null }),
         ],
       })
     : danio;
+  // Guardián arcano (Abjuración): la barrera recibe el daño primero.
+  if (ef.guardian && ef.guardian.pv > 0 && recibe > 0) {
+    const frena = Math.min(ef.guardian.pv, recibe);
+    ef.guardian = { ...ef.guardian, pv: ef.guardian.pv - frena };
+    recibe -= frena;
+  }
   let resto = recibe;
   let volvio: string | null = null;
   if (ef.forma && resto > 0) {
@@ -488,6 +602,17 @@ export async function daniarPersonaje(
     await c.tx`insert into evento (campania_id, tipo, actor, datos) values (${c.campaniaId}, 'rasgo',
       ${p.id as string}, ${c.tx.json({ texto: `${p.nombre} se niega a caer: queda con 1 PV (Resistencia implacable)` })})`;
   }
+  // Centinela imperecedero (paladín de los Ancestros 15): lo mismo, una vez por descanso largo.
+  const centinela = recursosDe(
+    quienDe(p),
+    (p.recursos ?? {}) as Record<string, number>,
+  ).centinela_imperecedero;
+  if (antes.estado === "consciente" && v.estado === "inconsciente" && centinela && !centinela.usados) {
+    v = { ...v, pv: 1, estado: "consciente" };
+    await c.tx`update personaje set recursos = recursos || '{"centinela_imperecedero": 1}' where id = ${p.id as string}`;
+    await c.tx`insert into evento (campania_id, tipo, actor, datos) values (${c.campaniaId}, 'rasgo',
+      ${p.id as string}, ${c.tx.json({ texto: `${p.nombre} no cae: queda con 1 PV (Centinela imperecedero)` })})`;
+  }
   let condiciones = p.condiciones as string[];
   // Al que un conjuro durmió, un golpe lo despierta. El que cae a 0 PV queda tirado en el piso.
   if (recibe > 0) condiciones = condiciones.filter((x) => x !== "inconsciente");
@@ -498,6 +623,8 @@ export async function daniarPersonaje(
   if (resto > 0) await guardarVida(c, p.id as string, v);
   if (v.estado !== "consciente") {
     delete ef.furia;
+    if (p.concentracion && ef.conjuros)
+      ef.conjuros = ef.conjuros.filter((x) => !(x.concentracion && x.de === p.id));
     if (ef.montura) ef.montura = { ...ef.montura, montado: false };
   }
   if (JSON.stringify(ef) !== JSON.stringify(efectosDe(p))) await guardarEfectos(c, p.id as string, ef);
@@ -537,13 +664,19 @@ export async function revisarConcentracion(c: Contexto, p: Record<string, unknow
       ${p.id as string}, ${c.tx.json({ texto: `${p.nombre} cae y pierde la concentración en ${conjuro}` })})`;
     return;
   }
+  // Conjuración concentrada (Conjuración 10): el daño no le corta una conjuración.
+  if (
+    tieneSubclase(p as never, "mago", "Escuela de Conjuración", 10) &&
+    buscarConjuro(conjuro)?.escuela === "conjuración"
+  )
+    return;
   const { bono } = await bonoDe(c, p, { tipo: "salvacion", atributo: "con" });
   await pedirTirada(c, p.id as string, {
     tipo: "concentracion",
     conjuro,
     bono,
     cd: Math.max(10, Math.floor(danio / 2)),
-    modo: modoPorRasgos(p, "con", "normal", true),
+    modo: modoPorRasgos(p, "con", modoDeConcentracion(p), true),
   });
 }
 

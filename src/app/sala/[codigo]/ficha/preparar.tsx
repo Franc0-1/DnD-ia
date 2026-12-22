@@ -7,7 +7,7 @@ import { NOMBRE_CLASE } from "@/modulos/reglas";
 import { prepararAccion } from "./acciones";
 import { comoOpciones, Elegir } from "./elegir";
 
-/** Clérigo, druida y paladín eligen cada día qué conjuros de su lista tienen listos. */
+/** Clérigo, druida y paladín eligen cada día qué conjuros de su lista tienen listos; el mago, de su libro. */
 export function PrepararConjuros({
   prepara: p,
   varias,
@@ -20,10 +20,10 @@ export function PrepararConjuros({
 }) {
   const router = useRouter();
   const enLista = p.preparados.filter((n) => p.opciones.some((o) => o.nombre === n));
-  const [elegidos, setElegidos] = useState(enLista.slice(0, p.cuantos));
+  const [elegidos, setElegidos] = useState(p.sinElegir ? [] : enLista.slice(0, p.cuantos));
   const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
   const [guardando, startTransition] = useTransition();
-  const cambio = elegidos.join("|") !== enLista.join("|");
+  const cambio = p.sinElegir || elegidos.join("|") !== enLista.join("|");
 
   function guardar() {
     startTransition(async () => {
@@ -43,12 +43,18 @@ export function PrepararConjuros({
   return (
     <details className="rounded-xl border border-linea bg-papel p-4">
       <summary className="min-h-11 cursor-pointer content-center font-titulo text-xl font-bold">
-        Conjuros preparados{varias && ` de ${NOMBRE_CLASE[p.clase]}`} ({enLista.length} de {p.cuantos})
+        Conjuros preparados{varias && ` de ${NOMBRE_CLASE[p.clase]}`} (
+        {p.sinElegir ? `elegí ${p.cuantos}` : `${enLista.length} de ${p.cuantos}`})
       </summary>
       <div className="mt-2 flex flex-col gap-3">
+        {p.sinElegir && (
+          <p className="text-sm">
+            Todavía no elegiste: hasta que lo hagas, podés lanzar todos los de tu libro.
+          </p>
+        )}
         <Elegir
           titulo="Elegí los que tenés listos hoy"
-          ayuda={`Cada día, después de descansar, elegís hasta ${p.cuantos} de toda tu lista (nivel 1 a ${p.nivelMaximo}). Los trucos no cuentan. En pleno combate no se cambian.`}
+          ayuda={`Cada día, después de descansar, elegís hasta ${p.cuantos} ${p.clase === "mago" ? "de los de tu libro" : `de toda tu lista (nivel 1 a ${p.nivelMaximo})`}. Los trucos ${p.clase === "mago" ? "y los que ya tenés siempre listos no cuentan" : "y los de tu subclase no cuentan"}. En pleno combate no se cambian.`}
           opciones={comoOpciones(p.opciones)}
           cuantos={p.cuantos}
           elegidos={elegidos}

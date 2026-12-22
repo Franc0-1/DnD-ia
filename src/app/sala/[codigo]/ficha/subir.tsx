@@ -10,7 +10,6 @@ import {
   NOMBRE_ATRIBUTO,
   NOMBRE_CLASE,
   OTRAS_DOTES,
-  OTRAS_SUBCLASES,
   pvPorNivel,
   type Atributo,
   type Clase,
@@ -44,8 +43,7 @@ export function SubirNivel({
   const [segundo, setSegundo] = useState<Atributo | "">("");
   const [dote, setDote] = useState<"srd" | "propia">("srd");
   const [otraDote, setOtraDote] = useState("");
-  const [subclase, setSubclase] = useState<"srd" | "propia">("srd");
-  const [otraSubclase, setOtraSubclase] = useState("");
+  const [subclase, setSubclase] = useState(""); // vacía: la recomendada
   const [trucos, setTrucos] = useState<string[]>([]);
   const [conjuros, setConjuros] = useState<string[]>([]);
   const [arcano, setArcano] = useState<string[]>([]);
@@ -59,17 +57,14 @@ export function SubirNivel({
   const valor = (a: Atributo) => h.ficha.atributos[a];
   const elegibles = (suma: number) => ATRIBUTOS.filter((a) => valor(a) + suma <= 20);
   const puedeApresador = valor(DOTE_SRD.requisito.atributo) >= DOTE_SRD.requisito.minimo;
-  // Las de la subclase del SRD solo si la elige ahora.
-  const pendientes = s
-    ? [...s.elecciones, ...(s.subclaseSrd && subclase === "srd" ? s.subclaseSrd.elecciones : [])]
-    : [];
+  const laSubclase = s?.subclases?.find((x) => x.nombre === subclase) ?? s?.subclases?.[0];
+  const pendientes = s ? [...s.elecciones, ...(laSubclase?.elecciones ?? [])] : [];
 
   /** Lo elegido era para otra clase u otro nivel. */
   function limpiar() {
     setPrimero("");
     setSegundo("");
-    setSubclase("srd");
-    setOtraSubclase("");
+    setSubclase("");
     setTrucos([]);
     setConjuros([]);
     setArcano([]);
@@ -99,7 +94,7 @@ export function SubirNivel({
         clase: s.clase,
         pv,
         mejora,
-        subclase: s.subclaseSrd ? (subclase === "srd" ? s.subclaseSrd.nombre : otraSubclase) : undefined,
+        subclase: laSubclase?.nombre,
         trucos,
         conjuros,
         arcano: arcano[0],
@@ -228,46 +223,27 @@ export function SubirNivel({
             </label>
           </fieldset>
 
-          {s.subclaseSrd && (
+          {s.subclases && (
             <fieldset className="flex flex-col gap-2">
               <legend className={legend}>Tu subclase</legend>
               <p className="text-sm text-tinta-suave">
                 Es el camino que sigue tu {NOMBRE_CLASE[s.clase]} desde ahora: le da rasgos propios en algunos
                 niveles.
               </p>
-              <label className={opcion}>
-                <input
-                  type="radio"
-                  name="subclase"
-                  checked={subclase === "srd"}
-                  onChange={() => setSubclase("srd")}
-                />
-                <span>
-                  <b>{s.subclaseSrd.nombre}</b> (la recomendada): {s.subclaseSrd.rasgos.join(" · ")}
-                </span>
-              </label>
-              <label className={opcion}>
-                <input
-                  type="radio"
-                  name="subclase"
-                  checked={subclase === "propia"}
-                  onChange={() => setSubclase("propia")}
-                />
-                Otra del Manual del Jugador
-              </label>
-              {subclase === "propia" && (
-                <select
-                  aria-label="Tu subclase"
-                  value={otraSubclase}
-                  onChange={(e) => setOtraSubclase(e.target.value)}
-                  className={campo}
-                >
-                  <option value="">Elegí una subclase</option>
-                  {OTRAS_SUBCLASES[s.clase].map((x) => (
-                    <option key={x}>{x}</option>
-                  ))}
-                </select>
-              )}
+              {s.subclases.map((x, i) => (
+                <label key={x.nombre} className={opcion}>
+                  <input
+                    type="radio"
+                    name="subclase"
+                    checked={x === laSubclase}
+                    onChange={() => setSubclase(x.nombre)}
+                  />
+                  <span>
+                    <b>{x.nombre}</b>
+                    {i === 0 && " (la recomendada)"}: {x.rasgos.join(" · ")}
+                  </span>
+                </label>
+              ))}
             </fieldset>
           )}
 
@@ -335,6 +311,12 @@ export function SubirNivel({
                         <option key={x}>{x}</option>
                       ))}
                     </select>
+                  )}
+                  {(dote === "propia" || !puedeApresador) && OTRAS_DOTES[otraDote] && (
+                    <p className="text-sm text-tinta-suave">
+                      Qué hace: {OTRAS_DOTES[otraDote].texto}. Si hay algo para elegir, te lo pide la ficha
+                      después de subir.
+                    </p>
                   )}
                 </div>
               ) : (

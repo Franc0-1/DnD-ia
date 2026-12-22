@@ -162,6 +162,10 @@ export function carga(fuerza: number, libras: number) {
 export const velocidadConCarga = (velocidad: number, maxima: number | null) =>
   maxima === null ? velocidad : Math.min(velocidad, maxima);
 
+/** La Fuerza con la que carga: con el Aspecto del Oso, el doble. */
+export const fuerzaParaCargar = (fuerza: number, p: { rasgos?: readonly string[] | null }) =>
+  fuerza * (p.rasgos?.includes("Aspecto: Oso") ? 2 : 1);
+
 /**
  * Lo que carga un personaje: las líneas de su equipo, lo que recibió jugando (nombre y cantidad) y sus monedas.
  * `sinPeso`: lo que no se sabe cuánto pesa (no suma).

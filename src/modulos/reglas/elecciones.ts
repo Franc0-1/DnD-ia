@@ -1,8 +1,11 @@
 import { ErrorReglas } from "./azar";
+import { ARMAS } from "./armas";
 import type { Clase } from "./clases";
 import { CLASES_INICIALES } from "./creacion";
-import { HABILIDADES, type Habilidad } from "./ficha";
-import { NOMBRE_HABILIDAD } from "./textos";
+import { DE_ARTESANO } from "./equipo-inicial";
+import { ATRIBUTOS, HABILIDADES, type Atributo, type Habilidad } from "./ficha";
+import type { Eleccion, Subclase } from "./subclases";
+import { NOMBRE_ATRIBUTO, NOMBRE_CLASE, NOMBRE_HABILIDAD } from "./textos";
 
 /**
  * Las elecciones que traen algunos rasgos al subir de nivel (SRD 5.1, con resúmenes propios): estilos de combate,
@@ -25,7 +28,11 @@ type Tipo =
   /** Pericia: entre las habilidades en las que ya es competente. */
   | { tipo: "pericia" }
   /** Competencia nueva: entre las que todavía no tiene (`de`: de esa lista; si no, de cualquiera). */
-  | { tipo: "habilidad"; de?: Habilidad[] | null };
+  | { tipo: "habilidad"; de?: Habilidad[] | null }
+  /** Competencia y pericia a la vez. */
+  | { tipo: "experto"; de: Habilidad[] }
+  /** Conjuros del catálogo (los filtra `faltantesDe`, que lo conoce). `prefijo`: cómo queda anotado cuáles fueron. */
+  | { tipo: "truco" | "conjuro"; prefijo?: string };
 
 const ESTILOS: Record<string, Opcion> = {
   arqueria: { nombre: "Arquería", texto: "+2 a los ataques a distancia" },
@@ -51,8 +58,38 @@ const habilidadAlSumar = (clase: Clase) => ({
   de: CLASES_INICIALES[clase].habilidades,
 });
 
+/** Opciones que son solo un nombre. */
+const nombres = (lista: readonly string[]): Opcion[] => lista.map((nombre) => ({ nombre, texto: "" }));
+
 const TERRENOS = ["Ártico", "Costa", "Desierto", "Bosque", "Pradera", "Montaña", "Pantano", "Infraoscuridad"];
 const PACTO = "Don del pacto";
+const DRAGONES: Opcion[] = [
+  ["Negro", "ácido"],
+  ["Azul", "relámpago"],
+  ["Latón", "fuego"],
+  ["Bronce", "relámpago"],
+  ["Cobre", "ácido"],
+  ["Oro", "fuego"],
+  ["Verde", "veneno"],
+  ["Rojo", "fuego"],
+  ["Plata", "frío"],
+  ["Blanco", "frío"],
+].map(([nombre, danio]) => ({ nombre: nombre!, texto: `daño de ${danio}` }));
+const IDIOMAS = nombres([
+  ...["Enano", "Élfico", "Gigante", "Gnomo", "Goblin", "Mediano", "Orco"],
+  ...[
+    "Abisal",
+    "Celestial",
+    "Dracónico",
+    "Habla profunda",
+    "Infernal",
+    "Infracomún",
+    "Primordial",
+    "Silvano",
+  ],
+]);
+
+const CLASES_CON_LISTA: Clase[] = ["bardo", "brujo", "clerigo", "druida", "hechicero", "mago"];
 
 export const CATALOGO_ELECCIONES: Record<string, { titulo: string; ayuda: string } & Tipo> = {
   estilo_guerrero: {
@@ -225,18 +262,7 @@ export const CATALOGO_ELECCIONES: Record<string, { titulo: string; ayuda: string
     ayuda: "El dragón de tu linaje: define el tipo de daño de tus poderes.",
     tipo: "rasgo",
     prefijo: "Ancestro dracónico",
-    opciones: [
-      ["Negro", "ácido"],
-      ["Azul", "relámpago"],
-      ["Latón", "fuego"],
-      ["Bronce", "relámpago"],
-      ["Cobre", "ácido"],
-      ["Oro", "fuego"],
-      ["Verde", "veneno"],
-      ["Rojo", "fuego"],
-      ["Plata", "frío"],
-      ["Blanco", "frío"],
-    ].map(([nombre, danio]) => ({ nombre: nombre!, texto: `daño de ${danio}` })),
+    opciones: DRAGONES,
   },
   presa: {
     titulo: "Presa del cazador",
@@ -284,9 +310,324 @@ export const CATALOGO_ELECCIONES: Record<string, { titulo: string; ayuda: string
       { nombre: "Esquiva asombrosa", texto: "con tu reacción, un golpe te hace la mitad" },
     ],
   },
+  habilidades_semielfo: {
+    titulo: "Versátil con habilidades",
+    ayuda: "Por ser semielfo sabés dos habilidades más, las que quieras.",
+    tipo: "habilidad",
+  },
+  habilidades_habilidoso: {
+    titulo: "Habilidoso",
+    ayuda: "Tres habilidades nuevas, por tu dote.",
+    tipo: "habilidad",
+  },
+  linaje: {
+    titulo: "Linaje dracónico",
+    ayuda: "El dragón del que descendés: define tu aliento y el daño que resistís.",
+    tipo: "rasgo",
+    prefijo: "Linaje dracónico",
+    opciones: DRAGONES,
+  },
+  truco_elfo: {
+    titulo: "Truco de elfo",
+    ayuda: "Por ser alto elfo sabés un truco de mago.",
+    tipo: "truco",
+    prefijo: "Truco de elfo",
+  },
+  bendicion_conocimiento: {
+    titulo: "Bendiciones del conocimiento",
+    ayuda: "En estas habilidades pasás a ser competente, y tu bono cuenta doble.",
+    tipo: "experto",
+    de: ["arcanos", "historia", "naturaleza", "religion"],
+  },
+  idioma_conocimiento: {
+    titulo: "Idiomas de tu dominio",
+    ayuda: "Dos idiomas que tu dios te enseñó.",
+    tipo: "rasgo",
+    prefijo: "Idioma",
+    opciones: IDIOMAS,
+  },
+  idioma_linguista: {
+    titulo: "Lingüista",
+    ayuda: "Tres idiomas que estudiaste.",
+    tipo: "rasgo",
+    prefijo: "Idioma",
+    opciones: IDIOMAS,
+  },
+  acolito_habilidad: {
+    titulo: "Acólito de la naturaleza",
+    ayuda: "Una habilidad de quien vive cerca de lo salvaje.",
+    tipo: "habilidad",
+    de: ["trato_animales", "naturaleza", "supervivencia"],
+  },
+  acolito_truco: {
+    titulo: "Truco de acólito",
+    ayuda: "Un truco de druida, por tu dominio.",
+    tipo: "truco",
+    prefijo: "Truco de acólito",
+  },
+  truco_tierra: {
+    titulo: "Truco del círculo",
+    ayuda: "Un truco de druida más, por tu círculo.",
+    tipo: "truco",
+    prefijo: "Truco del círculo",
+  },
+  truco_ilusion: {
+    titulo: "Truco de ilusionista",
+    ayuda: "Ya sabías Ilusión menor: elegí otro truco de mago.",
+    tipo: "truco",
+    prefijo: "Truco de ilusionista",
+  },
+  trucos_arcano: {
+    titulo: "Trucos de mago",
+    ayuda: "Los trucos que aprendés por tu subclase.",
+    tipo: "truco",
+    prefijo: "Trucos arcanos",
+  },
+  trucos_tomo: {
+    titulo: "Trucos del tomo",
+    ayuda: "Tres trucos de cualquier clase, escritos en el libro de tu patrón.",
+    tipo: "truco",
+    prefijo: "Trucos del tomo",
+  },
+  conjuros_arcanos: {
+    titulo: "Conjuros de tu subclase",
+    ayuda: "Conjuros de mago de las dos escuelas de tu subclase.",
+    tipo: "conjuro",
+  },
+  conjuros_arcanos_libres: {
+    titulo: "Conjuros de mago de cualquier escuela",
+    ayuda: "En algunos niveles podés elegir de toda la lista del mago.",
+    tipo: "conjuro",
+  },
+  secretos_saber: {
+    titulo: "Secretos mágicos adicionales",
+    ayuda: "Dos conjuros de cualquier clase, por tu colegio.",
+    tipo: "conjuro",
+    prefijo: "Secretos elegidos",
+  },
+  totem: {
+    titulo: "Espíritu tótem",
+    ayuda: "El animal que te protege en furia.",
+    tipo: "rasgo",
+    prefijo: "Tótem",
+    opciones: [
+      { nombre: "Oso", texto: "en furia resistís todo el daño menos el psíquico" },
+      {
+        nombre: "Águila",
+        texto: "en furia, te atacan de oportunidad con desventaja y corrés con la adicional",
+      },
+      { nombre: "Lobo", texto: "en furia, tus aliados atacan con ventaja a los que tenés a 5 pies" },
+    ],
+  },
+  aspecto: {
+    titulo: "Aspecto de la bestia",
+    ayuda: "Un don de animal que tenés siempre. Puede ser otro que el de tu tótem.",
+    tipo: "rasgo",
+    prefijo: "Aspecto",
+    opciones: [
+      { nombre: "Oso", texto: "cargás el doble y tenés ventaja para empujar, levantar o romper" },
+      { nombre: "Águila", texto: "ves a una milla con detalle, y la poca luz no te molesta" },
+      { nombre: "Lobo", texto: "rastreás viajando rápido y te movés en silencio a paso normal" },
+    ],
+  },
+  sintonia: {
+    titulo: "Sintonía totémica",
+    ayuda: "El poder mayor de tu animal en furia.",
+    tipo: "rasgo",
+    prefijo: "Sintonía",
+    opciones: [
+      { nombre: "Oso", texto: "en furia, los enemigos a 5 pies atacan con desventaja a los demás" },
+      { nombre: "Águila", texto: "en furia volás a tu velocidad, por ratos" },
+      { nombre: "Lobo", texto: "en furia, al pegar tumbás con la adicional a uno Grande o menor" },
+    ],
+  },
+  maniobra: {
+    titulo: "Maniobras",
+    ayuda: "Trucos de pelea: cada uno gasta un dado de superioridad.",
+    tipo: "rasgo",
+    prefijo: "Maniobra",
+    opciones: [
+      { nombre: "Alentar", texto: "adicional: un aliado gana PV temporales (el dado + tu Carisma)" },
+      { nombre: "Ataque amenazante", texto: "+dado al daño; si falla Sabiduría, queda asustado" },
+      { nombre: "Ataque de arremetida", texto: "5 pies más de alcance y +dado al daño" },
+      { nombre: "Ataque de barrido", texto: "otro enemigo al lado recibe el dado de daño" },
+      { nombre: "Ataque de derribo", texto: "+dado al daño; si falla Fuerza, cae" },
+      { nombre: "Ataque de desarme", texto: "+dado al daño; si falla Fuerza, suelta lo que tiene" },
+      { nombre: "Ataque de empujón", texto: "+dado al daño; si falla Fuerza, lo empujás 15 pies" },
+      { nombre: "Ataque de precisión", texto: "sumás el dado a la tirada de ataque" },
+      {
+        nombre: "Ataque de provocación",
+        texto: "+dado al daño; si falla Sabiduría, ataca a los demás con desventaja",
+      },
+      { nombre: "Ataque en finta", texto: "adicional: ventaja en tu próximo ataque, y +dado al daño" },
+      { nombre: "Ataque táctico", texto: "+dado al daño; un aliado se mueve con su reacción" },
+      { nombre: "Contraataque", texto: "reacción: si te fallan de cerca, atacás con +dado al daño" },
+      { nombre: "Golpe de distracción", texto: "+dado al daño; el próximo que lo ataque tiene ventaja" },
+      { nombre: "Juego de piernas evasivo", texto: "sumás el dado a tu CA mientras te movés" },
+      { nombre: "Ordenar ataque", texto: "dejás un ataque: un aliado ataca con su reacción y +dado" },
+      { nombre: "Parada", texto: "reacción: el daño de cerca baja el dado + tu Destreza" },
+    ],
+  },
+  herramienta_guerra: {
+    titulo: "Estudiante de guerra",
+    ayuda: "Unas herramientas de artesano que aprendés a usar.",
+    tipo: "rasgo",
+    prefijo: "Herramientas",
+    opciones: nombres(DE_ARTESANO),
+  },
+  disciplina: {
+    titulo: "Disciplina elemental",
+    ayuda: "Un poder de los elementos: cada uno gasta puntos de ki. Algunos piden un nivel.",
+    tipo: "rasgo",
+    prefijo: "Disciplina",
+    opciones: [
+      { nombre: "Barrido de cenizas", texto: "2 de ki: Manos ardientes" },
+      {
+        nombre: "Fauces de la serpiente de fuego",
+        texto: "1 de ki: tus golpes llegan 10 pies más y son de fuego",
+      },
+      { nombre: "Forma del río que fluye", texto: "1 de ki: movés y congelás el agua" },
+      { nombre: "Ímpetu del vendaval", texto: "2 de ki: Ráfaga de viento" },
+      { nombre: "Látigo de agua", texto: "2 de ki: 3d10 y lo tumbás o lo atraés 25 pies (Destreza)" },
+      { nombre: "Puño del aire indómito", texto: "2 de ki: 3d10, lo empujás 20 pies y cae (Fuerza)" },
+      { nombre: "Puño de los cuatro truenos", texto: "2 de ki: Onda atronadora" },
+      { nombre: "Gong de la cumbre", texto: "5 de ki: Estallar", nivel: 6 },
+      { nombre: "Presa del viento del norte", texto: "3 de ki: Inmovilizar persona", nivel: 6 },
+      { nombre: "Cabalgar el viento", texto: "4 de ki: Volar, sobre vos", nivel: 11 },
+      { nombre: "Llamas del fénix", texto: "4 de ki: Bola de fuego", nivel: 11 },
+      { nombre: "Postura de niebla", texto: "4 de ki: Forma gaseosa, sobre vos", nivel: 11 },
+      { nombre: "Aliento del invierno", texto: "6 de ki: Cono de frío", nivel: 17 },
+      { nombre: "Defensa de la montaña eterna", texto: "5 de ki: Piel pétrea", nivel: 11 },
+      { nombre: "Ola de la tierra rodante", texto: "6 de ki: Muro de piedra", nivel: 17 },
+      { nombre: "Río del fuego hambriento", texto: "5 de ki: Muro de fuego", nivel: 17 },
+    ],
+  },
+  piedra: {
+    titulo: "Piedra del transmutador",
+    ayuda: "El beneficio de tu piedra. Lo podés cambiar con el DM cuando lances una transmutación.",
+    tipo: "rasgo",
+    prefijo: "Piedra",
+    opciones: [
+      { nombre: "Visión en la oscuridad", texto: "60 pies" },
+      { nombre: "Velocidad", texto: "+10 pies" },
+      { nombre: "Constitución", texto: "competencia en salvaciones de Constitución" },
+      ...["ácido", "frío", "fuego", "relámpago", "trueno"].map((d) => ({
+        nombre: `Resistencia al ${d}`,
+        texto: "te hace la mitad",
+      })),
+    ],
+  },
+  elemento: {
+    titulo: "Adepto elemental",
+    ayuda: "Tus conjuros de este daño ignoran la resistencia, y cada 1 en los dados cuenta como 2.",
+    tipo: "rasgo",
+    prefijo: "Elemento",
+    opciones: nombres(["Ácido", "Frío", "Fuego", "Relámpago", "Trueno"]),
+  },
+  armas_experto: {
+    titulo: "Experto en armas",
+    ayuda: "Cuatro armas que aprendés a usar.",
+    tipo: "rasgo",
+    prefijo: "Arma que dominás",
+    opciones: nombres(ARMAS.map((a) => a.nombre)),
+  },
+  iniciado: {
+    titulo: "Iniciado en la magia",
+    ayuda: "La clase de la que aprendés dos trucos y un conjuro. Después elegís cuáles.",
+    tipo: "rasgo",
+    prefijo: "Iniciado en la magia",
+    opciones: nombres(CLASES_CON_LISTA.map((c) => NOMBRE_CLASE[c])),
+  },
+  iniciado_trucos: {
+    titulo: "Trucos de iniciado",
+    ayuda: "Dos trucos de la clase que elegiste.",
+    tipo: "truco",
+    prefijo: "Trucos de iniciado",
+  },
+  iniciado_conjuro: {
+    titulo: "Conjuro de iniciado",
+    ayuda: "Un conjuro de nivel 1 que lanzás una vez por descanso largo sin gastar espacio.",
+    tipo: "conjuro",
+    prefijo: "Conjuro de iniciado",
+  },
+  ritualista: {
+    titulo: "Ritualista",
+    ayuda: "La clase de tu libro de rituales. Después elegís cuáles.",
+    tipo: "rasgo",
+    prefijo: "Ritualista",
+    opciones: nombres(CLASES_CON_LISTA.map((c) => NOMBRE_CLASE[c])),
+  },
+  ritualista_conjuros: {
+    titulo: "Rituales de tu libro",
+    ayuda:
+      "Dos conjuros de nivel 1 que lanzás solo como rituales (tardan 10 minutos más, sin gastar espacio).",
+    tipo: "conjuro",
+    prefijo: "Rituales del libro",
+  },
+  truco_francotirador: {
+    titulo: "Truco de francotirador",
+    ayuda: "Un truco que pega con una tirada de ataque.",
+    tipo: "truco",
+    prefijo: "Truco de francotirador",
+  },
 };
 
-type PorNivel = Record<number, [id: string, cuantos: number][]>;
+/** Cómo empieza cada rasgo que anota qué conjuros se eligieron por él. */
+export const PREFIJOS_DE_CONJUROS = Object.values(CATALOGO_ELECCIONES).flatMap((c) =>
+  (c.tipo === "truco" || c.tipo === "conjuro") && c.prefijo ? [c.prefijo] : [],
+);
+
+/** Lo que se elige con cada dote, además del +1 a un atributo. */
+export const ELECCIONES_DE_DOTE: Record<string, Eleccion[]> = {
+  "Adepto elemental": [["elemento", 1]],
+  "Adepto marcial": [["maniobra", 2]],
+  "Experto en armas": [["armas_experto", 4]],
+  "Francotirador de conjuros": [["truco_francotirador", 1]],
+  Habilidoso: [["habilidades_habilidoso", 3]],
+  "Iniciado en la magia": [["iniciado", 1]],
+  Lingüista: [["idioma_linguista", 3]],
+  Ritualista: [["ritualista", 1]],
+};
+/** Las dotes que suben 1 un atributo, y cuál se puede elegir. */
+export const ATRIBUTO_DE_DOTE: Record<string, readonly Atributo[]> = {
+  Actor: ["car"],
+  "Alborotador de taberna": ["fue", "con"],
+  Atleta: ["fue", "des"],
+  Duro: ["con"],
+  "Experto en armadura pesada": ["fue"],
+  "Experto en armas": ["fue", "des"],
+  "Fuertemente acorazado": ["fue"],
+  "Ligeramente acorazado": ["fue", "des"],
+  Lingüista: ["intel"],
+  "Mente aguda": ["intel"],
+  "Moderadamente acorazado": ["fue", "des"],
+  Observador: ["intel", "sab"],
+  Resistente: ATRIBUTOS,
+};
+
+/** El +1 que trae una dote. Resistente, además, da la competencia en esa salvación. */
+export const mejoraDeDote = (dote: string, atributos: Record<Atributo, number>): Pendiente => {
+  const opciones = ATRIBUTO_DE_DOTE[dote]!.filter((a) => atributos[a] < 20).map((a) => ({
+    valor: a as string,
+    nombre: NOMBRE_ATRIBUTO[a],
+    texto: `pasa de ${atributos[a]} a ${atributos[a] + 1}`,
+    ...(dote === "Resistente" && { da: [`salvacion:${a}`] }),
+  }));
+  return {
+    id: `dote:${dote}`,
+    titulo: `${dote}: +1 a un atributo`,
+    ayuda:
+      dote === "Resistente"
+        ? "Sube 1 y pasás a ser competente en sus salvaciones."
+        : "Lo que mejora tu dote.",
+    tipo: "atributo",
+    prefijo: `Mejora de ${dote}`,
+    cuantos: Math.min(1, opciones.length),
+    opciones,
+  };
+};
+
+type PorNivel = Record<number, Eleccion[]>;
 
 /** Qué se elige en cada nivel de cada clase (las del nivel 1 van en la creación). */
 export const ELECCIONES_DE_CLASE: Partial<Record<Clase, PorNivel>> = {
@@ -316,7 +657,7 @@ export const ELECCIONES_DE_CLASE: Partial<Record<Clase, PorNivel>> = {
 };
 
 /** Qué se elige al sumar la clase en su nivel 1 (multiclase). */
-const ELECCIONES_AL_SUMAR: Partial<Record<Clase, [id: string, cuantos: number][]>> = {
+const ELECCIONES_AL_SUMAR: Partial<Record<Clase, Eleccion[]>> = {
   bardo: [["habilidad_bardo", 1]],
   explorador: [
     ["habilidad_explorador", 1],
@@ -330,14 +671,25 @@ const ELECCIONES_AL_SUMAR: Partial<Record<Clase, [id: string, cuantos: number][]
   ],
 };
 
-/** Qué se elige con la subclase del SRD en cada nivel. */
-export const ELECCIONES_DE_SUBCLASE: Partial<Record<Clase, PorNivel>> = {
-  bardo: { 3: [["competencias_saber", 3]] },
-  druida: { 3: [["tierra", 1]] },
-  explorador: { 3: [["presa", 1]], 7: [["tacticas", 1]], 11: [["multiple", 1]], 15: [["superior", 1]] },
-  guerrero: { 10: [["estilo_guerrero", 1]] },
-  hechicero: { 1: [["ancestro", 1]] },
+/** Qué se elige en el nivel 1 de la clase con la que se empieza (el pícaro ya elige sus pericias al crearlo). */
+const ELECCIONES_AL_EMPEZAR: Partial<Record<Clase, Eleccion[]>> = {
+  explorador: [
+    ["enemigo", 1],
+    ["terreno", 1],
+  ],
+  guerrero: [["estilo_guerrero", 1]],
+  picaro: [["pericia", 2]],
 };
+
+/** Todo lo que se eligió, o se debería haber elegido, por una clase hasta ese nivel. */
+export const eleccionesHasta = (clase: Clase, nivel: number, esLaPrimera: boolean): Eleccion[] => [
+  ...((esLaPrimera ? ELECCIONES_AL_EMPEZAR : ELECCIONES_AL_SUMAR)[clase] ?? []),
+  ...hasta(ELECCIONES_DE_CLASE[clase], nivel),
+];
+export const hasta = (x: PorNivel | undefined, nivel: number): Eleccion[] =>
+  Object.entries(x ?? {})
+    .filter(([n]) => Number(n) <= nivel)
+    .flatMap(([, lista]) => lista);
 
 /** Lo que ya tiene el personaje, para no repetir y para los requisitos. */
 export interface EstadoElecciones {
@@ -352,8 +704,13 @@ export interface Pendiente {
   titulo: string;
   ayuda: string;
   cuantos: number;
-  /** `valor` es lo que se manda al elegir; `nombre` y `texto`, lo que se muestra. */
-  opciones: { valor: string; nombre: string; texto: string }[];
+  /** Qué se hace con lo elegido. */
+  tipo: Tipo["tipo"] | "atributo" | "subclase";
+  prefijo?: string;
+  /** De qué clase es (la subclase que falta, o por cuál se sabe un conjuro). */
+  clase?: Clase;
+  /** `valor` es lo que se manda al elegir; `nombre` y `texto`, lo que se muestra; `da`, competencias que suma. */
+  opciones: { valor: string; nombre: string; texto: string; da?: string[] }[];
 }
 
 const habilidades = Object.keys(HABILIDADES) as Habilidad[];
@@ -366,10 +723,15 @@ function opcionesDe(id: string, nivel: number, e: EstadoElecciones): Pendiente["
     return habilidades
       .filter((h) => e.competencias.includes(`habilidad:${h}`) && !e.competencias.includes(`pericia:${h}`))
       .map((h) => ({ valor: h, nombre: NOMBRE_HABILIDAD[h], texto: "" }));
-  if (c.tipo === "habilidad")
+  if (c.tipo === "habilidad" || c.tipo === "experto")
     return habilidades
-      .filter((h) => !e.competencias.includes(`habilidad:${h}`) && (!c.de || c.de.includes(h)))
+      .filter(
+        (h) =>
+          (!c.de || c.de.includes(h)) &&
+          !e.competencias.includes(`${c.tipo === "experto" ? "pericia" : "habilidad"}:${h}`),
+      )
       .map((h) => ({ valor: h, nombre: NOMBRE_HABILIDAD[h], texto: "" }));
+  if (c.tipo !== "rasgo") return [];
   return c.opciones
     .filter(
       (o) =>
@@ -378,18 +740,30 @@ function opcionesDe(id: string, nivel: number, e: EstadoElecciones): Pendiente["
         (!o.pacto || e.rasgos.some((r) => r.startsWith(anotado(PACTO, o.pacto!)))) &&
         (!o.truco || e.trucos.includes(o.truco)),
     )
-    .map((o) => ({ valor: o.nombre, nombre: o.nombre, texto: o.texto }));
+    .map((o) => ({ valor: o.nombre, nombre: o.nombre, texto: o.texto, ...(o.da && { da: o.da }) }));
 }
 
-const pendientes = (ids: [string, number][], nivel: number, e: EstadoElecciones): Pendiente[] =>
-  ids
-    .map(([id, cuantos]) => {
-      const c = CATALOGO_ELECCIONES[id]!;
-      const opciones = opcionesDe(id, nivel, e);
-      // Si quedan menos opciones que las que pide (ya sabe casi todo), alcanza con las que hay.
-      return { id, titulo: c.titulo, ayuda: c.ayuda, cuantos: Math.min(cuantos, opciones.length), opciones };
-    })
-    .filter((x) => x.cuantos > 0);
+/** Una elección lista para mostrar. `opciones`: las de conjuros, que no están en el catálogo de elecciones. */
+export function pendiente(
+  [id, cuantos]: Eleccion,
+  nivel: number,
+  e: EstadoElecciones,
+  opciones = opcionesDe(id, nivel, e),
+): Pendiente {
+  const c = CATALOGO_ELECCIONES[id]!;
+  return {
+    id,
+    titulo: c.titulo,
+    ayuda: c.ayuda,
+    tipo: c.tipo,
+    ...("prefijo" in c && c.prefijo && { prefijo: c.prefijo }),
+    // Si quedan menos opciones que las que pide (ya sabe casi todo), alcanza con las que hay.
+    cuantos: Math.min(cuantos, opciones.length),
+    opciones,
+  };
+}
+const pendientes = (ids: Eleccion[], nivel: number, e: EstadoElecciones): Pendiente[] =>
+  ids.map((x) => pendiente(x, nivel, e)).filter((x) => x.cuantos > 0);
 
 /** Lo que se elige por la clase al llegar a `nivel` (el 1, al sumarla). */
 export const eleccionesDeClase = (clase: Clase, nivel: number, e: EstadoElecciones) =>
@@ -399,35 +773,51 @@ export const eleccionesDeClase = (clase: Clase, nivel: number, e: EstadoEleccion
     e,
   );
 
-/** Lo que se elige por la subclase del SRD en `nivel` (o en todos hasta `nivel`, si la elige recién ahora). */
-export function eleccionesDeSubclase(clase: Clase, nivel: number, recien: boolean, e: EstadoElecciones) {
-  const deSubclase = ELECCIONES_DE_SUBCLASE[clase] ?? {};
-  const ids = recien
-    ? Object.entries(deSubclase)
-        .filter(([n]) => Number(n) <= nivel)
-        .flatMap(([, x]) => x)
-    : (deSubclase[nivel] ?? []);
-  return pendientes(ids, nivel, e);
-}
+/**
+ * Lo que se elige por la subclase en `nivel` (o en todos hasta `nivel`, si la elige recién ahora). Los conjuros van
+ * aparte: los pide la ficha después (faltantesDe).
+ */
+export const eleccionesDeSubclase = (s: Subclase, nivel: number, recien: boolean, e: EstadoElecciones) =>
+  pendientes(recien ? hasta(s.elecciones, nivel) : (s.elecciones?.[nivel] ?? []), nivel, e);
 
-/** Aplica lo elegido: valida contra las opciones y devuelve los rasgos y competencias nuevos. */
-export function aplicarElecciones(pendientes: Pendiente[], elegido: Record<string, string[]> = {}) {
+/**
+ * Aplica lo elegido: valida contra las opciones y devuelve lo nuevo. Con `parcial`, lo que no se eligió queda para
+ * después.
+ */
+export function aplicarElecciones(
+  pendientes: Pendiente[],
+  elegido: Record<string, string[]> = {},
+  parcial = false,
+) {
   const rasgos: string[] = [];
   const competencias: string[] = [];
+  const conjuros: { nombre: string; truco: boolean; clase?: Clase }[] = [];
+  const atributos: Atributo[] = [];
+  const subclases: { clase: Clase; subclase: string }[] = [];
   for (const p of pendientes) {
     const valores = [...new Set(elegido[p.id] ?? [])];
+    if (parcial && !valores.length) continue;
     if (valores.length !== p.cuantos) throw new ErrorReglas(`${p.titulo}: elegí ${p.cuantos}.`);
     for (const v of valores) {
       const o = p.opciones.find((x) => x.valor === v);
       if (!o) throw new ErrorReglas(`${p.titulo}: "${v}" no es una opción.`);
-      const c = CATALOGO_ELECCIONES[p.id]!;
-      if (c.tipo === "pericia") competencias.push(`pericia:${v}`);
-      else if (c.tipo === "habilidad") competencias.push(`habilidad:${v}`);
-      else {
-        rasgos.push(o.texto ? `${anotado(c.prefijo, o.nombre)} (${o.texto})` : anotado(c.prefijo, o.nombre));
-        competencias.push(...(c.opciones.find((x) => x.nombre === v)!.da ?? []));
-      }
+      competencias.push(...(o.da ?? []));
+      if (p.tipo === "pericia" || p.tipo === "experto") competencias.push(`pericia:${v}`);
+      if (p.tipo === "habilidad" || p.tipo === "experto") competencias.push(`habilidad:${v}`);
+      if (p.tipo === "truco" || p.tipo === "conjuro")
+        conjuros.push({ nombre: v, truco: p.tipo === "truco", clase: p.clase });
+      if (p.tipo === "atributo") atributos.push(v as Atributo);
+      if (p.tipo === "subclase") subclases.push({ clase: p.clase!, subclase: v });
+      if (p.tipo === "rasgo")
+        rasgos.push(
+          o.texto ? `${anotado(p.prefijo!, o.nombre)} (${o.texto})` : anotado(p.prefijo!, o.nombre),
+        );
     }
+    // Queda anotado de dónde salió: así no se vuelve a pedir.
+    if (p.prefijo && p.tipo !== "rasgo")
+      rasgos.push(
+        anotado(p.prefijo, valores.map((v) => p.opciones.find((x) => x.valor === v)!.nombre).join(", ")),
+      );
   }
-  return { rasgos, competencias };
+  return { rasgos, competencias, conjuros, atributos, subclases };
 }

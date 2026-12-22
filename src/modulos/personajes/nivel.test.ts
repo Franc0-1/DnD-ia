@@ -2,7 +2,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearSala, guardarPerfil, unirseASala } from "@/modulos/campania";
 import { db } from "@/modulos/db";
-import { guardarPersonaje, prepararConjuros, subirDeNivel, verHoja, type Borrador } from "./index";
+import {
+  completarElecciones,
+  guardarPersonaje,
+  prepararConjuros,
+  subirDeNivel,
+  verHoja,
+  type Borrador,
+} from "./index";
 
 const ficha: Borrador = {
   nombre: "Lía",
@@ -79,7 +86,10 @@ describe.skipIf(!process.env.DATABASE_URL)("subir de nivel (base real)", () => {
       mejora: true,
       competencia: 2,
       pendientes: 1,
-      subclaseSrd: { nombre: "Campeón", rasgos: ["Crítico mejorado: hacés crítico con 19 o 20"] },
+    });
+    expect(antes.subida!.subclases![0]).toMatchObject({
+      nombre: "Campeón",
+      rasgos: ["Crítico mejorado: hacés crítico con 19 o 20"],
     });
     await expect(subirDeNivel(perfil, codigo, { pv: "promedio", subclase: "Campeón" })).rejects.toThrow(
       /elegí cuáles/,
@@ -162,7 +172,40 @@ describe.skipIf(!process.env.DATABASE_URL)("subir de nivel (base real)", () => {
     await db()`insert into combate (campania_id) values (${c!.id})`;
     await expect(prepararConjuros(clariga, codigo, ["Bendecir"])).rejects.toThrow(/En pleno combate/);
     await db()`delete from combate where campania_id = ${c!.id}`;
+    // Con su dominio, los suyos están siempre listos, no se eligen y no ocupan lugar.
+    await completarElecciones(clariga, codigo, { "subclase:clerigo": ["Dominio de la Guerra"] });
+    const h = (await verHoja(clariga, codigo))!;
+    expect(h.conjuros).toEqual([
+      ...["Luz (truco)", "Curar heridas", "Santuario", "Palabra sanadora", "Favor divino", "Escudo de la fe"],
+    ]);
+    expect(h.prepara[0]!.opciones.map((o) => o.nombre)).not.toContain("Favor divino");
+    expect(h.prepara[0]!.preparados).toHaveLength(3);
     // A Lía (guerrera) no le corresponde.
     await expect(prepararConjuros(perfil, codigo, ["Bendecir"])).rejects.toThrow(/no prepara/);
+  });
+
+  it("la maga prepara de su libro: lo demás solo como ritual", async () => {
+    await db()`update personaje set conjuros = conjuros || '{Detectar magia}' where nombre = 'Ruth'
+      and campania_id = (select id from campania where codigo_sala = ${codigo})`;
+    expect((await verHoja(maga, codigo))!.prepara[0]).toMatchObject({ cuantos: 2, sinElegir: true });
+    await expect(prepararConjuros(maga, codigo, ["Bendecir"])).rejects.toThrow("no está en tu libro");
+    await prepararConjuros(maga, codigo, ["Escudo", "Dormir"]);
+    const h = (await verHoja(maga, codigo))!;
+    expect(h.conjuros).toEqual(["Luz (truco)", "Escudo", "Dormir"]);
+    expect(h.prepara[0]).toMatchObject({ preparados: ["Escudo", "Dormir"], sinElegir: false });
+    expect(h.conjurosExplicados.at(-1)).toMatchObject({
+      texto: "Detectar magia",
+      datos: expect.stringContaining("solo como ritual"),
+    });
+  });
+
+  it("completa lo que le falta, y no se elige dos veces", async () => {
+    const antes = (await verHoja(perfil, codigo))!;
+    expect(antes.faltan.map((x) => x.id)).toEqual(["estilo_guerrero"]);
+    const estilo = { estilo_guerrero: ["Combate con dos armas"] };
+    const r = await completarElecciones(perfil, codigo, estilo);
+    expect(r.texto).toBe("Lía completó su hoja: Estilo de combate: Combate con dos armas");
+    expect((await verHoja(perfil, codigo))!.faltan).toEqual([]);
+    await expect(completarElecciones(perfil, codigo, estilo)).rejects.toThrow("No elegiste nada");
   });
 });
