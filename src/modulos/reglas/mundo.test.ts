@@ -4,7 +4,8 @@ import {
   ANCHO_MUNDO,
   AGUA,
   conectar,
-  ICONO_LUGAR,
+  MAP_ASSETS,
+  MONTANIA,
   terreno,
   trazarCamino,
   ubicarLugares,
@@ -70,14 +71,25 @@ describe("mapa del mundo", () => {
     ];
     const a = terreno(7, lugares, [[0, 1]]);
     expect(terreno(7, lugares, [[0, 1]])).toEqual(a);
-    expect(a.adorno[3 * ANCHO_MUNDO + 3]).toBe(ICONO_LUGAR.pueblo);
-    // Las casillas del camino quedan de tierra y sin árboles.
+    expect(a.adorno[3 * ANCHO_MUNDO + 3]).toBe(MAP_ASSETS.lugares.pueblo);
+    // El camino queda sin árboles; donde pasa por el agua, el agua sigue (la pantalla pinta el puente).
     for (const p of trazarCamino(lugares[0]!, lugares[1]!).slice(1, -1)) {
-      expect(a.suelo[p.y * ANCHO_MUNDO + p.x]).toBe(25);
       expect(a.adorno[p.y * ANCHO_MUNDO + p.x]).toBe(-1);
     }
     expect(a.suelo.filter((s) => s === AGUA).length).toBeGreaterThan(20);
+    const enCamino = trazarCamino(lugares[0]!, lugares[1]!).map((p) => a.suelo[p.y * ANCHO_MUNDO + p.x]);
+    expect(enCamino).toContain(AGUA);
     expect(a.adorno.filter((x) => x === 16 || x === 4 || x === 28).length).toBeGreaterThan(10);
+  });
+
+  it("en lo rocoso hay montañas, y nunca sobre un lugar ni pegadas", () => {
+    const l = { x: 14, y: 9, tipo: "mina" as const, bioma: "rocoso" as const };
+    const { adorno } = terreno(3, [l], []);
+    const montanias = adorno.flatMap((a, i) =>
+      a === MONTANIA ? [{ x: i % ANCHO_MUNDO, y: Math.floor(i / ANCHO_MUNDO) }] : [],
+    );
+    expect(montanias.length).toBeGreaterThan(20);
+    for (const m of montanias) expect(Math.max(Math.abs(m.x - l.x), Math.abs(m.y - l.y))).toBeGreaterThan(1);
   });
 
   it("el grupo ve alrededor de donde estuvo y a lo largo de los caminos", () => {

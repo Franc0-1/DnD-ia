@@ -1,6 +1,6 @@
 import { Skull } from "lucide-react";
 
-export const COLUMNAS = 12; // de cada hoja de Kenney
+const COLUMNAS = 12; // de cada hoja de Kenney
 
 /** El muñeco de cada clase en Tiny Dungeon (índice en su hoja). */
 const MUNIECO: Record<string, number> = {

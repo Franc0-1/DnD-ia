@@ -31,25 +31,25 @@ export type Bioma = (typeof BIOMAS)[number];
 
 export type Punto = { x: number; y: number };
 
-// Baldosas de Tiny Town (índice en la hoja de 12 columnas).
-const PASTO = [0, 0, 0, 1, 2];
-const TIERRA = 25;
-export const AGUA = -2;
 export const NIEBLA = -1;
+export const AGUA = -2;
+/** Un adorno que no está en la hoja: se pinta. */
+export const MONTANIA = -3;
+
 const ADORNOS: Record<Bioma, { densidad: number; baldosas: number[] }> = {
   llanura: { densidad: 0.06, baldosas: [5, 17, 16] },
   bosque: { densidad: 0.5, baldosas: [16, 4, 28, 16] },
   otonal: { densidad: 0.45, baldosas: [15, 27, 3] },
-  rocoso: { densidad: 0.3, baldosas: [43, 43, 4] },
+  rocoso: { densidad: 0.3, baldosas: [43, MONTANIA, MONTANIA, 4] },
   costa: { densidad: 0.05, baldosas: [5, 17] },
   pantano: { densidad: 0.3, baldosas: [29, 17, 5, 28] },
 };
-export const ICONO_LUGAR: Record<TipoLugar, number> = {
+const ICONO_LUGAR: Record<TipoLugar, number> = {
   pueblo: 67,
   ciudad: 63,
   castillo: 125,
   torre: 103,
-  templo: 92,
+  templo: 89,
   ruinas: 126,
   cueva: 113,
   mazmorra: 112,
@@ -57,6 +57,19 @@ export const ICONO_LUGAR: Record<TipoLugar, number> = {
   puerto: 104,
   mina: 115,
   claro: 16,
+};
+/**
+ * Qué baldosa es cada cosa, por su índice en la hoja (de izquierda a derecha y de arriba abajo). Para cambiar de
+ * dibujos alcanza con cambiar esto: el agua, los caminos, los puentes y las montañas se pintan sin la hoja.
+ */
+export const MAP_ASSETS = {
+  hoja: "/pixel/tiny-town.png",
+  lado: 16,
+  columnas: 12,
+  filas: 11,
+  pasto: [0, 0, 0, 1, 2],
+  adornos: ADORNOS,
+  lugares: ICONO_LUGAR,
 };
 
 const distancia = (a: Punto, b: Punto) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
@@ -130,10 +143,12 @@ export interface LugarDelMapa extends Punto {
 }
 
 /**
- * Las baldosas del mapa entero: `suelo` (pasto, tierra o agua) y `adorno` (árbol, roca, el lugar; -1 si nada),
- * fila por fila. El bioma de cada casilla es el del lugar más cercano.
+ * Las baldosas del mapa entero: `suelo` (pasto o agua) y `adorno` (árbol, roca, el lugar; -1 si nada), fila por
+ * fila. El bioma de cada casilla es el del lugar más cercano. Los caminos solo despejan los adornos: los pinta la
+ * pantalla con los que el grupo conoce, y donde cruzan agua, un puente.
  */
 export function terreno(semilla: number, lugares: LugarDelMapa[], caminos: [number, number][]) {
+  const { pasto, adornos } = MAP_ASSETS;
   const rng = crearRng(semilla);
   const n = ANCHO_MUNDO * ALTO_MUNDO;
   const suelo: number[] = new Array(n);
@@ -146,11 +161,7 @@ export function terreno(semilla: number, lugares: LugarDelMapa[], caminos: [numb
     const azarPasto = rng();
     const azarAdorno = rng();
     const azarCual = rng();
-    suelo[i] = PASTO[Math.floor(azarPasto * PASTO.length)]!;
-    if (enCamino.has(i)) {
-      suelo[i] = TIERRA;
-      continue;
-    }
+    suelo[i] = pasto[Math.floor(azarPasto * pasto.length)]!;
     const cerca = lugares.reduce<LugarDelMapa | null>(
       (m, l) => (!m || distancia(l, c) < distancia(m, c) ? l : m),
       null,
@@ -161,14 +172,12 @@ export function terreno(semilla: number, lugares: LugarDelMapa[], caminos: [numb
       suelo[i] = AGUA;
       continue;
     }
-    const { densidad, baldosas } = ADORNOS[cerca.bioma];
+    const { densidad, baldosas } = adornos[cerca.bioma];
     // Alrededor de cada lugar queda un claro, para que se vea.
-    if (d > 1 && azarAdorno < densidad) adorno[i] = baldosas[Math.floor(azarCual * baldosas.length)]!;
+    if (d > 1 && !enCamino.has(i) && azarAdorno < densidad)
+      adorno[i] = baldosas[Math.floor(azarCual * baldosas.length)]!;
   }
-  for (const l of lugares) {
-    suelo[l.y * ANCHO_MUNDO + l.x] = TIERRA;
-    adorno[l.y * ANCHO_MUNDO + l.x] = ICONO_LUGAR[l.tipo];
-  }
+  for (const l of lugares) adorno[l.y * ANCHO_MUNDO + l.x] = MAP_ASSETS.lugares[l.tipo];
   return { suelo, adorno };
 }
 
