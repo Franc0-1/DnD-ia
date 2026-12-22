@@ -4,6 +4,7 @@ import type { TransactionSql } from "postgres";
 import { z } from "zod";
 import { ajustarCa, anotarPuesto, bonoDeTirada, fichaDesdeFila, type Tirable } from "@/modulos/personajes";
 import {
+  estaEstable,
   ATRIBUTOS,
   buscarObjetoMagico,
   PRECIO_RAREZA,
@@ -187,7 +188,15 @@ export type Pedido =
       contraTexto: string;
       /** A quién agarra, empuja o de quién escapa (el participante del combate). */
       objetivoId?: string;
-    };
+    }
+  // Empieza su turno a 0 PV: 10 o más es un éxito. No suma nada propio (`bono` es para la inspiración bárdica).
+  // `suave`: en esa sala nadie muere, tres fallos lo dejan inconsciente.
+  | { tipo: "muerte"; bono: number; modo: Modo; suave: boolean }
+  // Empieza un combate: en qué lugar juega.
+  | { tipo: "iniciativa"; bono: number; modo: Modo };
+
+/** Las que traban la pelea hasta que se tiran: no se reemplazan por otra. */
+const IMPRESCINDIBLES = ["muerte", "iniciativa"];
 
 /** El bono de un personaje (una fila de `personaje`) para una tirada, con su magia. */
 export async function bonoDe(c: Contexto, p: Record<string, unknown>, t: Tirable) {
@@ -196,8 +205,14 @@ export async function bonoDe(c: Contexto, p: Record<string, unknown>, t: Tirable
   return bonoDeTirada(fichaDesdeFila(p.nivel as number, atributos, p.competencias as never, m), t);
 }
 
-/** Deja pendiente una tirada del personaje. Si tenía otra sin tirar, la reemplaza. */
+/** Deja pendiente una tirada del personaje. Si tenía otra sin tirar, la reemplaza (salvo las imprescindibles). */
 export async function pedirTirada(c: Contexto, personajeId: string, p: Pedido) {
+  const [antes] = await c.tx`select t.datos, p.nombre from tirada t join personaje p on p.id = t.personaje_id
+    where t.personaje_id = ${personajeId} and t.estado = 'pendiente' and t.tipo = any(${IMPRESCINDIBLES})`;
+  if (antes)
+    throw new ErrorHerramienta(
+      `${antes.nombre} primero tiene que tirar ${textoPedido(antes.datos as Pedido)}: ya le apareció el botón, esperalo.`,
+    );
   await c.tx`update tirada set estado = 'cancelada', updated_at = now()
     where personaje_id = ${personajeId} and estado = 'pendiente'`;
   await c.tx`insert into tirada (campania_id, personaje_id, tipo, datos)
@@ -220,6 +235,8 @@ export const signo = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
 
 /** Lo que hay que tirar, como lo ve la mesa antes de tirar (sin la CD): "Atletismo (d20+5)". */
 export function textoPedido(p: Pedido): string {
+  if (p.tipo === "muerte" || p.tipo === "iniciativa")
+    return `${p.tipo === "muerte" ? "su salvación de muerte" : "iniciativa"} (d20${p.bono ? signo(p.bono) : ""}${p.modo === "normal" ? "" : `, con ${p.modo}`})`;
   if (p.tipo === "prueba")
     return `${p.nombre} (d20${signo(p.bono)}${p.modo === "normal" ? "" : `, con ${p.modo}`})`;
   if (p.tipo === "ataque")
@@ -279,6 +296,16 @@ export function explicarPedido(p: Pedido): { boton: string; explica: string } {
       : p.modo === "desventaja"
         ? `Con desventaja: tirás dos dados de 20, vale el peor${cuenta}.`
         : `Tirás un dado de 20${cuenta}.`;
+  if (p.tipo === "iniciativa")
+    return {
+      boton: "Tirar iniciativa",
+      explica: `¡Empieza una pelea! ${dado} El que saca más alto juega primero.`,
+    };
+  if (p.tipo === "muerte")
+    return {
+      boton: "Tirar salvación de muerte",
+      explica: `Estás caído y peleás por tu vida. ${dado} Con 10 o más es un éxito: tres éxitos te estabilizan y ${p.suave ? "con tres fallos quedás inconsciente (en esta sala nadie muere)" : "tres fallos son el final"}. Un 20 te levanta con 1 PV; un 1 cuenta como dos fallos.`,
+    };
   if (p.tipo === "ataque")
     return {
       boton: `Atacar a ${p.objetivo}${p.con ? ` con ${p.con}` : ""}`,
@@ -376,7 +403,8 @@ export function fallaSola(p: Record<string, unknown>, atributo: Atributo): strin
 export function extrasDeTirada(p: Record<string, unknown>, pedido: Pedido): Extra[] {
   const d = efectosDe(p).inspiracion_bardica;
   const bardica =
-    d && ["prueba", "ataque", "salvacion", "concentracion", "concurso"].includes(pedido.tipo)
+    d &&
+    ["prueba", "ataque", "salvacion", "concentracion", "concurso", ...IMPRESCINDIBLES].includes(pedido.tipo)
       ? [{ id: "inspiracion_bardica", texto: `Inspiración bárdica (+1d${d})`, dados: `1d${d}` }]
       : [];
   return [...(pedido.tipo === "danio" ? (pedido.extras ?? []) : []), ...bardica];
@@ -469,6 +497,10 @@ export async function guardarVida(c: Contexto, id: string, v: Vida) {
   await c.tx`update personaje set pv_actual = ${v.pv}, pv_temp = ${v.pvTemp}, estado = ${v.estado},
     exitos_muerte = ${v.exitos}, fallos_muerte = ${v.fallos}, version = version + 1, updated_at = now()
     where id = ${id}`;
+  // Lo curaron o lo estabilizaron antes de que tirara: ya no hace falta.
+  if (v.estado !== "inconsciente" || estaEstable(v))
+    await c.tx`update tirada set estado = 'cancelada', updated_at = now()
+      where personaje_id = ${id} and estado = 'pendiente' and tipo = 'muerte'`;
 }
 
 export const TIPOS_OBJETO = ["arma", "armadura", "equipo", "consumible", "magico", "tesoro"] as const;

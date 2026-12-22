@@ -6,6 +6,7 @@ import { MINUTOS_SIN_JUGAR, PREFIJO_REACCION, turnoDeOtro, ultimaJugada } from "
 import { rngDelSistema, type Rng } from "@/modulos/reglas";
 import { resumirEscenas } from "./contexto";
 import { abrirSesionSiVolvieron, asegurarEscena } from "./sesiones";
+import { tirarPedida } from "./tiradas";
 import { correrTurno } from "./turno";
 
 const MAX_MENSAJE = 2000;
@@ -51,12 +52,22 @@ export async function enviarMensaje(
 
 /**
  * Para que un ausente no trabe la pelea: si hace rato que no pasa nada, cualquiera del grupo le pide al DM que
- * pase el turno de quien lo tiene. Devuelve la campaña, para correr el DM.
+ * pase el turno de quien lo tiene; si lo que falta es su iniciativa o su salvación de muerte, el servidor la tira
+ * por él. Devuelve la campaña, para correr el DM.
  */
-export async function saltearTurno(perfilId: string, codigoSala: string): Promise<string> {
-  return db().begin(async (tx) => {
+export async function saltearTurno(
+  perfilId: string,
+  codigoSala: string,
+  rng: Rng = rngDelSistema,
+): Promise<string> {
+  const { campania, tipo, faltan } = await db().begin(async (tx) => {
     // El candado sobre el combate: si dos lo piden a la vez, el segundo ve el aviso del primero.
-    const [t] = await tx`select co.campania_id, tp.nombre,
+    const [t] = await tx`select co.campania_id, tp.nombre, tp.perfil_id,
+        exists (select 1 from participante where combate_id = co.id and iniciativa is null) as sin_orden,
+        exists (select 1 from tirada where personaje_id = tp.id and estado = 'pendiente' and tipo = 'muerte') as muerte,
+        (select coalesce(jsonb_agg(jsonb_build_object('nombre', f.nombre, 'perfil', f.perfil_id)), '[]')
+          from tirada i join personaje f on f.id = i.personaje_id
+          where i.campania_id = co.campania_id and i.estado = 'pendiente' and i.tipo = 'iniciativa') as faltan,
         ${ultimaJugada(tx)}
           > now() - make_interval(mins => ${MINUTOS_SIN_JUGAR}) as reciente,
         exists (select 1 from turno where campania_id = co.campania_id and estado = 'en_curso') as pensando
@@ -64,17 +75,29 @@ export async function saltearTurno(perfilId: string, codigoSala: string): Promis
       join campania c on c.id = co.campania_id and c.deleted_at is null and c.estado = 'activa'
       join personaje p on p.campania_id = c.id and p.perfil_id = ${perfilId} and p.estado <> 'muerto'
       join participante a on a.id = co.orden[co.turno_idx + 1]
-      join personaje tp on tp.id = a.personaje_id
+      left join personaje tp on tp.id = a.personaje_id
       where c.codigo_sala = ${codigoSala} and co.estado = 'activo' for update of co`;
-    if (!t) throw new ErrorSala("No hay ningún turno para saltear.");
+    const faltan = (t?.faltan ?? []) as { nombre: string; perfil: string }[];
+    if (!t || !(t.sin_orden ? faltan.length : t.nombre))
+      throw new ErrorSala("No hay ningún turno para saltear.");
+    const nombre = t.sin_orden ? faltan.map((f) => f.nombre).join(" y ") : t.nombre;
     if (t.reciente || t.pensando)
       throw new ErrorSala(
-        `Todavía no: se puede saltear a ${t.nombre} cuando pasen ${MINUTOS_SIN_JUGAR} minutos sin que haga nada.`,
+        `Todavía no: se puede saltear a ${nombre} cuando pasen ${MINUTOS_SIN_JUGAR} minutos sin que haga nada.`,
       );
-    await tx`insert into mensaje (campania_id, autor_tipo, contenido) values (${t.campania_id}, 'sistema',
-      ${`${t.nombre} no contesta: el grupo pide saltear su turno. Esta ronda se queda en guardia.`})`;
-    return t.campania_id as string;
+    const campania = t.campania_id as string;
+    if (t.sin_orden) return { campania, tipo: "iniciativa" as const, faltan };
+    if (t.muerte) return { campania, tipo: "muerte" as const, faltan: [{ nombre, perfil: t.perfil_id }] };
+    await tx`insert into mensaje (campania_id, autor_tipo, contenido) values (${campania}, 'sistema',
+      ${`${nombre} no contesta: el grupo pide saltear su turno. Esta ronda se queda en guardia.`})`;
+    return { campania, tipo: null, faltan: [] };
   });
+  for (const f of faltan)
+    await tirarPedida(f.perfil, codigoSala, rng, false, [], tipo).catch((e) => {
+      // Justo la tiró él.
+      if (!(e instanceof ErrorSala)) throw e;
+    });
+  return campania;
 }
 
 /**

@@ -15,6 +15,7 @@ import {
   rngDelSistema,
   tirar,
   tirarD20,
+  tirarSalvacionMuerte,
   type Rng,
   dadosDe,
   enClase,
@@ -23,7 +24,13 @@ import {
   guardarDados,
 } from "@/modulos/reglas";
 import { resolverConcurso } from "./acciones";
-import { revisarFinDelCombate, tirarAtaque, tirarDanioPedido, type ParteDanio } from "./combate";
+import {
+  revisarFinDelCombate,
+  tirarAtaque,
+  tirarDanioPedido,
+  tirarSuIniciativa,
+  type ParteDanio,
+} from "./combate";
 import {
   daniarPersonaje,
   efectosDe,
@@ -73,6 +80,8 @@ export async function tirarPedida(
   rng: Rng = rngDelSistema,
   conInspiracion = false,
   elegidos: string[] = [],
+  /** Solo si la pendiente es de este tipo (al saltear a quien no contesta). */
+  tipo: Pedido["tipo"] | null = null,
 ): Promise<{ campaniaId: string; avisarDm: boolean; aviso?: string }> {
   return db().begin(async (tx) => {
     const [t] =
@@ -80,7 +89,7 @@ export async function tirarPedida(
       join personaje p on p.id = t.personaje_id
       join campania c on c.id = p.campania_id
       where c.codigo_sala = ${codigoSala} and c.deleted_at is null and p.perfil_id = ${perfilId}
-        and t.estado = 'pendiente'
+        and t.estado = 'pendiente' and (${tipo}::text is null or t.tipo = ${tipo})
       for update of t`;
     if (!t) throw new ErrorSala("No tenés ninguna tirada pendiente.");
     const c: Contexto = { tx, campaniaId: t.campania_id, rng };
@@ -196,6 +205,29 @@ export async function tirarPedida(
         exito = r.exito;
         dado20 = d.natural;
         detalle = `${p.nombre}: ${d.total} (${dado(d.d20)}, ${signo(p.bono)}) contra ${p.contraTexto} · ${r.texto}`;
+      } else if (p.tipo === "iniciativa") {
+        const d = tirarD20(p.bono, p.modo, rng);
+        dado20 = d.natural;
+        const r = await tirarSuIniciativa(c, pj.id, d.total);
+        // El DM sigue recién cuando tiraron todos.
+        avisarDm = r !== null;
+        detalle = `iniciativa: ${d.total} (${dado(d.d20)}, ${signo(p.bono)})${r ? ` · Orden: ${r.orden.join(", ")} · Empieza ${r.primero}` : ""}`;
+      } else if (p.tipo === "muerte") {
+        const r = tirarSalvacionMuerte(vidaDe(pj), rng, pj.modo_muerte, p);
+        if (r.natural === null) throw new ErrorHerramienta("ya no te hace falta la salvación de muerte.");
+        await guardarVida(c, pj.id, r.vida);
+        const v = r.vida;
+        exito = r.natural === 20 || (r.natural !== 1 && r.total >= 10);
+        dado20 = r.natural;
+        const queda =
+          v.estado === "consciente"
+            ? "¡vuelve en sí con 1 PV y juega su turno!"
+            : v.estado === "muerto"
+              ? "tercer fallo: muere"
+              : estaEstable(v)
+                ? `${exito ? "tercer éxito" : "tercer fallo, pero no muere"}: queda estable, inconsciente`
+                : `lleva ${v.exitos} de 3 éxitos y ${v.fallos} de 3 fallos`;
+        detalle = `salvación de muerte: ${r.total} (${dado(r.d20)}) · ${exito ? "éxito" : r.natural === 1 ? "fallo doble" : "fallo"} · ${queda}`;
       } else if (p.tipo === "salvacion") {
         const d = tirarD20(p.bono, p.modo, rng);
         exito = d.total >= p.cd;

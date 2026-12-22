@@ -24,7 +24,7 @@ interface Sabe {
   armas: Armas;
 }
 
-const SIMPLES = [
+export const SIMPLES = [
   ...["Garrote", "Daga", "Gran garrote", "Hacha de mano", "Jabalina", "Martillo ligero", "Maza", "Bastón"],
   ...["Hoz", "Lanza", "Ballesta ligera", "Dardo", "Arco corto", "Honda"],
 ];

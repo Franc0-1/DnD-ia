@@ -5,7 +5,8 @@ import { crearSala, guardarPerfil, unirseASala } from "@/modulos/campania";
 import { db } from "@/modulos/db";
 import { guardarPersonaje, tirarDadoLibre, tirarDesdeHoja, type Borrador } from "@/modulos/personajes";
 import { type Rng } from "@/modulos/reglas";
-import { ejecutarHerramienta, enviarMensaje, saltearTurno, tirarPedida, verMesa } from "./index";
+import { enviarMensaje, saltearTurno, tirarPedida, verMesa } from "./index";
+import { ejecutarYEmpezar } from "./iniciativa-de-prueba";
 
 const ficha = (nombre: string, cambios: Partial<Borrador> = {}): Borrador => ({
   nombre,
@@ -47,7 +48,7 @@ describe.skipIf(!process.env.DATABASE_URL)("turnos y poderes inventados (base re
   let n = 0;
   const usar = async (name: string, input: unknown, rng: Rng = fijo(0.5)) =>
     (
-      await ejecutarHerramienta(
+      await ejecutarYEmpezar(
         campania,
         { type: "tool_use", id: `toolu_t${n++}`, name, input } as Anthropic.ToolUseBlock,
         rng,

@@ -4,9 +4,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearSala, gestionarCampania, guardarPerfil, unirseASala } from "@/modulos/campania";
 import { db } from "@/modulos/db";
 import { guardarPersonaje, type Borrador } from "@/modulos/personajes";
-import { crearRng, type Rng } from "@/modulos/reglas";
+import { crearRng, PERICIA_LADRON, type Rng } from "@/modulos/reglas";
 import { verCombate } from "./combate";
-import { ejecutarHerramienta, tirarPedida, verMesa } from "./index";
+import { tirarPedida, verMesa } from "./index";
+import { ejecutarYEmpezar } from "./iniciativa-de-prueba";
 
 const ficha = (nombre: string, clase: string, nivel: number, cambios: Partial<Borrador> = {}): Borrador => ({
   nombre,
@@ -49,7 +50,7 @@ describe.skipIf(!process.env.DATABASE_URL)("rasgos de clase (base real)", () => 
   const salas: string[] = [];
   let n = 0;
   const usar = async (campania: string, name: string, input: unknown, rng: Rng = crearRng(n)) => {
-    const r = await ejecutarHerramienta(
+    const r = await ejecutarYEmpezar(
       campania,
       { type: "tool_use", id: `toolu_r${n++}`, name, input } as Anthropic.ToolUseBlock,
       rng,
@@ -94,6 +95,19 @@ describe.skipIf(!process.env.DATABASE_URL)("rasgos de clase (base real)", () => 
   });
   afterAll(async () => {
     for (const codigo of salas) await gestionarCampania(yo, codigo, "borrar");
+  });
+
+  it("herramientas de ladrón: el pícaro suma su competencia, y el doble si eligió esa pericia", async () => {
+    const equipo = ["Herramientas de ladrón"];
+    const { campania } = await sala("Cerradura", ficha("Lila", "pícaro", 1, { equipo }));
+    const abrir = async (tirada = "des") =>
+      usar(campania, "pedir_tirada", { personaje: "Lila", tirada, cd: 15, herramientas_de_ladron: true });
+    expect((await abrir()).datos).toMatchObject({ tirada: expect.stringMatching(/ladrón$/), bono: 4 });
+    await db()`update personaje set rasgos = ${db().json([PERICIA_LADRON])} where campania_id = ${campania}`;
+    expect((await abrir()).datos.bono).toBe(6);
+    expect((await abrir("sigilo")).texto).toMatch(/la tirada es 'des'/);
+    await db()`update personaje set equipo = '{}' where campania_id = ${campania}`;
+    expect((await abrir()).texto).toMatch(/no tiene herramientas de ladrón/);
   });
 
   it("bárbaro: la furia suma al daño, resiste lo físico, da ventaja en Fuerza y corta los conjuros; el crítico brutal suma un dado", async () => {

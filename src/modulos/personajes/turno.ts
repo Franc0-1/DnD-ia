@@ -12,7 +12,7 @@ export const MINUTOS_SIN_JUGAR = 3;
 /**
  * Si en el combate en curso le toca a otro jugador: quién tiene el turno, y si este personaje puede meterse con su
  * reacción (dejó una acción preparada o tiene un conjuro de reacción, y no la gastó en esta ronda). null si puede
- * hablar: es su turno, no hay combate o su personaje no está peleando.
+ * hablar: es su turno, no hay combate, falta que tiren iniciativa o su personaje no está peleando.
  */
 export async function turnoDeOtro(
   campaniaId: string,
@@ -25,7 +25,8 @@ export async function turnoDeOtro(
     join personaje tp on tp.id = t.personaje_id
     join participante yo on yo.combate_id = co.id and yo.personaje_id = ${personajeId}
     join personaje p on p.id = yo.personaje_id
-    where co.campania_id = ${campaniaId} and co.estado = 'activo' and t.personaje_id <> ${personajeId}`;
+    where co.campania_id = ${campaniaId} and co.estado = 'activo' and t.personaje_id <> ${personajeId}
+      and not exists (select 1 from participante where combate_id = co.id and iniciativa is null)`;
   if (!t) return null;
   const conConjuro = (t.conjuros as string[]).some((x) =>
     /reacci/i.test(buscarConjuro(nombreDeConjuro(x))?.tiempo ?? ""),

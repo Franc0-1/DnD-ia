@@ -8,7 +8,6 @@ import { crearRng } from "@/modulos/reglas";
 import { pvAproximado, verCombate } from "./combate";
 import {
   deshacerMovimiento,
-  ejecutarHerramienta,
   expulsarJugador,
   moverMiFicha,
   proponerVotacion,
@@ -16,6 +15,7 @@ import {
   verMesa,
   votar,
 } from "./index";
+import { ejecutarYEmpezar } from "./iniciativa-de-prueba";
 
 describe("vida aproximada de los enemigos", () => {
   it("ileso, herido, muy herido y caído", () => {
@@ -60,7 +60,7 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
   const salas: string[] = [];
   let n = 0;
   const herramienta = async (campania: string, name: string, input: unknown, rng = crearRng(n)) => {
-    const r = await ejecutarHerramienta(
+    const r = await ejecutarYEmpezar(
       campania,
       { type: "tool_use", id: `toolu_c${n++}`, name, input } as Anthropic.ToolUseBlock,
       rng,

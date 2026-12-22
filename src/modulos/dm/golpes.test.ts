@@ -15,7 +15,8 @@ import {
 import { crearLlmFalso } from "@/modulos/ia";
 import type { Rng } from "@/modulos/reglas";
 import { verCombate } from "./combate";
-import { ejecutarHerramienta, procesarMesa, tirarPedida, verMesa } from "./index";
+import { procesarMesa, tirarPedida, verMesa } from "./index";
+import { ejecutarYEmpezar } from "./iniciativa-de-prueba";
 
 const fijo =
   (x: number): Rng =>
@@ -55,7 +56,7 @@ describe.skipIf(!process.env.DATABASE_URL)("armadura, ataques por turno, agua y 
     const campania = (await db()`select id from campania where codigo_sala = ${codigo}`)[0]!.id as string;
     const usar = async (name: string, input: object, rng: Rng = fijo(0.5)) =>
       (
-        await ejecutarHerramienta(
+        await ejecutarYEmpezar(
           campania,
           { type: "tool_use", id: `toolu_g${n++}`, name, input } as Anthropic.ToolUseBlock,
           rng,

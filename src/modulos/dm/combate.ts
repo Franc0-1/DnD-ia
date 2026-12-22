@@ -70,8 +70,9 @@ import {
   TIPOS_DANIO,
   tirar,
   tirarDanio,
+  estaEstable,
+  ordenarIniciativa,
   tirarIniciativa,
-  tirarSalvacionMuerte,
   TIPOS_MAPA,
   textoEfectos,
   tamanio,
@@ -94,7 +95,7 @@ import {
   ErrorHerramienta,
   guardarEfectos,
   lleva,
-  guardarVida,
+  modoPorRasgos,
   herramienta,
   normalizar,
   pedirTirada,
@@ -300,6 +301,10 @@ export interface Combate {
   luz: Luz;
   /** Pelean bajo el agua. */
   agua: boolean;
+  /** Los personajes que no tiraron iniciativa; null si el orden ya está. Vacío: ya se puede ordenar. */
+  faltanIniciativa: string[] | null;
+  /** El orden se armó recién, en esta misma herramienta: el primero todavía no jugó. */
+  recienOrdenado?: boolean;
 }
 
 /** La luz de cada casilla ("2", "1", "0"): la del lugar más lo que lleva encendido cada uno. */
@@ -350,7 +355,7 @@ export async function cargar(
         where co.campania_id = ${campaniaId} and co.estado = 'activo'`;
   if (!c) return null;
   const filas =
-    await q`select pa.id, pa.nombre, pa.personaje_id, pa.ca, pa.pv_actual, pa.pv_max, m.datos, m.vd, m.tipo,
+    await q`select pa.id, pa.nombre, pa.personaje_id, pa.iniciativa, pa.ca, pa.pv_actual, pa.pv_max, m.datos, m.vd, m.tipo,
       pa.pos_x, pa.pos_y, pa.movido, pa.es_jefe, pa.fase, pa.fase2, pa.huella, pa.reaccion, pa.luz, p.efectos, p.raza, p.agotamiento, p.puesto, p.rasgos,
       coalesce((p.efectos->'forma'->>'velocidad')::int, p.velocidad) as p_velocidad,
       p.fue as p_fue, p.equipo as p_equipo,
@@ -448,11 +453,65 @@ export async function cargar(
     expiran: c.expiran as Expira[],
     luz: c.luz,
     agua: c.agua,
+    faltanIniciativa: filas.some((f) => f.iniciativa === null)
+      ? filas.filter((f) => f.iniciativa === null && f.p_estado !== "muerto").map((f) => f.nombre)
+      : null,
   };
 }
 
-/** El combate en curso, bloqueado; null si no hay. */
-export const combateActivo = (c: Contexto) => cargar(c.tx, c.campaniaId, true);
+/** El combate en curso, bloqueado y con su orden; null si no hay. Mientras falte iniciativa nadie hace nada. */
+export async function combateActivo(c: Contexto) {
+  const co = await cargar(c.tx, c.campaniaId, true);
+  if (co?.faltanIniciativa?.length)
+    throw new ErrorHerramienta(
+      `Todavía no empezó la pelea: falta que tiren iniciativa ${co.faltanIniciativa.join(", ")}. Ya les apareció el botón: esperalos.`,
+    );
+  // El que faltaba murió: se empieza con los que están.
+  if (co?.faltanIniciativa) await ordenarCombate(c, co);
+  return co;
+}
+
+/** Ya tiraron todos: arma el orden y deja el turno en el primero. */
+async function ordenarCombate(c: Contexto, co: Combate) {
+  await c.tx`update participante set iniciativa = 0 where combate_id = ${co.id} and iniciativa is null`;
+  const filas = await c.tx<
+    { id: string; total: number; bono: number }[]
+  >`select pa.id, pa.iniciativa as total,
+      coalesce(floor((p.des - 10) / 2.0), (m.datos->>'iniciativa')::int)::int as bono
+    from participante pa left join personaje p on p.id = pa.personaje_id left join monstruo m on m.id = pa.monstruo_id
+    where pa.combate_id = ${co.id} and pa.id = any(${co.orden}::uuid[])`;
+  const orden = ordenarIniciativa(filas, c.rng);
+  Object.assign(co, {
+    orden: orden.map((f) => f.id),
+    indice: 0,
+    faltanIniciativa: null,
+    recienOrdenado: true,
+  });
+  await c.tx`update combate set orden = ${co.orden}::uuid[], turno_idx = 0, version = version + 1, updated_at = now()
+    where id = ${co.id}`;
+}
+
+/**
+ * Ya tiraron todos: arma el orden y, si le toca a un personaje, empieza su turno. Los que no juega nadie (un enemigo,
+ * un caído estable) quedan para pasar_turno, así el DM los narra.
+ */
+export async function empezarPelea(c: Contexto, co: Combate) {
+  await ordenarCombate(c, co);
+  const primero = turnoActual(co);
+  if (!esEnemigo(primero) && !estaEstable(vidaDe(await personaje(c, primero.nombre))))
+    await hastaUnJugador(c, co, false);
+  return { orden: co.orden.map((id) => co.participantes.get(id)!.nombre), primero: primero.nombre };
+}
+
+/** El jugador tira su iniciativa; con la última empieza la pelea. null si todavía falta alguien. */
+export async function tirarSuIniciativa(c: Contexto, personajeId: string, total: number) {
+  const co = await cargar(c.tx, c.campaniaId, true);
+  const yo = co && [...co.participantes.values()].find((x) => x.personajeId === personajeId);
+  if (!co?.faltanIniciativa || !yo) throw new ErrorHerramienta("esa pelea ya no espera tu iniciativa.");
+  await c.tx`update participante set iniciativa = ${total} where id = ${yo.id}`;
+  if (co.faltanIniciativa.some((n) => n !== yo.nombre)) return null;
+  return empezarPelea(c, co);
+}
 
 export async function guardarExpiran(c: Contexto, co: Combate) {
   await c.tx`update combate set expiran = ${c.tx.json(co.expiran as never)} where id = ${co.id}`;
@@ -609,7 +668,7 @@ function armaDe(pj: Record<string, unknown>): { bono: number; danio: string; tip
 }
 
 export async function activo(c: Contexto): Promise<Combate> {
-  const co = await cargar(c.tx, c.campaniaId, true);
+  const co = await combateActivo(c);
   if (!co) throw new ErrorHerramienta("No hay ningún combate en curso. Empezalo con iniciar_combate.");
   return co;
 }
@@ -1085,10 +1144,10 @@ async function segundaFase(c: Contexto, co: Combate, jefe: Participante): Promis
   return `${jefe.nombre} entra en su segunda fase: llama refuerzos y llegan ${nuevos.map((n) => n.nombre).join(", ")}`;
 }
 
-/** Un ataque o daño sin tirar deja de valer cuando pasa el turno o termina el combate. */
+/** Lo de la pelea sin tirar deja de valer cuando pasa el turno o termina el combate. */
 const cancelarAtaques = (c: Contexto) =>
-  c.tx`update tirada set estado = 'cancelada', updated_at = now()
-    where campania_id = ${c.campaniaId} and estado = 'pendiente' and tipo in ('ataque', 'danio', 'concurso')`;
+  c.tx`update tirada set estado = 'cancelada', updated_at = now() where campania_id = ${c.campaniaId}
+    and estado = 'pendiente' and tipo in ('ataque', 'danio', 'concurso', 'muerte', 'iniciativa')`;
 
 /** Lo que dura una pelea (la furia, el arma sagrada, esconderse…) se termina con ella. */
 const terminarEfectosDeCombate = (c: Contexto) =>
@@ -1170,8 +1229,8 @@ async function empiezaSuTurno(c: Contexto, p: Participante, ronda: number) {
 }
 
 /**
- * Juega los turnos que no son de un jugador (enemigos, y salvaciones de muerte) hasta que le toque a un
- * personaje en pie o se termine el combate. `avanzar`: primero pasa el turno actual.
+ * Juega los turnos de los enemigos hasta que le toque a un personaje en pie, a uno caído (que tira su salvación de
+ * muerte) o se termine el combate. `avanzar`: primero pasa el turno actual.
  */
 async function hastaUnJugador(c: Contexto, co: Combate, avanzar: boolean) {
   const acciones: unknown[] = [];
@@ -1182,6 +1241,7 @@ async function hastaUnJugador(c: Contexto, co: Combate, avanzar: boolean) {
     const p = co.participantes.get(id)!;
     return esEnemigo(p) ? enPie(p) : p.estado !== "muerto";
   };
+  let caido: string | null = null;
   let fin = await verFin(c, co);
   // Tope de vueltas por si algo no avanza; en un combate normal se sale antes.
   for (let paso = 0; !fin && paso < co.orden.length * 3; paso++) {
@@ -1205,16 +1265,16 @@ async function hastaUnJugador(c: Contexto, co: Combate, avanzar: boolean) {
       const terminan = await empiezaSuTurno(c, actual, orden.ronda);
       if (terminan.length) acciones.push({ se_termina: terminan, de: actual.nombre });
       if (actual.estado === "consciente") break;
-      // shortcut: la salvación de muerte (y la iniciativa) las tira el servidor; pasarlas al botón si el grupo lo pide.
-      const p = await personaje(c, actual.nombre);
-      const s = tirarSalvacionMuerte(vidaDe(p), c.rng, co.modo);
-      await guardarVida(c, p.id, s.vida);
-      actual.estado = s.vida.estado;
-      actual.pv = s.vida.pv;
-      if (s.natural !== null)
-        acciones.push({ salvacion_de_muerte: actual.nombre, dado: s.natural, estado: s.vida.estado });
-      if (actual.estado === "consciente") break;
-      continue;
+      if (estaEstable(vidaDe(await personaje(c, actual.nombre)))) continue;
+      // Caído: su turno es la salvación de muerte, y la tira él. Con agotamiento 3 o más, con desventaja.
+      await pedirTirada({ ...c, privado: null }, actual.personajeId!, {
+        tipo: "muerte",
+        bono: 0,
+        modo: actual.agotamiento >= 3 ? "desventaja" : "normal",
+        suave: co.modo === "suave",
+      });
+      caido = actual.nombre;
+      break;
     }
     if (!puedeActuar(condicionesDe(actual))) {
       acciones.push({ pierde_el_turno: actual.nombre, condiciones: actual.condiciones });
@@ -1319,6 +1379,10 @@ async function hastaUnJugador(c: Contexto, co: Combate, avanzar: boolean) {
   return {
     ronda: orden.ronda,
     ...(fin ? { fin } : { turno_de: co.participantes.get(orden.ids[orden.indice]!)!.nombre }),
+    ...(!fin &&
+      caido && {
+        pendiente: `${caido} está caído: ya le apareció el botón para tirar su salvación de muerte. Narrá y terminá ahí; cuando te llegue su resultado, pasar_turno (salvo que se haya levantado: juega su turno).`,
+      }),
     ...(acciones.length > 0 && { acciones_enemigos: acciones }),
   };
 }
@@ -1432,7 +1496,7 @@ export async function contarGolpe(
 export const HERRAMIENTAS_COMBATE = [
   herramienta(
     "iniciar_combate",
-    "Empieza un combate: pone a todos los personajes jugadores y a los enemigos que digas, tira la iniciativa y juega los turnos de los enemigos que van primero. Devuelve de quién es el turno.",
+    "Empieza un combate: pone a todos los personajes jugadores y a los enemigos que digas. Cada jugador tira su iniciativa con el botón que le aparece: contá cómo empieza la pelea, pedísela y terminá ahí. Cuando tiraron todos te llega el orden.",
     z.object({
       enemigos: z
         .array(
@@ -1485,19 +1549,15 @@ export const HERRAMIENTAS_COMBATE = [
       if (await cargar(c.tx, c.campaniaId, true))
         throw new ErrorHerramienta("Ya hay un combate en curso. Terminalo antes de empezar otro.");
       const catalogo = await c.tx`select id, slug, nombre, vd, datos from monstruo`;
-      const personajes =
-        await c.tx`select id, nombre, des, clase, subclase, nivel, otras_clases, ca + (magia(id)->>'ca')::int as ca from personaje
+      const personajes = await c.tx`select *, ca + (magia(id)->>'ca')::int as ca_total from personaje
         where campania_id = ${c.campaniaId} and estado <> 'muerto' order by created_at`;
       if (personajes.length === 0) throw new ErrorHerramienta("No hay personajes jugadores para pelear.");
 
       const filas: Record<string, unknown>[] = [];
-      const bonos: { id: string; bonoIniciativa: number; ventaja?: boolean }[] = [];
+      const bonos: { id: string; bonoIniciativa: number }[] = [];
       for (const p of personajes) {
         const id = crypto.randomUUID();
-        filas.push({ id, personaje_id: p.id, nombre: p.nombre, ca: p.ca });
-        // Instinto salvaje (bárbaro 7): ventaja en la iniciativa.
-        const ventaja = enClase(p as never, "barbaro").nivel >= 7;
-        bonos.push({ id, bonoIniciativa: modificador(p.des), ventaja });
+        filas.push({ id, personaje_id: p.id, nombre: p.nombre, ca: p.ca_total });
       }
       const jefes = e.enemigos.filter((x) => x.jefe);
       if (jefes.length > 1 || jefes.some((x) => x.cantidad > 1))
@@ -1565,26 +1625,32 @@ export const HERRAMIENTAS_COMBATE = [
       const tiradas = tirarIniciativa(bonos, c.rng);
       const luz = e.luz ?? (e.mapa === "cueva" || e.mapa === "mazmorra" ? "oscuridad" : "brillante");
       const [co] = await c.tx`insert into combate (campania_id, orden, mapa, luz, agua)
-        values (${c.campaniaId}, ${tiradas.map((t) => t.id)}::uuid[], ${c.tx.json(mapa as never)}, ${luz}, ${e.bajo_el_agua}) returning id`;
+        values (${c.campaniaId}, ${filas.map((f) => f.id as string)}::uuid[], ${c.tx.json(mapa as never)}, ${luz}, ${e.bajo_el_agua}) returning id`;
       const iniciativa = new Map(tiradas.map((t) => [t.id, t.total]));
       for (const f of filas) {
-        await c.tx`insert into participante ${c.tx({ ...f, combate_id: co!.id, iniciativa: iniciativa.get(f.id as string)! })}`;
+        await c.tx`insert into participante ${c.tx({ ...f, combate_id: co!.id, iniciativa: iniciativa.get(f.id as string) ?? null })}`;
       }
       const combate = (await cargar(c.tx, c.campaniaId, false))!;
       await explorarMapa(c, combate);
-      const r = await hastaUnJugador(c, combate, false);
+      for (const p of personajes)
+        await pedirTirada({ ...c, privado: null }, p.id, {
+          tipo: "iniciativa",
+          bono: modificador(p.des),
+          // Instinto salvaje (bárbaro 7): ventaja. Es una prueba de Destreza: cuentan el agotamiento y las condiciones.
+          modo: modoPorRasgos(p, "des", enClase(p as never, "barbaro").nivel >= 7 ? "ventaja" : "normal"),
+        });
       // El jefe tiene el doble de vida: cuenta como dos de su tipo.
       const vds = e.enemigos.flatMap((x) =>
         Array<number>(x.cantidad * (x.jefe ? 2 : 1)).fill(Number(delCatalogo(x.monstruo).vd)),
       );
       return {
-        orden: tiradas.map((t) => `${combate.participantes.get(t.id)!.nombre} (${t.total})`),
+        pendiente: `Que tiren iniciativa ${personajes.map((p) => p.nombre).join(", ")}: ya les apareció el botón.`,
+        enemigos: tiradas.map((t) => combate.participantes.get(t.id)!.nombre),
         luz,
         dificultad: dificultadDe(
           personajes.map((p) => p.nivel),
           vds,
         ).dificultad,
-        ...r,
       };
     },
   ),
@@ -2101,9 +2167,20 @@ export const HERRAMIENTAS_COMBATE = [
 
   herramienta(
     "pasar_turno",
-    "Termina el turno actual del combate. Los enemigos que siguen juegan solos (eligen a quién atacar y se tiran sus ataques); devuelve lo que hicieron y de qué personaje es el turno ahora. Narrá lo que hicieron.",
+    "Termina el turno actual del combate. Los enemigos que siguen juegan solos (eligen a quién atacar y se tiran sus ataques); devuelve lo que hicieron y de qué personaje es el turno ahora. Narrá lo que hicieron. Si el turno es de un enemigo (recién se tiró la iniciativa), lo juega.",
     z.object({}),
-    async (c) => hastaUnJugador(c, await activo(c), true),
+    async (c) => {
+      const co = await activo(c);
+      const turno = turnoActual(co);
+      const [falta] = await c.tx`select 1 from tirada where personaje_id = ${turno.personajeId}
+        and estado = 'pendiente' and tipo = 'muerte'`;
+      if (falta)
+        throw new ErrorHerramienta(
+          `${turno.nombre} todavía no tiró su salvación de muerte: ya le apareció el botón, esperá su resultado.`,
+        );
+      // Con la iniciativa recién tirada, el primero todavía no jugó.
+      return hastaUnJugador(c, co, !esEnemigo(turno) && !co.recienOrdenado);
+    },
   ),
 
   herramienta(
@@ -2277,6 +2354,7 @@ export async function moverMiFicha(perfilId: string, codigoSala: string, hasta: 
     if (!pj) throw new ErrorSala("Todavía no tenés personaje en esta sala.");
     const co = await cargar(tx, pj.campania_id, true);
     if (!co) throw new ErrorSala("No hay ningún combate en curso.");
+    if (co.faltanIniciativa) throw new ErrorSala("La pelea empieza cuando todos tiren iniciativa.");
     const turno = co.participantes.get(co.orden[co.indice]!)!;
     if (turno.personajeId !== pj.id) throw new ErrorSala(`Es el turno de ${turno.nombre}: esperá el tuyo.`);
     if (!enPie(turno) || !turno.pos) throw new ErrorSala("Ahora no podés moverte.");
@@ -2344,6 +2422,7 @@ export async function deshacerMovimiento(perfilId: string, codigoSala: string): 
     if (!pj) throw new ErrorSala("Todavía no tenés personaje en esta sala.");
     const co = await cargar(tx, pj.campania_id, true);
     if (!co) throw new ErrorSala("No hay ningún combate en curso.");
+    if (co.faltanIniciativa) throw new ErrorSala("La pelea empieza cuando todos tiren iniciativa.");
     const turno = co.participantes.get(co.orden[co.indice]!)!;
     if (turno.personajeId !== pj.id) throw new ErrorSala(`Es el turno de ${turno.nombre}: esperá el tuyo.`);
     if (turno.movido === 0) throw new ErrorSala("Todavía no te moviste en este turno.");
@@ -2393,6 +2472,8 @@ export interface VistaCombate {
   luz: Luz;
   /** Pelean bajo el agua. */
   agua: boolean;
+  /** Quiénes no tiraron iniciativa: la pelea todavía no empezó. null si ya hay orden. */
+  faltanIniciativa: string[] | null;
   /** Los ataques con la acción de quien tiene el turno, si es un personaje: los que hizo y los que tiene. */
   ataques: { hechos: number; max: number } | null;
   /** La luz de cada casilla, fila por fila: "2" brillante, "1" tenue, "0" oscuridad. */
@@ -2447,8 +2528,9 @@ export async function verCombate(campaniaId: string): Promise<VistaCombate | nul
   return {
     ronda: co.ronda,
     agua: co.agua,
+    faltanIniciativa: co.faltanIniciativa,
     ataques: golpes ? { hechos: golpes.hechos, max: golpes.max } : null,
-    turnoDe: turno.nombre,
+    turnoDe: co.faltanIniciativa ? "" : turno.nombre,
     restantes: restantes(co, turno),
     movido: turno.movido,
     deshacible:
@@ -2472,7 +2554,7 @@ export async function verCombate(campaniaId: string): Promise<VistaCombate | nul
         pv: p.pv,
         pvMax: p.pvMax,
         estado: esEnemigo(p) ? pvAproximado(p.pv, p.pvMax) : p.estado,
-        actual: i === co.indice,
+        actual: i === co.indice && !co.faltanIniciativa,
         personajeId: p.personajeId,
         pos: p.pos,
         jefe: p.jefe,

@@ -1,7 +1,8 @@
 import "server-only";
 import { ErrorSala } from "@/modulos/campania";
 import { db } from "@/modulos/db";
-import { quitarDelOrden } from "@/modulos/reglas";
+import { quitarDelOrden, rngDelSistema } from "@/modulos/reglas";
+import { cargar, empezarPelea } from "./combate";
 import { cerrarVotacion, votacionAbierta } from "./votaciones";
 
 /**
@@ -40,9 +41,15 @@ export async function expulsarJugador(duenioId: string, codigoSala: string, perf
           version = version + 1, updated_at = now() where id = ${co.id}`;
       }
     }
+    const [faltaba] = await tx`select 1 from participante
+      where combate_id = ${co?.id ?? null} and personaje_id = any(${ids}::uuid[]) and iniciativa is null`;
     // Una misión personal sin su personaje pasaría a ser del grupo.
     if (ids.length) await tx`delete from mision where personaje_id = any(${ids}::uuid[])`;
     await tx`delete from personaje where id = any(${ids}::uuid[])`;
+    // Solo faltaba su iniciativa: la pelea empieza con los que quedan.
+    const pelea = faltaba && (await cargar(tx, c.id, true));
+    if (pelea && !pelea.faltanIniciativa)
+      await empezarPelea({ tx, campaniaId: c.id, rng: rngDelSistema }, pelea);
     await tx`delete from miembro where campania_id = ${c.id} and perfil_id = ${perfilId}`;
     if (!ids.length) return { campaniaId: c.id as string, despertarDm: false };
 

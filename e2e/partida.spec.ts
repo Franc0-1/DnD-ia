@@ -139,6 +139,10 @@ test("crear el personaje charlando con la IA", async ({ page }) => {
   const ficha = page.getByRole("region", { name: "Ficha de Nera" });
   await expect(ficha).toContainText("Elfo · explorador nivel 1");
   await expect(ficha).toContainText("CA 16");
+  // El equipo elegido de su clase, el de su trasfondo (forastero) y su oro.
+  await expect(ficha).toContainText("Espada corta (2)");
+  await expect(ficha).toContainText("Trampa de caza");
+  await expect(ficha).toContainText("10 monedas de oro");
   await page.screenshot({ path: "test-results/creacion.png", fullPage: true });
   await page.getByRole("button", { name: "Jugar con Nera" }).click();
   await page.waitForURL(`/sala/${codigo}`);

@@ -1,6 +1,9 @@
-import { claseArmadura, type Armadura } from "./armaduras";
+import { armaduraEn, esEscudo } from "./armaduras";
+import { reconocerArma } from "./armas";
 import { ErrorReglas } from "./azar";
 import { pvMaximos, type Clase } from "./clases";
+import { caDe, puestoAjeno, sabeUsarArma, type Puesto } from "./competencias";
+import { equipoInicial, type EleccionEquipo, type Trasfondo } from "./equipo-inicial";
 import { ATRIBUTOS, esHabilidad, modificador, type Atributo, type Habilidad } from "./ficha";
 import { NOMBRE_HABILIDAD } from "./textos";
 
@@ -38,10 +41,6 @@ interface DatosClase {
   /** De cuáles habilidades elige y cuántas. null: de cualquiera. */
   habilidades: Habilidad[] | null;
   cuantas: number;
-  /** Equipo inicial del SRD (la opción con más CA). `sinArmadura`: Defensa sin armadura, suma ese atributo. */
-  armadura: Armadura | null;
-  escudo: boolean;
-  sinArmadura?: Atributo;
 }
 
 const H = (...h: Habilidad[]) => h;
@@ -59,11 +58,8 @@ export const CLASES_INICIALES: Record<Clase, DatosClase> = {
       "supervivencia",
     ),
     cuantas: 2,
-    armadura: null,
-    escudo: false,
-    sinArmadura: "con",
   },
-  bardo: { salvaciones: ["des", "car"], habilidades: null, cuantas: 3, armadura: "cuero", escudo: false },
+  bardo: { salvaciones: ["des", "car"], habilidades: null, cuantas: 3 },
   brujo: {
     salvaciones: ["sab", "car"],
     habilidades: H(
@@ -76,15 +72,11 @@ export const CLASES_INICIALES: Record<Clase, DatosClase> = {
       "religion",
     ),
     cuantas: 2,
-    armadura: "cuero",
-    escudo: false,
   },
   clerigo: {
     salvaciones: ["sab", "car"],
     habilidades: H("historia", "perspicacia", "medicina", "persuasion", "religion"),
     cuantas: 2,
-    armadura: "cota_de_escamas",
-    escudo: true,
   },
   druida: {
     salvaciones: ["intel", "sab"],
@@ -99,8 +91,6 @@ export const CLASES_INICIALES: Record<Clase, DatosClase> = {
       "supervivencia",
     ),
     cuantas: 2,
-    armadura: "cuero",
-    escudo: true,
   },
   explorador: {
     salvaciones: ["fue", "des"],
@@ -115,8 +105,6 @@ export const CLASES_INICIALES: Record<Clase, DatosClase> = {
       "supervivencia",
     ),
     cuantas: 3,
-    armadura: "cota_de_escamas",
-    escudo: false,
   },
   guerrero: {
     salvaciones: ["fue", "con"],
@@ -131,37 +119,26 @@ export const CLASES_INICIALES: Record<Clase, DatosClase> = {
       "supervivencia",
     ),
     cuantas: 2,
-    armadura: "cota_de_malla",
-    escudo: true,
   },
   hechicero: {
     salvaciones: ["con", "car"],
     habilidades: H("arcanos", "engano", "perspicacia", "intimidacion", "persuasion", "religion"),
     cuantas: 2,
-    armadura: null,
-    escudo: false,
   },
   mago: {
     salvaciones: ["intel", "sab"],
     habilidades: H("arcanos", "historia", "perspicacia", "investigacion", "medicina", "religion"),
     cuantas: 2,
-    armadura: null,
-    escudo: false,
   },
   monje: {
     salvaciones: ["fue", "des"],
     habilidades: H("acrobacias", "atletismo", "historia", "perspicacia", "religion", "sigilo"),
     cuantas: 2,
-    armadura: null,
-    escudo: false,
-    sinArmadura: "sab",
   },
   paladin: {
     salvaciones: ["sab", "car"],
     habilidades: H("atletismo", "perspicacia", "intimidacion", "medicina", "persuasion", "religion"),
     cuantas: 2,
-    armadura: "cota_de_malla",
-    escudo: true,
   },
   picaro: {
     salvaciones: ["des", "intel"],
@@ -178,100 +155,7 @@ export const CLASES_INICIALES: Record<Clase, DatosClase> = {
       "juego_de_manos",
       "sigilo",
     ),
-    // shortcut: sin las 2 pericias del pícaro (bono doble), cuando la creación las pregunte se suman como "pericia:".
     cuantas: 4,
-    armadura: "cuero",
-    escudo: false,
-  },
-};
-
-/** Arma inicial: nombre, dado, tipo de daño y con qué atributo pega ("fino": el mejor entre Fuerza y Destreza). */
-type Arma = [string, string, string, "fue" | "des" | "fino"];
-/**
- * Equipo inicial del SRD 5.1 de cada clase (la opción que coincide con la armadura de CLASES_INICIALES).
- * shortcut: sin el equipo del trasfondo ni las opciones de la clase; el jugador las cambia charlando con el DM.
- */
-const EQUIPO_INICIAL: Record<Clase, { armas: Arma[]; resto: string[] }> = {
-  barbaro: {
-    armas: [
-      ["Gran hacha", "1d12", "cortante", "fue"],
-      ["Hacha de mano (2, arrojadizas)", "1d6", "cortante", "fue"],
-    ],
-    resto: ["4 jabalinas", "Paquete de explorador"],
-  },
-  bardo: {
-    armas: [
-      ["Estoque", "1d8", "perforante", "fino"],
-      ["Daga", "1d4", "perforante", "fino"],
-    ],
-    resto: ["Armadura de cuero", "Laúd", "Paquete de diplomático"],
-  },
-  brujo: {
-    armas: [
-      ["Ballesta ligera (20 virotes)", "1d8", "perforante", "des"],
-      ["Daga (2)", "1d4", "perforante", "fino"],
-    ],
-    resto: ["Armadura de cuero", "Canalizador arcano", "Paquete de erudito"],
-  },
-  clerigo: {
-    armas: [
-      ["Maza", "1d6", "contundente", "fue"],
-      ["Ballesta ligera (20 virotes)", "1d8", "perforante", "des"],
-    ],
-    resto: ["Cota de escamas", "Escudo", "Símbolo sagrado", "Paquete de sacerdote"],
-  },
-  druida: {
-    armas: [["Cimitarra", "1d6", "cortante", "fino"]],
-    resto: ["Escudo de madera", "Armadura de cuero", "Foco druídico", "Paquete de explorador"],
-  },
-  explorador: {
-    armas: [
-      ["Espada corta (2)", "1d6", "perforante", "fino"],
-      ["Arco largo (20 flechas)", "1d8", "perforante", "des"],
-    ],
-    resto: ["Cota de escamas", "Paquete de explorador"],
-  },
-  guerrero: {
-    armas: [
-      ["Espada larga", "1d8", "cortante", "fue"],
-      ["Ballesta ligera (20 virotes)", "1d8", "perforante", "des"],
-    ],
-    resto: ["Cota de malla", "Escudo", "Paquete de explorador"],
-  },
-  hechicero: {
-    armas: [
-      ["Ballesta ligera (20 virotes)", "1d8", "perforante", "des"],
-      ["Daga (2)", "1d4", "perforante", "fino"],
-    ],
-    resto: ["Bolsa de componentes", "Paquete de explorador"],
-  },
-  mago: {
-    armas: [
-      ["Bastón", "1d6", "contundente", "fue"],
-      ["Daga", "1d4", "perforante", "fino"],
-    ],
-    resto: ["Libro de conjuros", "Bolsa de componentes", "Paquete de erudito"],
-  },
-  monje: {
-    armas: [
-      ["Espada corta", "1d6", "perforante", "fino"],
-      ["Dardos (10)", "1d4", "perforante", "fino"],
-    ],
-    resto: ["Paquete de explorador"],
-  },
-  paladin: {
-    armas: [
-      ["Espada larga", "1d8", "cortante", "fue"],
-      ["Jabalina (5)", "1d6", "perforante", "fue"],
-    ],
-    resto: ["Cota de malla", "Escudo", "Símbolo sagrado", "Paquete de sacerdote"],
-  },
-  picaro: {
-    armas: [
-      ["Estoque", "1d8", "perforante", "fino"],
-      ["Arco corto (20 flechas)", "1d6", "perforante", "des"],
-    ],
-    resto: ["Armadura de cuero", "Herramientas de ladrón", "Paquete de ladrón"],
   },
 };
 
@@ -299,7 +183,17 @@ export interface EleccionNivel1 {
   habilidadesTrasfondo: string[];
   trucos?: string[];
   conjuros?: string[];
+  /** El trasfondo del manual del que salen su equipo y su oro, y lo que elige si deja elegir. */
+  trasfondo: Trasfondo;
+  eligeTrasfondo: string | null;
+  equipoClase: readonly EleccionEquipo[];
+  /** Pericia del pícaro: dos de sus habilidades, o una y las herramientas de ladrón. Vacío en las demás. */
+  pericias: readonly string[];
 }
+
+export const HERRAMIENTAS_DE_LADRON = "herramientas_ladron";
+/** Cómo queda anotada en los rasgos la pericia con las herramientas de ladrón (no es una habilidad). */
+export const PERICIA_LADRON = "Pericia con herramientas de ladrón";
 
 const nombres = (hs: readonly string[]) =>
   hs.map((h) => (esHabilidad(h) ? NOMBRE_HABILIDAD[h] : h)).join(", ");
@@ -338,9 +232,30 @@ export function crearNivel1(e: EleccionNivel1) {
     ATRIBUTOS.map((a) => [a, e.asignacion[a] + ((raza.bonos as Partial<Record<Atributo, number>>)[a] ?? 0)]),
   ) as Record<Atributo, number>;
   const mod = (a: Atributo) => modificador(atributos[a]);
-  const ca = clase.sinArmadura
-    ? 10 + mod("des") + mod(clase.sinArmadura)
-    : claseArmadura({ armadura: clase.armadura, modDes: mod("des"), escudo: clase.escudo });
+  const suyas = [...yaTiene, ...deTrasfondo];
+  const pericias = [...new Set(e.pericias)];
+  if (
+    pericias.length !== (e.clase === "picaro" ? 2 : 0) ||
+    pericias.some((h) => h !== HERRAMIENTAS_DE_LADRON && !suyas.includes(h))
+  )
+    throw new ErrorReglas(
+      e.clase === "picaro"
+        ? `Un picaro elige 2 pericias distintas entre sus habilidades (${suyas.join(", ")}) y ${HERRAMIENTAS_DE_LADRON}.`
+        : `Un ${e.clase} no tiene pericias en el nivel 1: van vacías.`,
+    );
+  const quien = { clase: e.clase, subclase: null, nivel: 1, otras_clases: [], raza: raza.nombre, atributos };
+  const { equipo, oro } = equipoInicial({
+    ...e,
+    sabe: (cosa) => {
+      const arma = reconocerArma(cosa);
+      return arma ? sabeUsarArma(quien, arma) : !puestoAjeno(quien, { armadura: cosa, escudo: null });
+    },
+  });
+  // Se pone la armadura y el escudo que le tocaron.
+  const puesto: Puesto = {
+    armadura: equipo.find((x) => armaduraEn(x)) ?? null,
+    escudo: equipo.find(esEscudo) ?? null,
+  };
   const magia = CONJUROS_INICIALES[e.clase];
   const trucos = [...new Set(e.trucos ?? [])];
   const conjuros = [...new Set(e.conjuros ?? [])];
@@ -352,24 +267,20 @@ export function crearNivel1(e: EleccionNivel1) {
         : `Un ${e.clase} no lanza conjuros en el nivel 1: trucos y conjuros van vacíos.`,
     );
 
-  const { armas, resto } = EQUIPO_INICIAL[e.clase];
-  // Todas las clases son competentes con sus armas iniciales: bono = atributo + 2 en nivel 1.
-  const ataques = armas.map(([nombre, dado, tipo, atributo]) => {
-    const m = atributo === "fino" ? Math.max(mod("fue"), mod("des")) : mod(atributo);
-    const s = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
-    return `${nombre}: ${s(m + 2)}, ${dado}${m === 0 ? "" : s(m)} ${tipo}`;
-  });
   return {
     atributos,
-    equipo: [...armas.map(([nombre]) => nombre), ...resto],
-    ataques,
+    equipo,
+    oro,
+    puesto,
     conjuros: [...trucos.map((t) => `${t} (truco)`), ...conjuros],
     pvMax: pvMaximos(e.clase, 1, mod("con")),
-    ca,
+    ca: caDe(quien, puesto),
     velocidad: raza.velocidad,
     competencias: [
       ...clase.salvaciones.map((a) => `salvacion:${a}`),
-      ...[...yaTiene, ...deTrasfondo].map((h) => `habilidad:${h}`),
+      ...suyas.map((h) => `habilidad:${h}`),
+      ...pericias.filter(esHabilidad).map((h) => `pericia:${h}`),
     ],
+    rasgos: pericias.includes(HERRAMIENTAS_DE_LADRON) ? [PERICIA_LADRON] : [],
   };
 }

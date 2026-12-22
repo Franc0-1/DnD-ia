@@ -6,7 +6,8 @@ import { db } from "@/modulos/db";
 import { guardarPersonaje, verHoja, type Borrador } from "@/modulos/personajes";
 import { type Rng } from "@/modulos/reglas";
 import { verCombate } from "./combate";
-import { ejecutarHerramienta, tirarPedida } from "./index";
+import { tirarPedida } from "./index";
+import { ejecutarYEmpezar } from "./iniciativa-de-prueba";
 
 const ficha = (nombre: string, cambios: Partial<Borrador> = {}): Borrador => ({
   nombre,
@@ -45,7 +46,7 @@ describe.skipIf(!process.env.DATABASE_URL)("condiciones, agotamiento y defensas 
   const salas: string[] = [];
   let n = 0;
   const usar = async (campania: string, name: string, input: unknown, rng: Rng = fijo(0.5)) => {
-    const r = await ejecutarHerramienta(
+    const r = await ejecutarYEmpezar(
       campania,
       { type: "tool_use", id: `toolu_c${n++}`, name, input } as Anthropic.ToolUseBlock,
       rng,

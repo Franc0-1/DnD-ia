@@ -620,8 +620,17 @@ function Combate({
         Combate
       </h2>
       <p aria-live="polite" className="text-sm text-tinta-suave">
-        Combate · Ronda {combate.ronda} · Turno actual:{" "}
-        <strong className="text-tinta">{combate.turnoDe}</strong>
+        {combate.faltanIniciativa ? (
+          <>
+            ¡Empieza una pelea! Falta que tiren iniciativa:{" "}
+            <strong className="text-tinta">{combate.faltanIniciativa.join(", ")}</strong>
+          </>
+        ) : (
+          <>
+            Combate · Ronda {combate.ronda} · Turno actual:{" "}
+            <strong className="text-tinta">{combate.turnoDe}</strong>
+          </>
+        )}
       </p>
       {/* Una sola fila en el orden de la ronda: el color del borde dice de qué lado está cada uno. */}
       <ol
@@ -630,7 +639,7 @@ function Combate({
       >
         {combate.participantes.map((p, i) => (
           // El lugar en la ronda: único aunque dos enemigos se llamen igual (combates viejos).
-          <Luchador key={i} p={p} turno={i + 1} clase={clases[p.nombre]} />
+          <Luchador key={i} p={p} turno={combate.faltanIniciativa ? null : i + 1} clase={clases[p.nombre]} />
         ))}
       </ol>
       {combate.estados.length > 0 && <p className="text-xs text-tinta">{combate.estados.join(" · ")}</p>}
@@ -655,7 +664,8 @@ function Luchador({
   clase,
 }: {
   p: NonNullable<Mesa["combate"]>["participantes"][number];
-  turno: number;
+  /** null si todavía no hay orden. */
+  turno: number | null;
   clase: string | undefined;
 }) {
   const [pv, max] = (p.pv ?? "").split("/").map(Number);
@@ -670,12 +680,14 @@ function Luchador({
             : "border-vida/60 bg-papel-2"
       } ${fuera ? "opacity-60" : ""}`}
     >
-      <span
-        className={`w-4 text-center text-xs font-bold tabular-nums ${p.actual ? "" : "text-tinta-suave"}`}
-      >
-        <span className="sr-only">Turno </span>
-        {turno}
-      </span>
+      {turno !== null && (
+        <span
+          className={`w-4 text-center text-xs font-bold tabular-nums ${p.actual ? "" : "text-tinta-suave"}`}
+        >
+          <span className="sr-only">Turno </span>
+          {turno}
+        </span>
+      )}
       <Retrato clase={clase} enemigo={p.enemigo} />
       <span className="flex flex-col">
         <span className={`flex items-baseline gap-1.5 ${fuera ? "line-through" : ""}`}>
@@ -913,7 +925,7 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
       <p className="text-sm text-tinta-suave">
         {mia
           ? `Es tu turno: te quedan ${combate.restantes} pies (${combate.restantes / 5} casillas). Tocá una casilla marcada o arrastrá tu ficha para moverte; después contale al DM qué hacés.${combate.ataques && combate.ataques.max > 0 ? ` Ataques: hiciste ${combate.ataques.hechos} de ${combate.ataques.max}.` : ""}`
-          : `Cada casilla son 5 pies. Turno de ${combate.turnoDe}.`}
+          : `Cada casilla son 5 pies. ${combate.faltanIniciativa ? "Se está tirando la iniciativa." : `Turno de ${combate.turnoDe}.`}`}
       </p>
       {/* Sin zoom, las casillas se achican hasta que entra la grilla entera; con zoom, se desliza. */}
       <div ref={marco} className="@container overflow-x-auto">

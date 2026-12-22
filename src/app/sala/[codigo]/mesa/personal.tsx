@@ -454,6 +454,16 @@ export function FormularioHablar({
           </button>
         </div>
       )}
+      {/* Falta la iniciativa de otro (si la que falta es la tuya, tenés el botón para tirarla). */}
+      {combate?.faltanIniciativa &&
+        !combate.participantes.some((p) => p.mio && combate.faltanIniciativa!.includes(p.nombre)) && (
+          <Saltear
+            key={combate.paraSaltear}
+            codigo={codigo}
+            faltan={combate.paraSaltear}
+            texto={`${combate.faltanIniciativa.join(" y ")} no contesta: que el sistema tire su iniciativa`}
+          />
+        )}
       {espera && (
         <div className="flex flex-col gap-1 rounded-xl border border-linea bg-papel-2 px-3 py-2 text-sm">
           <p role="status" className="flex items-start gap-2">
@@ -473,7 +483,12 @@ export function FormularioHablar({
               Usar mi reacción ahora (una por ronda)
             </label>
           )}
-          <Saltear key={combate!.paraSaltear} codigo={codigo} de={espera.de} faltan={combate!.paraSaltear} />
+          <Saltear
+            key={combate!.paraSaltear}
+            codigo={codigo}
+            faltan={combate!.paraSaltear}
+            texto={`${espera.de} no contesta: saltear su turno`}
+          />
         </div>
       )}
       <label htmlFor="hablar" className="text-sm font-bold bajo:sr-only">
@@ -532,7 +547,7 @@ export function FormularioHablar({
 }
 
 /** Cuando quien tiene el turno hace rato que no juega: cualquiera puede pedir que la pelea siga. */
-function Saltear({ codigo, de, faltan }: { codigo: string; de: string; faltan: number }) {
+function Saltear({ codigo, texto, faltan }: { codigo: string; texto: string; faltan: number }) {
   const router = useRouter();
   const [listo, setListo] = useState(faltan === 0);
   const [error, setError] = useState<string | null>(null);
@@ -559,7 +574,7 @@ function Saltear({ codigo, de, faltan }: { codigo: string; de: string; faltan: n
         }
         className="min-h-11 cursor-pointer rounded-lg border border-cuero bg-papel px-3 font-bold disabled:opacity-60"
       >
-        {salteando ? "Avisando al DM…" : `${de} no contesta: saltear su turno`}
+        {salteando ? "Un momento…" : texto}
       </button>
       {error && (
         <p role="alert" className="text-enemigo">

@@ -18,10 +18,19 @@ const PERSONAJE_ENSAYO = {
     asignacion: { fue: 12, des: 15, con: 13, intel: 10, sab: 14, car: 8 },
     habilidades_clase: ["sigilo", "supervivencia", "naturaleza"],
     habilidades_trasfondo: ["atletismo", "perspicacia"],
+    trasfondo_manual: "forastero",
+    elige_trasfondo: null,
+    pericias: [],
+    // Cota de escamas, dos espadas cortas y paquete de explorador.
+    equipo_clase: [
+      { opcion: "a", elegido: [] },
+      { opcion: "a", elegido: [] },
+      { opcion: "b", elegido: [] },
+    ],
     // El explorador no tiene conjuros en el nivel 1.
     trucos: [],
     conjuros: [],
-    equipo_trasfondo: ["Ropa de viajero", "Un trozo de corteza del bosque quemado"],
+    equipo_trasfondo: ["Un trozo de corteza del bosque quemado"],
     historia: "Nera creció en un bosque que ya no existe. Busca a quienes lo quemaron.",
   },
 };

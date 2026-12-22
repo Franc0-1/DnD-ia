@@ -95,8 +95,10 @@ export interface Mesa {
   /** Sin los PV exactos de los enemigos: los jugadores ven solo "herido", "muy herido". */
   combate: {
     ronda: number;
+    /** Quiénes no tiraron iniciativa todavía (la pelea no empezó y no hay turnos); null si ya hay orden. */
+    faltanIniciativa: string[] | null;
     turnoDe: string;
-    /** Es el turno de tu personaje: podés mover tu ficha. */
+    /** Es el turno de tu personaje y está en pie: podés mover tu ficha. */
     miTurno: boolean;
     /** Le toca a otro jugador: hay que esperar, salvo que tengas una reacción para usar. null si podés hablar. */
     espera: { de: string; reaccion: boolean } | null;
@@ -447,6 +449,7 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
     pensando: Boolean(turno),
     combate: combate && {
       ronda: combate.ronda,
+      faltanIniciativa: combate.faltanIniciativa,
       turnoDe: combate.turnoDe,
       espera: c.personaje_id ? await turnoDeOtro(c.id, c.personaje_id) : null,
       paraSaltear:
@@ -454,7 +457,9 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
           await sql`select greatest(0, ${MINUTOS_SIN_JUGAR * 60000} - 1000 * extract(epoch from now() - ${ultimaJugada(sql)}))::int as ms
           from combate co where co.campania_id = ${c.id} and co.estado = 'activo'`
         )[0]?.ms ?? 0,
-      miTurno: combate.participantes.some((p) => p.actual && p.personajeId === c.personaje_id),
+      miTurno: combate.participantes.some(
+        (p) => p.actual && p.personajeId === c.personaje_id && p.estado === "consciente",
+      ),
       agua: combate.agua,
       ataques: combate.ataques,
       restantes: combate.restantes,

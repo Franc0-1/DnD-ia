@@ -15,23 +15,25 @@ export interface Orden {
 }
 
 /**
- * Tira iniciativa y ordena de mayor a menor. Empate: gana el de más bono, y si siguen empatados, al azar.
+ * El orden de los turnos, de mayor a menor. Empate: gana el de más bono, y si siguen empatados, al azar.
  * (El desempate por bono es una variante: el SRD deja que lo decidan el DM y los jugadores.)
  */
+export const ordenarIniciativa = <T extends { total: number; bono: number }>(
+  tiradas: readonly T[],
+  rng: Rng,
+) =>
+  tiradas
+    .map((t) => ({ t, desempate: rng() }))
+    .sort((a, b) => b.t.total - a.t.total || b.t.bono - a.t.bono || b.desempate - a.desempate)
+    .map(({ t }) => t);
+
+/** Tira iniciativa por todos y los ordena. */
 export function tirarIniciativa(combatientes: readonly Combatiente[], rng: Rng) {
-  return combatientes
-    .map((c) => {
-      const natural = c.ventaja ? Math.max(entero(rng, 1, 20), entero(rng, 1, 20)) : entero(rng, 1, 20);
-      return {
-        id: c.id,
-        natural,
-        total: natural + c.bonoIniciativa,
-        bono: c.bonoIniciativa,
-        desempate: rng(),
-      };
-    })
-    .sort((a, b) => b.total - a.total || b.bono - a.bono || b.desempate - a.desempate)
-    .map(({ id, natural, total }) => ({ id, natural, total }));
+  const tiradas = combatientes.map((c) => {
+    const natural = c.ventaja ? Math.max(entero(rng, 1, 20), entero(rng, 1, 20)) : entero(rng, 1, 20);
+    return { id: c.id, natural, total: natural + c.bonoIniciativa, bono: c.bonoIniciativa };
+  });
+  return ordenarIniciativa(tiradas, rng).map(({ id, natural, total }) => ({ id, natural, total }));
 }
 
 /** Rechaza un orden imposible (por ejemplo, rearmado desde la base). */

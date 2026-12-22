@@ -1,4 +1,5 @@
-import { ErrorReglas, entero, type Rng } from "./azar";
+import { ErrorReglas, type Rng } from "./azar";
+import { tirarD20, type Modo } from "./dados";
 
 /**
  * suave: un personaje a 0 PV queda inconsciente pero nunca muere (tres fallos lo estabilizan).
@@ -110,21 +111,24 @@ export function recuperarEstable(v: Vida): Vida {
   return estaEstable(v) ? { ...v, pv: 1, estado: "consciente", exitos: 0, fallos: 0 } : v;
 }
 
-/** Salvación de muerte al empezar el turno a 0 PV. */
+/** Salvación de muerte al empezar el turno a 0 PV. `d`: con ventaja o desventaja, y lo que se le suma. */
 export function tirarSalvacionMuerte(
   v: Vida,
   rng: Rng,
   modo: ModoMuerte,
-): { vida: Vida; natural: number | null } {
+  d: { modo: Modo; bono: number } = { modo: "normal", bono: 0 },
+): { vida: Vida; natural: null } | { vida: Vida; natural: number; d20: number[]; total: number } {
   validarVida(v);
   if (v.estado !== "inconsciente" || estaEstable(v) || modo === "monstruo") return { vida: v, natural: null };
-  const natural = entero(rng, 1, 20);
-  if (natural === 20) return { vida: { ...v, pv: 1, estado: "consciente", exitos: 0, fallos: 0 }, natural };
-  const exitos = v.exitos + (natural >= 10 ? 1 : 0);
-  const fallos = v.fallos + (natural === 1 ? 2 : natural < 10 ? 1 : 0);
-  if (exitos >= 3) return { vida: estabilizar(v), natural };
+  const { natural, d20, total } = tirarD20(d.bono, d.modo, rng);
+  const tirada = { natural, d20, total };
+  if (natural === 20) return { vida: { ...v, pv: 1, estado: "consciente", exitos: 0, fallos: 0 }, ...tirada };
+  const pasa = natural !== 1 && total >= 10;
+  const exitos = v.exitos + (pasa ? 1 : 0);
+  const fallos = v.fallos + (natural === 1 ? 2 : pasa ? 0 : 1);
+  if (exitos >= 3) return { vida: estabilizar(v), ...tirada };
   if (fallos >= 3) {
-    return { vida: modo === "suave" ? estabilizar(v) : { ...morir(v), fallos: 3 }, natural };
+    return { vida: modo === "suave" ? estabilizar(v) : { ...morir(v), fallos: 3 }, ...tirada };
   }
-  return { vida: { ...v, exitos, fallos }, natural };
+  return { vida: { ...v, exitos, fallos }, ...tirada };
 }

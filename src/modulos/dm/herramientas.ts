@@ -97,6 +97,8 @@ import {
   enClase,
   gastarEspacio,
   mejorDado,
+  bonoCompetencia,
+  PERICIA_LADRON,
   recuperarPacto,
 } from "@/modulos/reglas";
 
@@ -134,11 +136,32 @@ const HERRAMIENTAS = [
         .describe("Habilidad (ej. 'percepcion'), atributo (ej. 'fue') o salvación (ej. 'salvacion_des')"),
       cd: z.number().int().min(1).max(30).describe("Dificultad: 10 fácil, 15 media, 20 difícil"),
       modo: z.enum(["normal", "ventaja", "desventaja"]).default("normal"),
+      herramientas_de_ladron: z
+        .boolean()
+        .default(false)
+        .describe(
+          "Para abrir una cerradura o desarmar una trampa con sus herramientas de ladrón (tirada 'des')",
+        ),
     }),
     async (c, e) => {
       const p = await personaje(c, e.personaje);
       const t = tirable(e.tirada);
-      const { nombre, bono, atributo } = await bonoDe(c, p, t);
+      const suyo = await bonoDe(c, p, t);
+      const { atributo } = suyo;
+      let { nombre, bono } = suyo;
+      if (e.herramientas_de_ladron) {
+        if (e.tirada !== "des")
+          throw new ErrorHerramienta("Con herramientas de ladrón la tirada es 'des' (Destreza).");
+        if (!(await lleva(c, p, /herramientas de ladr|thieves'? tools/)))
+          throw new ErrorHerramienta(`${p.nombre} no tiene herramientas de ladrón.`);
+        nombre += " con herramientas de ladrón";
+        // El pícaro, el criminal y el huérfano saben usarlas; con pericia, el doble.
+        const sabe =
+          enClase(p as never, "picaro").nivel > 0 ||
+          /criminal|hu[eé]rfan/i.test((p.trasfondo as string) ?? "");
+        const veces = ((p.rasgos ?? []) as string[]).includes(PERICIA_LADRON) ? 2 : sabe ? 1 : 0;
+        bono += veces * bonoCompetencia(p.nivel);
+      }
       const porque = t.tipo === "salvacion" && fallaSola(p, atributo);
       if (porque)
         return { personaje: p.nombre, tirada: nombre, falla_sola: porque, nota: "No tira: narrá que falla." };

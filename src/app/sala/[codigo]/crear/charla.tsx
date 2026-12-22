@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import type { Borrador, Charla, Eleccion } from "@/modulos/personajes";
-import { esHabilidad, NOMBRE_HABILIDAD } from "@/modulos/reglas";
+import { esHabilidad, NOMBRE_HABILIDAD, PERICIA_LADRON } from "@/modulos/reglas";
 import { charlarAccion, guardarCreadoAccion } from "./acciones";
 
 const SALUDO =
@@ -130,10 +130,16 @@ export function CharlaCreacion({ sala }: { sala: string }) {
 }
 
 function Ficha({ b }: { b: Borrador }) {
-  const habilidades = b.competencias
-    .filter((c) => c.startsWith("habilidad:"))
-    .map((c) => c.slice("habilidad:".length))
-    .map((h) => (esHabilidad(h) ? NOMBRE_HABILIDAD[h] : h));
+  const con = (prefijo: string) =>
+    b.competencias
+      .filter((c) => c.startsWith(prefijo))
+      .map((c) => c.slice(prefijo.length))
+      .map((h) => (esHabilidad(h) ? NOMBRE_HABILIDAD[h] : h));
+  const habilidades = con("habilidad:");
+  const pericias = [
+    ...con("pericia:"),
+    ...(b.rasgos.includes(PERICIA_LADRON) ? ["Herramientas de ladrón"] : []),
+  ];
   return (
     <section aria-label={`Ficha de ${b.nombre}`} className="rounded-xl border-2 border-oro bg-papel p-5">
       <h2 className="font-titulo text-3xl font-bold">{b.nombre}</h2>
@@ -162,6 +168,11 @@ function Ficha({ b }: { b: Borrador }) {
       <p className="mt-2">
         <b>Bueno en:</b> {habilidades.join(", ")}
       </p>
+      {pericias.length > 0 && (
+        <p className="mt-2">
+          <b>Experto en:</b> {pericias.join(", ")} (el doble de bono)
+        </p>
+      )}
       {b.ataques.length > 0 && (
         <p className="mt-2">
           <b>Ataques:</b> {b.ataques.join(" · ")}
@@ -174,7 +185,7 @@ function Ficha({ b }: { b: Borrador }) {
       )}
       {b.equipo.length > 0 && (
         <p className="mt-2">
-          <b>Lleva:</b> {b.equipo.join(", ")}
+          <b>Lleva:</b> {b.equipo.join(", ")} y {b.monedas.oro} monedas de oro
         </p>
       )}
       {b.historia && <p className="mt-2 font-narracion">{b.historia}</p>}

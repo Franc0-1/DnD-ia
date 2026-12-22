@@ -13,7 +13,15 @@ const nera: Eleccion = {
   habilidades_trasfondo: ["atletismo", "perspicacia"],
   trucos: [],
   conjuros: [],
-  equipo_trasfondo: ["Ropa de viajero", "Un mapa del bosque"],
+  trasfondo_manual: "forastero",
+  elige_trasfondo: null,
+  pericias: [],
+  equipo_clase: [
+    { opcion: "a", elegido: [] },
+    { opcion: "a", elegido: [] },
+    { opcion: "b", elegido: [] },
+  ],
+  equipo_trasfondo: ["Un mapa del bosque"],
   historia: "Creció en un bosque que ya no existe.",
 };
 const ilegal = { ...nera, habilidades_clase: ["sigilo"] };
@@ -59,13 +67,22 @@ describe("creación guiada", () => {
       pvMax: 11,
       pvActual: 11,
       ca: 16,
-      ataques: ["Espada corta (2): +5, 1d6+3 perforante", "Arco largo (20 flechas): +5, 1d8+3 perforante"],
+      puesto: { armadura: "Cota de escamas", escudo: null },
+      monedas: { oro: 10 },
+      ataques: [
+        "Espada corta (2): +5, 1d6+3 perforante",
+        "Arco largo (20 flechas): +5, 1d8+3 perforante",
+        "Bastón: +3, 1d6+1 contundente",
+      ],
       equipo: [
         "Espada corta (2)",
         "Arco largo (20 flechas)",
+        "Bastón",
         "Cota de escamas",
         "Paquete de explorador",
-        "Ropa de viajero",
+        "Trampa de caza",
+        "Trofeo de un animal",
+        "Ropa de viaje",
         "Un mapa del bosque",
       ],
     });
@@ -79,6 +96,11 @@ describe("creación guiada", () => {
       asignacion: { fue: 8, des: 14, con: 13, intel: 15, sab: 12, car: 10 },
       habilidades_clase: ["arcanos", "historia"],
       habilidades_trasfondo: ["sigilo", "perspicacia"],
+      equipo_clase: [
+        { opcion: "a", elegido: [] },
+        { opcion: "b", elegido: [] },
+        { opcion: "a", elegido: [] },
+      ],
       trucos: ["saeta de fuego", "Luz", "Mano de mago"],
       conjuros: [
         "Proyectil mágico",
@@ -121,16 +143,31 @@ describe("creación guiada", () => {
       "Amuleto mágico",
       "Armadura de placas",
     ];
-    expect(borradorDesdeEleccion({ ...nera, equipo_trasfondo }).equipo.slice(4)).toEqual([
+    expect(borradorDesdeEleccion({ ...nera, equipo_trasfondo }).equipo.slice(8)).toEqual([
       "Bastón de peregrino",
       "Escudo de armas de la familia",
     ]);
+  });
+
+  it("el monje pega con Destreza con el arma simple que elija", () => {
+    const monje = borradorDesdeEleccion({
+      ...nera,
+      clase: "monje",
+      habilidades_clase: ["sigilo", "acrobacias"],
+      equipo_clase: [
+        { opcion: "b", elegido: ["Hacha de mano"] },
+        { opcion: "a", elegido: [] },
+      ],
+    });
+    expect(monje.ataques[0]).toBe("Hacha de mano: +5, 1d6+3 cortante");
+    expect(monje.ca).toBe(15); // 10 + Des 3 + Sab 2
   });
 
   it("si tampoco la corrige, avisa con un error claro", async () => {
     const { llm } = crearLlmFalso([
       { objeto: { mensaje: "a", personaje: ilegal } },
       { objeto: { mensaje: "b", personaje: ilegal } },
+      { objeto: { mensaje: "c", personaje: ilegal } },
     ]);
     await expect(charlarCreacion(llm, [{ rol: "jugador", texto: "x" }])).rejects.toThrow(ErrorLlm);
   });

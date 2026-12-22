@@ -12,6 +12,7 @@ import {
   modificador,
   nivelMaximoDeConjuro,
   reconocerArma,
+  SIMPLES,
   type Atributo,
   type Clase,
   sabeUsarArma,
@@ -219,7 +220,8 @@ export function ataqueDelManual(
     const deMonje =
       monje > 0 &&
       !arma.largo &&
-      ["Espada corta", "Bastón", "Lanza", "Garrote", "Maza"].includes(arma.nombre);
+      // La espada corta y las simples cuerpo a cuerpo que no piden las dos manos.
+      (arma.nombre === "Espada corta" || (SIMPLES.includes(arma.nombre) && arma.nombre !== "Gran garrote"));
     return armar(
       aDosManos ? arma.versatil! : arma.dado,
       deMonje ? Math.max(mod, modificador(p.atributos.des)) : mod,

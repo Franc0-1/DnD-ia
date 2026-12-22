@@ -6,6 +6,7 @@ export * from "./tiradas";
 export * from "./vida";
 export * from "./condiciones";
 export * from "./danio";
+export * from "./equipo-inicial";
 export * from "./iniciativa";
 export * from "./encuentros";
 export * from "./clases";
