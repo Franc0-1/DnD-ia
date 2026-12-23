@@ -62,7 +62,7 @@ import {
 } from "./combate";
 import { verExtra } from "./con-que";
 import { usarDisciplina } from "./rasgos-de-subclase";
-import { sacarZonas, soltarDeZonas, zonasDe } from "./zonas";
+import { loFrena, sacarZonas, soltarDeZonas, verQueLlega, zonasDe } from "./zonas";
 import {
   bonoDe,
   dados,
@@ -330,10 +330,20 @@ export function cdDelConjuro(pj: Record<string, unknown>, cj: Conjuro) {
   return cdDe(quienDe(pj), a);
 }
 
-/** El daño de un conjuro con lo que le suman sus rasgos: Estallido agonizante, los trucos potentes del clérigo… */
+/** Los que hacen varias tiradas de daño y suman lo suyo en una sola: la elige el jugador al pegar. */
+export const enUnSoloRayo = (nombre: string) =>
+  buscarConjuro(nombreDeConjuro(nombre))?.nombre === "Rayo abrasador";
+
+/** El daño de un conjuro con lo que le suman sus rasgos. */
 export function danioDeConjuro(pj: Record<string, unknown>, nombre: string, danio: string, tipo: string) {
+  const suma = enUnSoloRayo(nombre) ? 0 : sumaDeConjuro(pj, nombre, tipo);
+  return suma ? `${danio}+${suma}` : danio;
+}
+
+/** Lo que le suman sus rasgos al daño: Estallido agonizante, los trucos potentes del clérigo, la Evocación… */
+export function sumaDeConjuro(pj: Record<string, unknown>, nombre: string, tipo: string) {
   const cj = buscarConjuro(nombreDeConjuro(nombre));
-  if (!cj) return danio;
+  if (!cj) return 0;
   const p = pj as never;
   const rasgos = ((pj.rasgos as string[] | null) ?? []).map(normalizar);
   const mod = (a: Atributo) => Math.max(0, modificador(pj[a] as number));
@@ -346,7 +356,6 @@ export function danioDeConjuro(pj: Record<string, unknown>, nombre: string, dani
     ["Dominio de la Luz", "Dominio del Conocimiento"].some((s) => tieneSubclase(p, "clerigo", s, 8))
   )
     suma += mod("sab");
-  // shortcut: suma en cada tirada del conjuro; el Manual, en una sola (importa en Rayo abrasador).
   if (cj.escuela === "evocación" && enClase(p, "mago").srd && enClase(p, "mago").nivel >= 10)
     suma += mod("intel");
   const dragon = rasgos.find((x) => x.startsWith("linaje draconico: "))?.slice("linaje draconico: ".length);
@@ -357,7 +366,7 @@ export function danioDeConjuro(pj: Record<string, unknown>, nombre: string, dani
     enClase(p, "hechicero").nivel >= 6
   )
     suma += mod("car");
-  return suma ? `${danio}+${suma}` : danio;
+  return suma;
 }
 const DE_DRAGON: Record<string, string> = {
   negro: "acido",
@@ -547,10 +556,13 @@ export async function aplicarConjuro(
   const afecta: string[] = [];
   const salvaciones: string[] = [];
   const co = def.sobre === "enemigos" ? await activo(c) : null;
+  const pelea = co ?? (await combateActivo(c));
   for (const nombre of nombres) {
     if (co) {
       const o = buscar(co, nombre);
       if (!esEnemigo(o) || !enPie(o)) throw new ErrorHerramienta(`${o.nombre} no es un enemigo en pie.`);
+      const yo = [...co.participantes.values()].find((x) => x.personajeId === p.id);
+      if (yo) verQueLlega(co, yo, o, cj.nombre);
       const s = await salvaEnemigo(c, o, def.salva!, activoDe.cd!, { conjuroDe: p.id as string });
       salvaciones.push(s.texto);
       if (s.pasa) continue;
@@ -559,6 +571,11 @@ export async function aplicarConjuro(
       continue;
     }
     const o = await personaje(c, nombre);
+    if (pelea) {
+      const de = (id: string) => [...pelea.participantes.values()].find((x) => x.personajeId === id);
+      const [yo, suyo] = [de(p.id as string), de(o.id)];
+      if (yo && suyo) verQueLlega(pelea, yo, suyo, cj.nombre);
+    }
     if (def.caSinArmadura && (o.puesto as Puesto | null)?.armadura)
       throw new ErrorHerramienta(`${o.nombre} lleva armadura: ${cj.nombre} no le sirve.`);
     await guardarEfectos(c, o.id, con(efectosDe(o)));
@@ -795,6 +812,9 @@ export const HERRAMIENTAS_AREA = [
         throw new ErrorHerramienta(
           `${cj.nombre} está en el mapa: el sistema hace salvar solo a quien lo pisa. No hace falta nada.`,
         );
+      // Los que están detrás de un Globo o en un Campo antimagia ni se enteran.
+      const protegidos = cj ? objetivos.filter((o) => loFrena(co, de, o.pos, cj.nombre)) : [];
+      if (cj && protegidos.length === objetivos.length) verQueLlega(co, de, objetivos[0]!, cj.nombre);
       let cd = e.cd;
       let siPasa = e.si_pasa;
       let danio = e.dados?.replace(/\s/g, "");
@@ -829,7 +849,7 @@ export const HERRAMIENTAS_AREA = [
         conjuro: cj?.concentracion ? cj.nombre : null,
         ...comoDura(e.dura),
       };
-      return salvanTodos(c, co, e, {
+      const r = await salvanTodos(c, co, e, {
         de,
         pj,
         cj: cj ?? null,
@@ -838,9 +858,10 @@ export const HERRAMIENTAS_AREA = [
         danio,
         emboscada,
         pone,
-        objetivos,
+        objetivos: objetivos.filter((o) => !protegidos.includes(o)),
         desde: casilla ?? de.pos,
       });
+      return { ...r, ...(protegidos.length && { no_les_llega: protegidos.map((o) => o.nombre) }) };
     },
   ),
 ];

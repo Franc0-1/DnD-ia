@@ -4,8 +4,8 @@ import type { Atributo } from "./ficha";
 import { distanciaPies, esPared, lineaDeVision, tamanio, type Casilla, type Mapa } from "./grilla";
 
 // Los conjuros que se quedan en el mapa: una nube, un muro, un piso que se vuelve trampa. Qué casillas ocupan y qué le
-// hacen a quien las pisa. Los que solo cuentan algo (Zona de la verdad) o llenan el mapa entero (Tormenta de venganza,
-// Tsunami, Muro prismático) los lleva el DM.
+// hacen a quien las pisa. El Tsunami no está: tarda 1 minuto en lanzarse, así que nunca
+// cae en plena pelea.
 
 /** Lo que le hace a una criatura: con `atributo` salva; sin él, lo recibe y listo. */
 export interface GolpeDeZona {
@@ -19,8 +19,14 @@ export interface GolpeDeZona {
   condicion?: Condicion;
   /** La condición le dura solo este turno (las arcadas). */
   unTurno?: boolean;
+  /** Rondas que le dura la condición; sin el dato, mientras esté el conjuro. */
+  turnos?: number;
   /** Lo empuja estos pies, lejos del lanzador. */
   empuja?: number;
+  /** El que falla no recibe daño: le pasa esto. Se salva una sola vez. */
+  dice?: string;
+  /** Alcanza a esta cantidad, elegidos entre los enemigos (los rayos de la tormenta). */
+  maximo?: number;
 }
 
 export interface DefZona {
@@ -47,6 +53,24 @@ export interface DefZona {
   viento?: boolean;
   /** Adentro no se oye nada: no hay conjuros con palabras ni daño de trueno. */
   silencio?: boolean;
+  /** Los conjuros lanzados de afuera, hasta este nivel, no les hacen nada a los de adentro. */
+  frena?: number;
+  /** Adentro no hay magia: nadie lanza conjuros. */
+  antimagia?: boolean;
+  /** Sale alrededor del lanzador, pero no lo sigue. */
+  propio?: boolean;
+  /** No se puede poner donde ya hay alguien. */
+  vacio?: boolean;
+  /** Lo que le hace a los de adentro en cada turno del lanzador después de lanzarlo; el último se repite. */
+  porTurno?: GolpeDeZona[];
+  /** Cómo cambia desde ese turno. */
+  luego?: Pick<DefZona, "dificil" | "tapa" | "vendaval"> & { turno: number };
+  /** Adentro no se puede tirar con armas a distancia. */
+  vendaval?: boolean;
+  /** En cada turno del lanzador muerde a un enemigo pegado. */
+  muerde?: { dados: string; tipo: TipoDanio };
+  /** Al que empieza su turno a esta distancia, sin estar adentro. */
+  cerca?: { pies: number; golpe: GolpeDeZona };
   /** Está en el piso: al que vuela no le hace nada. */
   suelo?: boolean;
   /** Se mueve con el lanzador. */
@@ -125,6 +149,7 @@ const ESPINAS: GolpeDeZona = {
   tipo: "cortante",
   siPasa: "mitad",
 };
+const VERDAD: GolpeDeZona = { atributo: "car", dice: "no puede mentir a sabiendas mientras siga ahí" };
 const RESBALA: GolpeDeZona = { atributo: "des", condicion: "derribado" };
 const PEGOTE: GolpeDeZona = { atributo: "des", condicion: "restringido" };
 const GUARDIAN: GolpeDeZona = { atributo: "des", dados: "20", tipo: "radiante", siPasa: "mitad" };
@@ -345,6 +370,41 @@ export const ZONAS: Record<string, DefZona> = {
     suelo: true,
     lanzar: RESBALA,
     terminar: RESBALA,
+    rondas: 10,
+  },
+  // shortcut: en la pelea salvan solo los enemigos del que la lanza; a los suyos les daría una tirada que no cambia nada.
+  "Zona de verdad": { forma: "radio", pies: 15, soloEnemigos: true, entrar: VERDAD, empezar: VERDAD },
+  "Mastín fiel de Mordenkainen": {
+    forma: "cuadrado",
+    pies: 5,
+    muerde: { dados: "4d8", tipo: "perforante" },
+  },
+  "Globo de invulnerabilidad": { forma: "radio", pies: 10, propio: true, frena: 5, rondas: 10 },
+  // shortcut: adentro los objetos mágicos siguen dando sus números y las criaturas invocadas no desaparecen.
+  "Campo antimagia": { forma: "radio", pies: 10, sigue: true, frena: 9, antimagia: true },
+  "Muro prismático": {
+    forma: "muro",
+    pies: 90,
+    anillo: 15,
+    tapa: true,
+    alumbra: true,
+    vacio: true,
+    soloEnemigos: true,
+    // shortcut: las siete capas en una sola salvación, para no pedir siete tiradas seguidas.
+    entrar: { atributo: "des", dados: "50d6", tipo: "fuerza", siPasa: "mitad", condicion: "restringido" },
+    cerca: { pies: 20, golpe: { atributo: "con", condicion: "cegado", turnos: 10 } },
+  },
+  "Tormenta de venganza": {
+    forma: "radio",
+    pies: 360,
+    lanzar: { atributo: "con", dados: "2d6", tipo: "trueno", siPasa: "nada", condicion: "ensordecido" },
+    porTurno: [
+      { dados: "1d6", tipo: "acido" },
+      { atributo: "des", dados: "10d6", tipo: "relampago", siPasa: "mitad", maximo: 6 },
+      { dados: "2d6", tipo: "contundente" },
+      { dados: "1d6", tipo: "frio" },
+    ],
+    luego: { turno: 4, dificil: true, tapa: true, vendaval: true },
     rondas: 10,
   },
 };

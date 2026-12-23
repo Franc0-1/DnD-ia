@@ -20,6 +20,8 @@ export interface Arma {
   ligera?: boolean;
   /** Pide las dos manos: no se usa con el escudo puesto. */
   dosManos?: boolean;
+  /** Pesada: medianos y gnomos la usan con desventaja. */
+  pesada?: boolean;
 }
 
 const a = (
@@ -38,6 +40,7 @@ export const ARMAS: Arma[] = [
     largo: 120,
   }),
   a("Ballesta pesada", /ballesta pesada|heavy crossbow/, "1d10", "perforante", "des", {
+    pesada: true,
     dosManos: true,
     alcance: 100,
     largo: 400,
@@ -50,6 +53,7 @@ export const ARMAS: Arma[] = [
   a("Arco largo", /arco largo|longbow/, "1d8", "perforante", "des", {
     alcance: 150,
     largo: 600,
+    pesada: true,
     dosManos: true,
   }),
   a("Arco corto", /\barco\b|shortbow/, "1d6", "perforante", "des", {
@@ -60,13 +64,16 @@ export const ARMAS: Arma[] = [
   a("Honda", /\bhonda\b|\bsling\b/, "1d4", "contundente", "des", { alcance: 30, largo: 120 }),
   a("Dardo", /\bdardos?\b|\bdarts?\b/, "1d4", "perforante", "fino", { alcance: 20, largo: 60 }),
   a("Cerbatana", /cerbatana|blowgun/, "1", "perforante", "des", { alcance: 25, largo: 100 }),
-  a("Gran hacha", /gran hacha|greataxe/, "1d12", "cortante", "fue", { dosManos: true }),
+  a("Gran hacha", /gran hacha|greataxe/, "1d12", "cortante", "fue", { pesada: true, dosManos: true }),
   a("Hacha de mano", /hachas? de mano|handaxe/, "1d6", "cortante", "fue", {
     arrojadiza: [20, 60],
     ligera: true,
   }),
   a("Hacha de batalla", /\bhacha\b|battleaxe/, "1d8", "cortante", "fue", { versatil: "1d10" }),
-  a("Espadón", /gran ?espada|mandoble|espadon|greatsword/, "2d6", "cortante", "fue", { dosManos: true }),
+  a("Espadón", /gran ?espada|mandoble|espadon|greatsword/, "2d6", "cortante", "fue", {
+    pesada: true,
+    dosManos: true,
+  }),
   a("Espada larga", /espadas? largas?|longsword/, "1d8", "cortante", "fue", { versatil: "1d10" }),
   a("Espada corta", /espadas? cortas?|shortsword/, "1d6", "perforante", "fino", { ligera: true }),
   a("Estoque", /estoque|rapier/, "1d8", "perforante", "fino"),
@@ -80,7 +87,7 @@ export const ARMAS: Arma[] = [
     ligera: true,
   }),
   a("Martillo de guerra", /martillo de guerra|warhammer/, "1d8", "contundente", "fue", { versatil: "1d10" }),
-  a("Mazo", /\bmazo\b|atarraga|\bmaul\b/, "2d6", "contundente", "fue", { dosManos: true }),
+  a("Mazo", /\bmazo\b|atarraga|\bmaul\b/, "2d6", "contundente", "fue", { pesada: true, dosManos: true }),
   a("Maza", /\bmaza\b|\bmace\b/, "1d6", "contundente", "fue"),
   a("Lucero del alba", /lucero del alba|morningstar/, "1d8", "perforante", "fue"),
   a("Mangual", /mangual|mayal|\bflail\b/, "1d8", "contundente", "fue"),
@@ -89,10 +96,10 @@ export const ARMAS: Arma[] = [
   a("Lanza de caballería", /lanza de caballeria|\blance\b/, "1d12", "perforante", "fue", { alcance: 10 }),
   a("Lanza", /\blanza\b|\bspear\b/, "1d6", "perforante", "fue", { versatil: "1d8", arrojadiza: [20, 60] }),
   a("Tridente", /tridente|trident/, "1d6", "perforante", "fue", { versatil: "1d8", arrojadiza: [20, 60] }),
-  a("Alabarda", /alabarda|halberd/, "1d10", "cortante", "fue", { alcance: 10, dosManos: true }),
-  a("Guja", /\bguja\b|glaive/, "1d10", "cortante", "fue", { alcance: 10, dosManos: true }),
+  a("Alabarda", /alabarda|halberd/, "1d10", "cortante", "fue", { alcance: 10, pesada: true, dosManos: true }),
+  a("Guja", /\bguja\b|glaive/, "1d10", "cortante", "fue", { alcance: 10, pesada: true, dosManos: true }),
   a("Pico de guerra", /pic[ao] de guerra|war pick/, "1d8", "perforante", "fue"),
-  a("Pica", /\bpica\b|\bpike\b/, "1d10", "perforante", "fue", { alcance: 10, dosManos: true }),
+  a("Pica", /\bpica\b|\bpike\b/, "1d10", "perforante", "fue", { alcance: 10, pesada: true, dosManos: true }),
   a("Látigo", /latigo|\bwhip\b/, "1d4", "cortante", "fino", { alcance: 10 }),
 ];
 
@@ -134,6 +141,7 @@ export function queHaceArma(arma: Arma): string {
     arma.arrojadiza &&
       `También la podés tirar hasta ${arma.arrojadiza[0]} pies (${arma.arrojadiza[1]} con desventaja).`,
     arma.versatil && `Con las dos manos hace ${arma.versatil} en vez de ${arma.dado}.`,
+    arma.pesada && "Es pesada: a medianos y gnomos les queda grande (atacan con desventaja).",
     arma.dosManos && "Pide las dos manos: no se puede usar con un escudo puesto.",
     arma.ligera && "Es ligera: con otra igual en la otra mano pegás una vez más.",
   ];

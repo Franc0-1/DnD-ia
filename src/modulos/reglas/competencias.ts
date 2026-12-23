@@ -169,6 +169,21 @@ export function piesQueQuita(raza: string, fuerza: number, puesto: Puesto | null
   return a && fuerza < fuerzaQuePide(a) && !/enan|dwarf/.test(clave(raza)) ? 10 : 0;
 }
 
+/** Lo que suman a la velocidad el Movimiento sin armadura del monje y el Movimiento rápido del bárbaro. */
+export const piesDeMonje = (p: ConClases) => {
+  const { nivel } = enClase(p, "monje");
+  return nivel >= 2 ? 10 + 5 * Math.floor((nivel - 2) / 4) : 0;
+};
+export const piesDeBarbaro = (p: ConClases) => (enClase(p, "barbaro").nivel >= 5 ? 10 : 0);
+
+/** De eso, lo que pierden por lo que llevan puesto: el monje con armadura o escudo; el bárbaro, con una pesada. */
+export function piesSinArmadura(p: ConClases, puesto: Puesto | null | undefined) {
+  const a = puesto?.armadura ? armaduraEn(puesto.armadura) : null;
+  return (
+    (a || puesto?.escudo ? piesDeMonje(p) : 0) + (a && pesoArmadura(a) === "pesada" ? piesDeBarbaro(p) : 0)
+  );
+}
+
 /** Qué lleva puesto según lo que tiene y la CA que figura en su hoja (personajes de antes); null si no cierra. */
 export function deducirPuesto(p: Parameters<typeof caDe>[0], cosas: string[], ca: number): Puesto | null {
   const armaduras = [...cosas.filter((x) => armaduraEn(x)), null];

@@ -46,7 +46,7 @@ import {
 } from "./combate";
 import { curarPersonaje } from "./criaturas";
 import { personaje, type Contexto } from "./herramienta";
-import { enSilencio, vientoEnMedio } from "./zonas";
+import { enSilencio, loFrena, sinMagia, vientoEnMedio } from "./zonas";
 
 // Cómo pelea un enemigo en su turno. Todo sale de su ficha en el catálogo (sus ataques, sus poderes y cómo se
 // comporta): la IA solo lo narra. Las salvaciones de los personajes las tiran sus jugadores.
@@ -186,8 +186,9 @@ export async function golpear(
 ) {
   const d = lejosDe(yo, o);
   const tira = d > deCerca(a);
-  if (tira && vientoEnMedio(co, yo, o))
-    return { atacante: yo.nombre, objetivo: o.nombre, impacta: false, porque: "el Muro de viento lo desvía" };
+  const viento = tira && vientoEnMedio(co, yo, o);
+  if (viento)
+    return { atacante: yo.nombre, objetivo: o.nombre, impacta: false, porque: `${viento} lo desvía` };
   const datos: ComoPelea = yo.datos ?? {};
   const acompaniado = aliadoPegado(co, yo, o);
   const estorban =
@@ -346,7 +347,9 @@ function apuntar(co: Combate, yo: Participante, p: Poder, todos: Participante[])
   if (!yo.pos) return null;
   // Al que ya tiene esa condición no se la vuelve a poner.
   const sirve = (o: Participante) =>
-    !!o.pos && (!!p.danio || !p.condicion || !o.condiciones.includes(p.condicion));
+    !!o.pos &&
+    !(p.conjuro && loFrena(co, yo, o.pos, p.nombre)) &&
+    (!!p.danio || !p.condicion || !o.condiciones.includes(p.condicion));
   const visibles = todos.filter((o) => sirve(o) && loVe(co, yo, o));
   if (p.forma === "uno") {
     const elegidos = visibles
@@ -535,7 +538,8 @@ export async function jugarEnemigo(
   /** Usa el primer poder que le convenga. Devuelve si gastó la acción. */
   const conPoder = async (gratis: boolean) => {
     for (const p of datos.poderes ?? []) {
-      if (!!p.gratis !== gratis || !loTiene(yo, p) || (p.conjuro && enSilencio(co, yo))) continue;
+      if (!!p.gratis !== gratis || !loTiene(yo, p) || (p.conjuro && (enSilencio(co, yo) || sinMagia(co, yo))))
+        continue;
       if (p.siLejos && todos.some((o) => lejosDe(yo, o) <= ALCANCE_CUERPO_A_CUERPO)) continue;
       if (p.concentra && co.expiran.some((x) => x.tipo === "salvacion" && x.concentra === yo.id)) continue;
       if (p.cura) {

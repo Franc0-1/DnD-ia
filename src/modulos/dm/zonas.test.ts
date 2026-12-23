@@ -162,4 +162,125 @@ describe.skipIf(!process.env.DATABASE_URL)("conjuros en el mapa (base real)", ()
     co = await combate();
     expect(co.participantes.find((p) => p.mio)!.condiciones).toContain("derribado");
   });
+
+  /** Un archimago: con qué conjuro, y sus dos espacios más altos. */
+  const archimago = (...conjuros: string[]) =>
+    db()`update personaje set nivel = 20, xp = 355000, pv_max = 300, pv_actual = 300, conjuros = ${conjuros}
+      where campania_id = ${campania}`;
+  const lleno = () =>
+    db()`update participante set pv_actual = 400, pv_max = 400 where personaje_id is null
+      and combate_id in (select id from combate where campania_id = ${campania})`;
+
+  it("el Globo no deja llegar los conjuros de afuera; los suyos salen igual", async () => {
+    await archimago("Globo de invulnerabilidad", "Bola de fuego", "Rayo abrasador");
+    await lanzar("Globo de invulnerabilidad");
+    expect((await combate()).zonas[0]!.casillas).toHaveLength(20);
+    const fuego = (de: string, contra: string) =>
+      usar("hacer_salvar", {
+        de,
+        con: "Bola de fuego",
+        contra: [contra],
+        salvacion: "des",
+        dados: "8d6",
+        tipo: "fuego",
+        cd: 14,
+      });
+    expect(await fuego("Zombi", "Ana")).toContain("Globo de invulnerabilidad protege a Ana");
+    await usar("pasar_turno");
+    await db()`update combate set turno_idx = array_position(orden, (select id from participante
+      where combate_id = combate.id and personaje_id is not null)) - 1 where campania_id = ${campania}`;
+    expect(await lanzar("Bola de fuego")).toContain("Bola de fuego");
+    expect(await fuego("Ana", "Zombi")).toContain("tira el daño");
+  });
+
+  it("en un Campo antimagia no se lanza nada", async () => {
+    await archimago("Campo antimagia", "Bola de fuego");
+    await lanzar("Campo antimagia");
+    expect(await lanzar("Bola de fuego")).toContain("ningún conjuro funciona");
+  });
+
+  it("el mastín muerde en cada turno del mago al enemigo que tiene pegado", async () => {
+    await archimago("Mastín fiel de Mordenkainen");
+    await ubicar("zombi", 5, 3);
+    await lleno();
+    await lanzar("Mastín fiel de Mordenkainen", { donde: "C4" });
+    expect(await usar("pasar_turno", {}, d20(19))).toContain("Mordenkainen muerde a Zombi");
+  });
+
+  it("la Tormenta de venganza empeora turno a turno", async () => {
+    await archimago("Tormenta de venganza");
+    await lleno();
+    expect(await lanzar("Tormenta de venganza", { donde: "F4" })).toContain("tira el daño");
+    // Ana no tira nada: solo se mira lo que hace la tormenta al empezar cada turno suyo.
+    const turno = async () => {
+      await db()`delete from tirada where campania_id = ${campania}`;
+      await db()`update personaje set pv_actual = 300, concentracion = 'Tormenta de venganza' where campania_id = ${campania}`;
+      return usar("pasar_turno");
+    };
+    expect(await turno()).toContain("de daño acido");
+    const rayos = await turno();
+    expect(rayos).toContain("de daño relampago");
+    expect(rayos).not.toContain("Ana tira su salvación");
+    expect(await turno()).toContain("de daño contundente");
+    expect((await combate()).mapa.filas[3]!.includes("~")).toBe(false);
+    expect(await turno()).toContain("de daño frio");
+    expect((await combate()).mapa.filas[3]!.includes("~")).toBe(true);
+  });
+
+  it("el Muro prismático no se pone encima de nadie, encandila de cerca y castiga al que lo cruza", async () => {
+    await archimago("Muro prismático");
+    await ubicar("zombi", 5, 3);
+    await lleno();
+    expect(await lanzar("Muro prismático", { donde: "F1", hacia: "F8" })).toContain("donde hay alguien");
+    await lanzar("Muro prismático", { donde: "E1", hacia: "E8" });
+    const r = await usar("pasar_turno", {}, d20(1));
+    expect(r).toContain("queda cegado");
+    expect(Number((await zombi()).pv_actual)).toBeLessThan(400);
+  });
+
+  it("Rayo abrasador se potencia en un solo rayo, y a un mediano le queda grande el espadón", async () => {
+    await archimago("Rayo abrasador");
+    await db()`update personaje set subclase = 'Escuela de Evocación', raza = 'Mediano',
+      ataques = array['Espadón: +5, 2d6 cortante'] where campania_id = ${campania}`;
+    const pendiente = async () =>
+      (await db()`select datos from tirada where campania_id = ${campania} and estado = 'pendiente'`)[0]!
+        .datos;
+    const potenciar = async () => {
+      expect(
+        await usar("atacar", {
+          atacante: "Ana",
+          objetivo: "Zombi",
+          con: "Rayo abrasador",
+          dados: "2d6",
+          tipo: "fuego",
+        }),
+      ).toContain("pendiente");
+      await tirarPedida(ana, codigo, d20(19));
+      const p = await pendiente();
+      expect(p).toMatchObject({ tipo: "danio", danio: "2d6" });
+      return p.extras.map((x: { id: string }) => x.id);
+    };
+    await lleno();
+    await lanzar("Rayo abrasador");
+    expect(await potenciar()).toEqual(["conjuro_potenciado"]);
+    await tirarPedida(ana, codigo, d20(10), false, ["conjuro_potenciado"]);
+    expect(await potenciar()).toEqual([]);
+    await tirarPedida(ana, codigo, d20(10));
+
+    await ubicar("zombi", 2, 3);
+    await db()`update personaje set efectos = '{}' where campania_id = ${campania}`;
+    await db()`delete from tirada where campania_id = ${campania}`;
+    await usar("atacar", { atacante: "Ana", objetivo: "Zombi", con: "Espadón" });
+    expect((await pendiente()).modo).toBe("desventaja");
+  });
+
+  it("en una Zona de verdad el enemigo salva una sola vez", async () => {
+    await archimago("Zona de verdad");
+    await lleno();
+    await lanzar("Zona de verdad", { donde: "H4" });
+    await db()`update participante set condiciones = '{restringido}' where personaje_id is null
+      and combate_id in (select id from combate where campania_id = ${campania})`;
+    expect(await usar("pasar_turno", {}, d20(1))).toContain("no puede mentir");
+    expect(await usar("pasar_turno", {}, d20(1))).not.toContain("no puede mentir");
+  });
 });

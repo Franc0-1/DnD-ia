@@ -834,6 +834,9 @@ const TEMA: Record<
 const COLOR_ZONA: [RegExp, string][] = [
   [/fuego|flamígera|incendiaria/i, "bg-orange-600/50"],
   [/hielo|granizo|viento|fuerza/i, "bg-sky-500/45"],
+  [/prismático/i, "bg-fuchsia-500/50"],
+  [/tormenta de venganza/i, "bg-slate-700/35"],
+  [/globo|antimagia|verdad/i, "bg-indigo-400/40"],
   [/apestosa|aniquiladora|insectos/i, "bg-lime-700/50"],
   [/enmarañar|vegetal|espinas/i, "bg-green-900/50"],
   [/oscuridad|hadar|tentáculos/i, "bg-violet-950/65"],

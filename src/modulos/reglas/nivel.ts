@@ -18,7 +18,7 @@ import {
   RASGOS_DE_NIVEL_1,
   SUBCLASES,
 } from "./progresion";
-import { sabeUsarArmadura, tieneRasgo } from "./competencias";
+import { piesDeBarbaro, piesDeMonje, sabeUsarArmadura, tieneRasgo } from "./competencias";
 import { rasgosHasta, subclaseDe, subclasesDe } from "./subclases";
 import { esEnanoDeLasColinas } from "./razas";
 import { dotesDe, enElManual, OTRAS_DOTES } from "./manual";
@@ -75,13 +75,7 @@ const sinTildes = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "");
 
 /** Los pies que suma su clase (el monje sin armadura y el bárbaro) y la dote Ágil. */
 export function piesDeMas(p: ConClases & { rasgos?: readonly string[] | null }) {
-  const monje = enClase(p, "monje").nivel;
-  return (
-    // shortcut: no mira si lleva armadura (el monje la pierde con cualquiera; el bárbaro, con una pesada).
-    (monje >= 2 ? 10 + 5 * Math.floor((monje - 2) / 4) : 0) +
-    (enClase(p, "barbaro").nivel >= 5 ? 10 : 0) +
-    (tieneRasgo(p, /(^|: ?)(agil|movil|mobile)\b/) ? 10 : 0)
-  );
+  return piesDeMonje(p) + piesDeBarbaro(p) + (tieneRasgo(p, /(^|: ?)(agil|movil|mobile)\b/) ? 10 : 0);
 }
 
 /** Los trucos y conjuros que da sumar una clase lanzadora en su nivel 1 (los que preparan, no aprenden). */

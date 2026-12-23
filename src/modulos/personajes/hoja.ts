@@ -18,6 +18,7 @@ import {
   deducirPuesto,
   esEscudo,
   piesQueQuita,
+  piesSinArmadura,
   puestoAjeno,
   puestosPosibles,
   type ConEquipo,
@@ -424,7 +425,8 @@ export async function verHoja(perfilId: string, codigoSala: string): Promise<Hoj
     puestosPosibles: puesto ? [] : puestosPosibles(quien, p.ca),
     puestoAjeno: puestoAjeno(quien, puesto),
     raros: sinRevisar(p).map(({ que, motivo }) => ({ que, motivo })),
-    velocidad: p.velocidad - piesQueQuita(p.raza, ficha.atributos.fue, puesto),
+    velocidad:
+      p.velocidad - piesQueQuita(p.raza, ficha.atributos.fue, puesto) - piesSinArmadura(p as never, puesto),
     ficha,
     calculo: calcularFicha(ficha),
     ataques: [

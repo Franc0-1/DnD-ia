@@ -6,6 +6,7 @@ import {
   caDe,
   deducirPuesto,
   piesQueQuita,
+  piesSinArmadura,
   puestoAjeno,
   puestosPosibles,
   sabeUsarArma,
@@ -70,5 +71,15 @@ describe("competencias con armas y armaduras", () => {
     expect(piesQueQuita("Humano", 10, mallas)).toBe(10);
     expect(piesQueQuita("Humano", 13, mallas)).toBe(0);
     expect(piesQueQuita("Enano", 10, mallas)).toBe(0);
+    // El monje pierde su velocidad con cualquier armadura o con escudo; el bárbaro, solo con una pesada.
+    const puesto = (armadura: string | null, escudo: string | null = null) => ({ armadura, escudo });
+    const monje = { clase: "monje", subclase: null, nivel: 6 };
+    expect(piesSinArmadura(monje, puesto(null))).toBe(0);
+    expect(piesSinArmadura(monje, puesto(null, "Escudo"))).toBe(15);
+    expect(piesSinArmadura(monje, puesto("Armadura de cuero"))).toBe(15);
+    expect(piesSinArmadura({ clase: "barbaro", subclase: null, nivel: 5 }, puesto("Armadura de cuero"))).toBe(
+      0,
+    );
+    expect(piesSinArmadura({ clase: "barbaro", subclase: null, nivel: 5 }, mallas)).toBe(10);
   });
 });

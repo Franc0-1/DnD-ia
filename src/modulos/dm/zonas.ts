@@ -15,8 +15,10 @@ import {
   PARED,
   puedeActuar,
   tamanio,
+  resolverAtaque,
   tieneRasgo,
   tirar,
+  tirarDanio,
   ZONAS,
   type Casilla,
   type DefZona,
@@ -61,7 +63,10 @@ import { ErrorHerramienta, herramienta, personaje, type Contexto } from "./herra
 
 export type Zona = Extract<Expira, { tipo: "zona" }>;
 export const zonasDe = (co: Combate) => co.expiran.filter((x): x is Zona => x.tipo === "zona");
-export const defDe = (x: Zona): DefZona => ZONAS[x.conjuro]!;
+export const defDe = (x: Zona): DefZona => {
+  const d = ZONAS[x.conjuro]!;
+  return d.luego && (x.turnos ?? 0) >= d.luego.turno ? { ...d, ...d.luego } : d;
+};
 
 /** Las casillas que ocupa ahora: la que sigue al lanzador se calcula desde donde esté. */
 export function casillasDe(co: Combate, x: Zona): Casilla[] {
@@ -73,10 +78,34 @@ export function casillasDe(co: Combate, x: Zona): Casilla[] {
   return casillasDeZona(d, { centro: pos, hacia, mas: x.mas }, co.base);
 }
 
+/** El Globo de invulnerabilidad o el Campo antimagia que no deja llegar ese conjuro a esa casilla; null si llega. */
+export function loFrena(co: Combate, de: Participante, donde: Casilla | null, conjuro: string) {
+  const nivel = buscarConjuro(nombreDeConjuro(conjuro))?.nivel ?? 5;
+  return (
+    zonasDe(co).find((x) => {
+      const d = defDe(x);
+      if (d.frena === undefined || x.conjuro === conjuro || nivel > d.frena + x.mas) return false;
+      const ocupa = casillasDe(co, x);
+      return incluye(ocupa, donde) && (!!d.antimagia || !incluye(ocupa, de.pos));
+    })?.conjuro ?? null
+  );
+}
+export function verQueLlega(co: Combate, de: Participante, a: Participante, conjuro: string) {
+  const freno = loFrena(co, de, a.pos, conjuro);
+  if (freno)
+    throw new ErrorHerramienta(
+      `${freno} protege a ${a.nombre}: ${conjuro} no le hace nada. Contalo y no le apliques el efecto.`,
+    );
+}
+/** Está en un Campo antimagia: ni lanza conjuros ni su arma mágica cuenta como tal. */
+export const sinMagia = (co: Combate, p: Participante) =>
+  zonasDe(co).some((x) => defDe(x).antimagia && incluye(casillasDe(co, x), p.pos));
+
 /** Si a él le hace algo: no a los del bando del lanzador cuando elige, ni al que vuela si está en el piso. */
-function leAfecta(co: Combate, x: Zona, p: Participante) {
+function leAfecta(co: Combate, x: Zona, p: Participante, donde = p.pos) {
   const d = defDe(x);
   const de = co.participantes.get(x.de);
+  if (de && loFrena(co, de, donde, x.conjuro)) return false;
   if (d.soloEnemigos && de && esEnemigo(de) === esEnemigo(p)) return false;
   if (d.sigue && p.id === x.de) return false;
   if (d.suelo && p.datos?.velocidad_vuelo) return false;
@@ -133,9 +162,13 @@ const cruza = (co: Combate, a: Casilla | null, b: Casilla | null, cual: (d: DefZ
         incluye(x.casillas, a) !== incluye(x.casillas, b)) &&
       lineaDeVision(co.base, a, b),
   );
-/** Un Muro de viento en medio: las flechas no pasan. */
+/** El viento que desvía las flechas de `a` a `b`: un muro en medio, o la tormenta que tienen encima. null si nada. */
 export const vientoEnMedio = (co: Combate, a: Participante, b: Participante) =>
-  cruza(co, a.pos, b.pos, (d) => !!d.viento);
+  cruza(co, a.pos, b.pos, (d) => !!d.viento)
+    ? "El Muro de viento"
+    : (zonasDe(co).find(
+        (x) => defDe(x).vendaval && (incluye(x.casillas, a.pos) || incluye(x.casillas, b.pos)),
+      )?.conjuro ?? null);
 export const cuchillasEnMedio = (co: Combate, a: Participante, b: Participante) =>
   cruza(co, a.pos, b.pos, (d) => !!d.cubre);
 export const enSilencio = (co: Combate, p: Participante) =>
@@ -151,14 +184,18 @@ async function pega(c: Contexto, co: Combate, x: Zona, p: Participante, g: Golpe
   const condicion = g.condicion && !p.condiciones.includes(g.condicion) ? g.condicion : undefined;
   // Los tentáculos aprietan al que ya tienen: sin salvar.
   const apretado = g.condicion === "restringido" && !condicion && total > 0;
-  if (!total && !condicion && !g.empuja) return "";
+  if (g.dice) {
+    if (x.salvaron?.includes(p.id)) return "";
+    x.salvaron = [...(x.salvaron ?? []), p.id];
+  }
+  if (!total && !condicion && !g.empuja && !g.dice) return "";
   const pone: Pone | null = condicion
     ? {
         condicion,
         atributo: g.atributo!,
         cd: x.cd,
         conjuro: null,
-        turnos: g.unTurno ? 0 : HASTA_QUE_SE_VAYA,
+        turnos: g.unTurno ? 0 : (g.turnos ?? HASTA_QUE_SE_VAYA),
         zona: x.conjuro,
       }
     : null;
@@ -176,6 +213,7 @@ async function pega(c: Contexto, co: Combate, x: Zona, p: Participante, g: Golpe
       queda += `, queda ${pone.condicion}`;
     if (!s?.pasa && g.empuja && enPie(p))
       queda += `, lo empuja ${await alejar(c, co, p, de?.pos ?? null, g.empuja)} pies`;
+    if (!s?.pasa && g.dice) queda += `, ${g.dice}`;
     texto = `${x.conjuro}: ${s ? s.texto : p.nombre}${total ? `, ${hecho} de daño ${tipo}` : ""}${queda}`;
   } else {
     const s = await pedirSalvacion(c, co, await personaje(c, p.nombre), {
@@ -210,8 +248,12 @@ const HASTA_QUE_SE_VAYA = 9999;
 /** Las zonas en las que lo agarra ese momento de su turno, con lo que le hacen. */
 function queLeHacen(co: Combate, p: Participante, cuando: "empezar" | "terminar") {
   return zonasDe(co).flatMap((x) => {
-    const g = defDe(x)[cuando];
-    if (!g || !p.pos || !leAfecta(co, x, p)) return [];
+    const d = defDe(x);
+    const g = d[cuando];
+    if (!p.pos || !leAfecta(co, x, p)) return [];
+    if (cuando === "empezar" && d.cerca && x.casillas.some((k) => distanciaPies(k, p.pos!) <= d.cerca!.pies))
+      return [{ x, g: d.cerca.golpe }];
+    if (!g) return [];
     const donde = cuando === "terminar" && x.calor ? [...x.casillas, ...x.calor] : casillasDe(co, x);
     return incluye(donde, p.pos) ? [{ x, g }] : [];
   });
@@ -249,7 +291,7 @@ export function alPisar(co: Combate, p: Participante, aca: Casilla | null, prox:
   const turno = claveTurno(co);
   return zonasDe(co).flatMap((x) => {
     const d = defDe(x);
-    if (!(d.entrar || d.paso) || !leAfecta(co, x, p)) return [];
+    if (!(d.entrar || d.paso) || !leAfecta(co, x, p, prox)) return [];
     const donde = casillasDe(co, x);
     if (!incluye(donde, prox)) return [];
     const yaEntro = incluye(donde, aca) || (x.ya?.turno === turno && x.ya.ids.includes(p.id));
@@ -312,6 +354,44 @@ export async function avanzanZonas(c: Contexto, co: Combate, p: Participante, ro
       await c.tx`update personaje set concentracion = null where id = ${p.personajeId} and concentracion = ${x.conjuro}`;
   }
   await sacarZonas(c, co, vencen);
+  for (const x of suyas) if (co.expiran.includes(x)) textos.push(...(await enSuTurno(c, co, x, p)));
+  return textos.filter(Boolean);
+}
+
+/** Lo que hace la zona en cada turno del que la lanzó: el mastín muerde, la tormenta empeora. */
+async function enSuTurno(c: Contexto, co: Combate, x: Zona, p: Participante): Promise<string[]> {
+  const antes = defDe(x);
+  if (!antes.porTurno && !antes.muerde) return [];
+  x.turnos = (x.turnos ?? 0) + 1;
+  const d = defDe(x);
+  if (d !== antes) aplicarZonas(co);
+  await guardarExpiran(c, co);
+  const lejos = (o: Participante) => distanciaPies(x.centro, o.pos!);
+  const enemigos = [...co.participantes.values()]
+    .filter((o) => o.pos && enPie(o) && esEnemigo(o) !== esEnemigo(p) && leAfecta(co, x, o))
+    .sort((a, b) => lejos(a) - lejos(b));
+  if (d.muerde) {
+    if (p.pos && distanciaPies(x.centro, p.pos) > 100) {
+      await sacarZonas(c, co, [x]);
+      return [`${x.conjuro} se desvanece: ${p.nombre} se alejó demasiado`];
+    }
+    const o = enemigos.find((k) => lejos(k) <= 5);
+    if (!o) return [];
+    // Pega con el bono de conjuros del que lo trajo: su CD menos 8.
+    const t = resolverAtaque({ bonoAtaque: x.cd - 8, ca: o.ca, rng: c.rng });
+    if (!t.impacta) return [`${x.conjuro} le tira un mordisco a ${o.nombre} y falla`];
+    const { total } = tirarDanio(d.muerde.dados, t.critico, c.rng);
+    const { danio } = await daniar(c, co, o, total, d.muerde.tipo, t.critico);
+    return [`${x.conjuro} muerde a ${o.nombre}: ${danio} de daño ${d.muerde.tipo}${enPie(o) ? "" : ", cae"}`];
+  }
+  const g = d.porTurno![Math.min(x.turnos, d.porTurno!.length) - 1]!;
+  const alcanza = g.maximo
+    ? enemigos.filter((o) => incluye(x.casillas, o.pos)).slice(0, g.maximo)
+    : [...co.participantes.values()].filter(
+        (o) => vive(o) && incluye(x.casillas, o.pos) && leAfecta(co, x, o),
+      );
+  const textos: string[] = [];
+  for (const o of alcanza) if (co.expiran.includes(x)) textos.push(await pega(c, co, x, o, g));
   return textos;
 }
 
@@ -411,11 +491,12 @@ export async function ponerZona(
 ) {
   const d = ZONAS[cj.nombre]!;
   if (!de.pos) throw new ErrorHerramienta("Este combate no tiene mapa: resolvelo con hacer_salvar.");
-  if (!d.sigue && !e.donde)
+  const suyo = d.sigue || d.propio;
+  if (!suyo && !e.donde)
     throw new ErrorHerramienta(
       `${cj.nombre} se queda en el mapa: decí dónde lo pone, en 'donde'${d.forma === "muro" ? " y la otra punta en 'hacia'" : ""}.`,
     );
-  const centro = d.sigue ? de.pos : puntoDe(co, e.donde!, "'donde'");
+  const centro = suyo ? de.pos : puntoDe(co, e.donde!, "'donde'");
   if (d.forma === "linea" && !e.hacia)
     throw new ErrorHerramienta(`Decí hacia dónde va ${cj.nombre}, en 'hacia'.`);
   if (d.forma === "muro" && !e.circulo && !e.hacia)
@@ -430,13 +511,15 @@ export async function ponerZona(
   if (d.forma === "muro" && hacia && !e.circulo && distanciaPies(centro, hacia) + 5 > d.pies)
     throw new ErrorHerramienta(`${cj.nombre} mide hasta ${d.pies} pies (${d.pies / 5} casillas).`);
   const llega = /(\d+) pies/.exec(cj.alcance)?.[1];
-  if (!d.sigue && llega && distanciaPies(de.pos, centro) > Number(llega))
+  if (!suyo && llega && distanciaPies(de.pos, centro) > Number(llega))
     throw new ErrorHerramienta(
       `${cj.nombre} llega a ${llega} pies y ${nombreCasilla(centro)} está a ${distanciaPies(de.pos, centro)} de ${de.nombre}.`,
     );
   const lugar = { centro, hacia, circulo: !!e.circulo, mas: x.mas };
   const casillas = casillasDeZona(d, lugar, co.base);
   if (!casillas.length) throw new ErrorHerramienta(`Ahí no entra ${cj.nombre}: elegí otro lugar.`);
+  if (d.vacio && [...co.participantes.values()].some((p) => vive(p) && incluye(casillas, p.pos)))
+    throw new ErrorHerramienta(`${cj.nombre} no se puede poner donde hay alguien: elegí otras casillas.`);
   // Sin decir de qué lado quema, del contrario al lanzador.
   const enfrente = () => {
     const suyo = calorDeZona(d, lugar, de.pos!, co.base);

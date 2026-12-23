@@ -10,6 +10,7 @@ import {
   golpeAdicional,
   pegaBienEnElAgua,
   piesQueQuita,
+  piesSinArmadura,
   porQueNoPega,
   tieneRasgo,
   type ConEquipo,
@@ -113,6 +114,8 @@ import {
 import { hayReaccionQueEspera, ofrecerReaccion } from "./reacciones";
 import {
   danioDeConjuro,
+  enUnSoloRayo,
+  sumaDeConjuro,
   efectosDelGolpe,
   revisarConcentracionDe,
   revisarConcentraciones,
@@ -134,6 +137,8 @@ import {
   pisar,
   seZafa,
   tocanZonas,
+  sinMagia,
+  verQueLlega,
   vientoEnMedio,
   zonasDe,
   zonasQueTraen,
@@ -347,6 +352,10 @@ export type Expira =
       hasta?: number;
       /** Lo que le queda por hacer: daño o golpes. */
       queda?: number;
+      /** Los turnos del lanzador que pasaron desde que lo lanzó. */
+      turnos?: number;
+      /** Los que ya salvaron, si es de una sola vez. */
+      salvaron?: string[];
       /** A quiénes ya les hizo lo de entrar en este turno. */
       ya?: { turno: string; ids: string[] };
     }
@@ -650,7 +659,9 @@ export async function cargar(
                       f.p_velocidad,
                       cargaDe(fuerzaParaCargar(f.p_fue, f), f.p_equipo, f.p_objetos, Number(f.p_monedas))
                         .velocidadMaxima,
-                    ) - piesQueQuita(f.raza ?? "", f.p_fue, f.puesto)
+                    ) -
+                    piesQueQuita(f.raza ?? "", f.p_fue, f.puesto) -
+                    piesSinArmadura(f as never, f.puesto)
               : Math.max(
                   (f.datos as DatosMonstruo).velocidad ?? 30,
                   (f.datos as DatosMonstruo).velocidad_vuelo ?? 0,
@@ -1218,6 +1229,8 @@ async function pedidoDeAtaque(
   }
   // Pelear con una armadura o un escudo que no sabe usar: desventaja.
   const estorba = !ef.forma && !!puestoAjeno(pj as never, pj.puesto);
+  // Un arma pesada les queda grande a medianos y gnomos.
+  const grandota = !ef.forma && atacante.tamanio === "pequeno" && !!reconocerArma(a.con ?? "")?.pesada;
   // Combatiente montado: ventaja de cerca contra quien va a pie y es más chico que su montura.
   const m = ef.montura;
   const desdeArriba =
@@ -1232,7 +1245,7 @@ async function pedidoDeAtaque(
     combinarModos(
       a.modo,
       a.temerario ? "ventaja" : "normal",
-      estorba ? "desventaja" : "normal",
+      estorba || grandota ? "desventaja" : "normal",
       desdeArriba ? "ventaja" : "normal",
     ),
   );
@@ -1286,9 +1299,11 @@ async function pedidoDeAtaque(
         ...(a.desde?.pos &&
           objetivo.pos && { pegado: distanciaPies(a.desde.pos, objetivo.pos) <= ALCANCE_CUERPO_A_CUERPO }),
         ...(a.municion && { municion: true }),
-        ...((a.magica || a.conjuro || conArma > 0 || ef.arma_sagrada || golpeaConMagia(pj, a.con)) && {
-          magica: true,
-        }),
+        ...(!sinMagia(co, atacante) &&
+          !sinMagia(co, objetivo) &&
+          (a.magica || a.conjuro || conArma > 0 || ef.arma_sagrada || golpeaConMagia(pj, a.con)) && {
+            magica: true,
+          }),
       };
 }
 
@@ -2762,11 +2777,13 @@ export const HERRAMIENTAS_COMBATE = [
           throw new ErrorHerramienta(`${bicho.nombre} no está en condiciones de atacar.`);
         lejos = desde.pos && objetivo.pos ? distanciaPies(desde.pos, objetivo.pos) : 0;
       }
-      if (suyo && !suyo.conjuro && lejos > 10 && vientoEnMedio(co, desde, objetivo))
+      const viento = suyo && !suyo.conjuro && lejos > 10 && vientoEnMedio(co, desde, objetivo);
+      if (viento)
         throw new ErrorHerramienta(
-          `El Muro de viento desvía lo que ${atacante.nombre} le tire a ${objetivo.nombre}: que ataque de otra forma.`,
+          `${viento} desvía lo que ${atacante.nombre} le tire a ${objetivo.nombre}: que ataque de otra forma.`,
         );
       if (suyo?.conjuro) {
+        verQueLlega(co, atacante, objetivo, suyo.nombre);
         const pj = await personaje(c, atacante.nombre);
         const ajeno = puestoAjeno(pj as never, pj.puesto);
         if (ajeno)
@@ -3332,6 +3349,14 @@ function extrasDelGolpe(
           dados: nombre === "Ataque de barrido" ? "0" : `1d${dado.caras}`,
           recurso: "superioridad",
         });
+  // Rayo abrasador: lo que suma su subclase va en un solo rayo, el que elija.
+  const potencia = p.con && enUnSoloRayo(p.con) ? sumaDeConjuro(pj, p.con, p.tipoDanio) : 0;
+  if (potencia && !usado("conjuro_potenciado"))
+    extras.push({
+      id: "conjuro_potenciado",
+      texto: `Potenciar este rayo (+${potencia}, uno solo por lanzamiento)`,
+      dados: `${potencia}`,
+    });
   if (tieneDote(pj as never, "Atacante salvaje") && p.cuerpoACuerpo && !usado("atacante_salvaje"))
     extras.push({
       id: "atacante_salvaje",
@@ -3438,11 +3463,10 @@ function extrasDelAtaque(
       recurso: "canalizar_divinidad",
     });
   const arma = a.conjuro ? null : reconocerArma(a.con ?? "");
-  // shortcut: el Manual pide un arma pesada; acá valen todas las de dos manos.
   if (
     arma &&
     ((arma.largo && tieneDote(p, "Francotirador")) ||
-      (arma.dosManos && a.cuerpoACuerpo && tieneDote(p, "Gran experto en armas")))
+      (arma.pesada && a.cuerpoACuerpo && tieneDote(p, "Gran experto en armas")))
   )
     extras.push({
       id: "golpe_arriesgado",

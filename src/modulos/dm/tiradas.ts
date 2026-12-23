@@ -92,7 +92,13 @@ export const cuentaDanio = (partes: ParteDanio[]) =>
     .join(", ");
 
 /** Los agregados de daño que se usan una vez por turno. */
-const UNA_VEZ_POR_TURNO = ["ataque_furtivo", "asesino_de_colosos", "golpe_divino", "atacante_salvaje"];
+const UNA_VEZ_POR_TURNO = [
+  "ataque_furtivo",
+  "asesino_de_colosos",
+  "golpe_divino",
+  "atacante_salvaje",
+  "conjuro_potenciado",
+];
 
 /**
  * Lo que cambia su próxima tirada de d20: los conjuros que tiene encima (Bendecir, Orientación divina…), lo que le

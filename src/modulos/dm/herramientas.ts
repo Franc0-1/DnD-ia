@@ -23,7 +23,7 @@ import { dormir, esquemaAgua, esquemaComida, HERRAMIENTAS_VIAJE, pasanDias, suma
 import { distingue, HERRAMIENTAS_TIEMPO, sabeUsar } from "./tiempo";
 import { aplicarConjuro, cdDelConjuro, HERRAMIENTAS_AREA, usarLanzado } from "./area";
 import { CON_CRIATURAS, HERRAMIENTAS_CRIATURAS, invocar } from "./criaturas";
-import { DONDE, enSilencio, HERRAMIENTAS_ZONAS, ponerZona } from "./zonas";
+import { DONDE, enSilencio, HERRAMIENTAS_ZONAS, ponerZona, sinMagia } from "./zonas";
 import { alLanzar } from "./rasgos-de-subclase";
 import {
   bonoDe,
@@ -1067,6 +1067,10 @@ const HERRAMIENTAS = [
       if (suyo && enSilencio(enElla, suyo) && !SIN_PALABRAS.includes(cj.nombre))
         throw new ErrorHerramienta(
           `${p.nombre} está en medio de un Silencio: no puede decir las palabras de ${cj.nombre}. Que salga primero.`,
+        );
+      if (suyo && sinMagia(enElla, suyo))
+        throw new ErrorHerramienta(
+          `${p.nombre} está en un Campo antimagia: ahí ningún conjuro funciona. Que salga primero.`,
         );
       const espacios = espaciosDe(p as never, p.espacios_conjuro);
       let gasta: number | null = null;
