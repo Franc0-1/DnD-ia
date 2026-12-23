@@ -26,7 +26,7 @@ import {
   fuerzaParaCargar,
 } from "@/modulos/reglas";
 import type { Biblia } from "./biblia";
-import { ErrorHerramienta, herramienta, normalizar, type Contexto } from "./herramienta";
+import { ErrorHerramienta, herramienta, normalizar, seGastanLasLuces, type Contexto } from "./herramienta";
 
 type Consulta = Contexto["tx"] | ReturnType<typeof db>;
 import { registrarUso } from "./uso";
@@ -318,6 +318,7 @@ export const HERRAMIENTAS_MUNDO = [
           marcha: v.cdMarcha,
         });
         // Las noches del camino: un descanso largo cada una.
+        const luces = await seGastanLasLuces(c, v.dias ? 24 : v.horas);
         const descansaron = v.dias ? await dormir(c, v.dias, e.agua === "hay") : [];
         tramo = {
           desde: m.lugares[desde]!.nombre,
@@ -331,6 +332,7 @@ export const HERRAMIENTAS_MUNDO = [
           ...(v.cdMarcha && { marcha_forzada: `CD ${v.cdMarcha} de Constitución` }),
           dia_de_la_campania: dias.dia,
           comida_y_agua: dias.personajes,
+          ...(luces.length && { luces }),
           ...(v.dias
             ? { descansaron }
             : { mismo_dia: "llegan en el día: no durmieron ni gastaron raciones" }),

@@ -20,7 +20,8 @@ import {
   tieneSubclase,
   tirar,
 } from "@/modulos/reglas";
-import { cargar as cargarCombate, daniar, esEnemigo, revisarFinDelCombate } from "./combate";
+import { criaturasTrasDormir } from "./criaturas";
+import { cargar as cargarCombate, daniar, revisarFinDelCombate } from "./combate";
 import {
   bonoDe,
   efectosDe,
@@ -231,8 +232,13 @@ export async function dormir(c: Contexto, noches: number, tomaronAgua = true) {
       devolverDados(dadosDe(p as never), p.dados_golpe_usados - r.dados.usados),
     );
     // Su montura y su compañero también descansan: siguen con él y se curan. El adivino tira sus dados de Portento.
-    const { montura: m, companero } = efectosDe(p);
+    const { montura: m, companero, luz, queda_luz } = efectosDe(p);
+    // Lo que quedó encendido se consumió en la noche.
+    const aMedias = Object.entries(queda_luz ?? {}).filter(([k, h]) => k !== luz && h > 0);
+    const { siguen, sueltas } = criaturasTrasDormir(p);
     const efectos = {
+      ...(siguen.length && { criaturas: siguen }),
+      ...(aMedias.length && { queda_luz: Object.fromEntries(aMedias) }),
       ...(m && { montura: { ...m, pv: m.pvMax } }),
       ...(companero && { companero: { ...companero, pv: companero.pvMax } }),
       ...(tieneSubclase(p as never, "mago", "Escuela de Adivinación", 2) && {
@@ -248,6 +254,12 @@ export async function dormir(c: Contexto, noches: number, tomaronAgua = true) {
       pv: `${r.vida.pv}/${r.vida.pvMax}`,
       dados_de_golpe: p.nivel - r.dados.usados,
       ...(p.agotamiento > 0 && { agotamiento }),
+      ...(sueltas.length && {
+        ya_no_controla: `${sueltas.join(", ")}: no les renovó el control y no obedecen`,
+      }),
+      ...(siguen.some((x) => x.vence) && {
+        muertos_vivientes: `obedecen un día más: antes de la próxima noche tiene que renovar el control (lanzar_conjuro con renovar)`,
+      }),
     });
   }
   // Un dado de golpe que quedó sin tirar ya no hace falta.
@@ -270,7 +282,7 @@ export const HERRAMIENTAS_VIAJE = [
       const enemigo =
         co &&
         [...co.participantes.values()].find(
-          (p) => esEnemigo(p) && normalizar(p.nombre) === normalizar(e.quien),
+          (p) => !p.personajeId && normalizar(p.nombre) === normalizar(e.quien),
         );
       const danio = dados ? tirar(dados, c.rng).total : 0;
       let quien: string;

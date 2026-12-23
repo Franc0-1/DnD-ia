@@ -17,8 +17,21 @@ import {
 } from "@/modulos/personajes";
 import {
   estaEstable,
+  ACEITE,
+  ANTORCHAS,
+  VELAS,
+  componenteDe,
+  FUENTES_DE_LUZ,
+  gastarUno,
+  HORAS_DE_LUZ,
+  municionEn,
+  sirveDeComponente,
+  valorEn,
+  type FuenteDeLuz,
+  type Municion,
   ATRIBUTOS,
   buscarObjetoMagico,
+  datosDeMagico,
   PRECIO_RAREZA,
   ajustarDanio,
   type Golpe,
@@ -171,6 +184,8 @@ export type Pedido =
       municion?: boolean;
       /** Centinela: si pega, el que se iba se queda en esta casilla. */
       frena?: Casilla;
+      /** Pega su compañero animal: si está pegado al objetivo (de él no lo dice la distancia del personaje). */
+      pegado?: boolean;
     }
   | {
       tipo: "danio";
@@ -211,6 +226,7 @@ export type Pedido =
         alDanio?: boolean;
         empeora?: string;
         concentra?: string;
+        zona?: string;
       };
       extras?: Extra[];
     }
@@ -233,11 +249,12 @@ export type Pedido =
       /** Queda así si la falla. */
       condicion?: string;
       /** Hasta cuándo le dura (en turnos suyos) y si vuelve a salvar al final de cada uno. */
-      dura?: { turnos: number; repite?: boolean };
+      dura?: { turnos: number; repite?: boolean; zona?: string };
       /** Si vuelve a fallar, queda así para siempre. */
       empeora?: string;
-      /** El enemigo que se concentra en eso. */
+      /** El enemigo que se concentra en eso, y el que se lo hizo (con concentración o sin ella). */
       concentra?: string;
+      fuente?: string;
       /** Se la hizo un enemigo en su turno: la pelea no la espera. */
       enemigo?: boolean;
       /** El golpe del que viene: si una reacción lo evita, no hay nada que salvar. */
@@ -282,6 +299,8 @@ export type Pedido =
       tapado?: boolean;
       /** A quién agarra, empuja o de quién escapa (el participante del combate). */
       objetivoId?: string;
+      /** Escapar: del conjuro que lo tiene atrapado, y no de alguien. */
+      zona?: string;
     }
   // Empieza su turno a 0 PV: 10 o más es un éxito. No suma nada propio (`bono` es para la inspiración bárdica).
   // `suave`: en esa sala nadie muere, tres fallos lo dejan inconsciente.
@@ -708,6 +727,28 @@ export async function revisarConcentracion(c: Contexto, p: Record<string, unknow
   });
 }
 
+/**
+ * Fuera de combate, el que cayó también se juega la vida: después de cada turno del DM le aparece el botón, así los
+ * demás tienen tiempo de atenderlo entre una tirada y la otra.
+ */
+export async function pedirSalvacionesDeMuerte(c: Contexto) {
+  const caidos =
+    await c.tx`select p.*, ca.modo_muerte from personaje p join campania ca on ca.id = p.campania_id
+    where p.campania_id = ${c.campaniaId} and p.estado = 'inconsciente'
+      and not exists (select 1 from combate co where co.campania_id = p.campania_id and co.estado = 'activo')
+      and not exists (select 1 from tirada t where t.personaje_id = p.id and t.tipo = 'muerte'
+        and t.estado in ('pendiente', 'espera'))
+    for update of p`;
+  for (const p of caidos)
+    if (!estaEstable(vidaDe(p as never)))
+      await pedirTirada(c, p.id, {
+        tipo: "muerte",
+        bono: 0,
+        modo: p.agotamiento >= 3 ? "desventaja" : "normal",
+        suave: p.modo_muerte === "suave",
+      });
+}
+
 export async function guardarVida(c: Contexto, id: string, v: Vida) {
   await c.tx`update personaje set pv_actual = ${v.pv}, pv_temp = ${v.pvTemp}, estado = ${v.estado},
     exitos_muerte = ${v.exitos}, fallos_muerte = ${v.fallos}, version = version + 1, updated_at = now()
@@ -737,9 +778,7 @@ export async function objetoDeCampania(
     .replace(/^-|-$/g, "");
   if (!slug) throw new ErrorHerramienta(`Nombre de objeto inválido: "${nombre}"`);
   const magico = buscarObjetoMagico(nombre);
-  const datos = magico
-    ? { efecto: magico.efecto, bonos: magico.bonos, cura: magico.cura }
-    : (extra.datos ?? {});
+  const datos = magico ? datosDeMagico(magico) : (extra.datos ?? {});
   // Uno que ya existía sin efectos (una poción dada antes como objeto común) los recibe ahora.
   await tx`insert into objeto (campania_id, slug, nombre, tipo, precio_pc, rareza, datos)
     values (${campaniaId}, ${slug}, ${magico?.nombre ?? nombre}, ${magico?.tipo ?? tipo},
@@ -760,6 +799,116 @@ export async function lleva(c: Contexto, p: Record<string, unknown>, patron: Reg
   return [...(p.equipo as string[]), ...inv.map((f) => f.nombre as string)].some((x) =>
     patron.test(normalizar(x)),
   );
+}
+
+/**
+ * Gasta uno de eso: de su equipo (o del paquete que lo trae) y, si no, de lo que recibió jugando. Devuelve cuántos
+ * le quedan en total, o null si no tiene.
+ */
+export async function gastarUnidad(c: Contexto, p: Record<string, unknown>, m: Municion) {
+  const inv = (
+    await c.tx`select i.objeto_id, i.cantidad, o.nombre from inventario i join objeto o on o.id = i.objeto_id
+      where i.personaje_id = ${p.id as string}`
+  ).flatMap((f) => {
+    const n = municionEn([f.nombre], m)?.total;
+    return n
+      ? [{ id: f.objeto_id as string, cantidad: f.cantidad as number, nombre: f.nombre as string, n }]
+      : [];
+  });
+  const enInventario = inv.reduce((s, x) => s + x.n * x.cantidad, 0);
+  let r = gastarUno(p.equipo as string[], m);
+  if (r) r.quedan += enInventario;
+  else if (inv[0]) {
+    // Abre el que recibió: si trae varios usos, lo que sobra pasa a su equipo.
+    await sacarDeInventario(c.tx, p.id as string, inv[0].id);
+    const equipo = [...(p.equipo as string[])];
+    r = {
+      equipo: inv[0].n > 1 ? [...equipo, ...gastarUno([inv[0].nombre], m)!.equipo] : equipo,
+      quedan: enInventario - 1,
+    };
+  }
+  if (!r) return null;
+  p.equipo = r.equipo;
+  await c.tx`update personaje set equipo = ${r.equipo} where id = ${p.id as string}`;
+  return r.quedan;
+}
+
+/** Prende esa luz: la que tenía a medio gastar o una nueva. Devuelve cuántas le quedan (null si no gasta). */
+export async function encender(c: Contexto, p: Record<string, unknown>, fuente: FuenteDeLuz) {
+  const ef = { ...efectosDe(p) };
+  const aMedias = (ef.queda_luz?.[fuente] ?? 0) > 0;
+  let quedan: number | null = null;
+  if (fuente === "luz") {
+    if (!(p.conjuros as string[]).some((x) => /^(luz|light)\b/.test(normalizar(x))))
+      throw new ErrorHerramienta(`${p.nombre} no sabe el truco Luz.`);
+  } else {
+    if (fuente === "linterna" && !(await lleva(c, p, /linterna|lantern|paquete de ladr/)))
+      throw new ErrorHerramienta(`${p.nombre} no tiene una linterna en su hoja.`);
+    if (!aMedias) {
+      const [m, que] =
+        fuente === "linterna"
+          ? [ACEITE, "aceite para la linterna"]
+          : fuente === "antorcha"
+            ? [ANTORCHAS, "antorchas"]
+            : [VELAS, "velas"];
+      quedan = await gastarUnidad(c, p, m as Municion);
+      if (quedan === null) throw new ErrorHerramienta(`${p.nombre} no tiene ${que as string} en su hoja.`);
+    }
+  }
+  ef.luz = fuente;
+  if (!aMedias || fuente === "luz") ef.queda_luz = { ...ef.queda_luz, [fuente]: HORAS_DE_LUZ[fuente] };
+  await guardarEfectos(c, p.id as string, ef);
+  p.efectos = ef;
+  return quedan;
+}
+
+/** Pasan esas horas: lo que llevaban encendido se consume, y se apaga si no le quedaba tanto. */
+export async function seGastanLasLuces(c: Contexto, horas: number) {
+  const pjs = await c.tx`select id, nombre, efectos from personaje
+    where campania_id = ${c.campaniaId} and efectos ? 'luz' for update`;
+  const apagadas: string[] = [];
+  for (const p of pjs) {
+    const ef = { ...efectosDe(p) };
+    const luz = ef.luz!;
+    const queda = (ef.queda_luz?.[luz] ?? HORAS_DE_LUZ[luz]) - horas;
+    ef.queda_luz = { ...ef.queda_luz, [luz]: Math.max(0, queda) };
+    if (queda <= 0) {
+      delete ef.luz;
+      apagadas.push(`${p.nombre}: se apagó ${FUENTES_DE_LUZ[luz].nombre}`);
+    }
+    await guardarEfectos(c, p.id, ef);
+  }
+  if (apagadas.length)
+    await c.tx`insert into evento (campania_id, tipo, actor, datos) values (${c.campaniaId}, 'luz', 'dm',
+      ${c.tx.json({ texto: apagadas.join(" · ") })})`;
+  return apagadas;
+}
+
+/** Busca (y gasta, si el conjuro lo consume) el material con precio que pide. Si no lo tiene, el conjuro no sale. */
+export async function usarComponente(c: Contexto, p: Record<string, unknown>, conjuro: string) {
+  const k = componenteDe(conjuro);
+  if (!k) return null;
+  const inv = await c.tx`select i.objeto_id, o.nombre, o.precio_pc from inventario i
+    join objeto o on o.id = i.objeto_id where i.personaje_id = ${p.id as string} order by o.precio_pc nulls first`;
+  const deInv = inv.find((f) =>
+    sirveDeComponente(k, f.nombre, valorEn(f.nombre) ?? (f.precio_pc === null ? null : f.precio_pc / 100)),
+  );
+  const equipo = p.equipo as string[];
+  const i = equipo.findIndex((x) => sirveDeComponente(k, x));
+  if (!deInv && i < 0)
+    throw new ErrorHerramienta(
+      `${conjuro} pide ${k.que} por valor de ${k.po} po${k.seGasta ? ", que se gasta al lanzarlo" : ""}, y ${p.nombre} no lo lleva: no gastó nada. ` +
+        `Decíselo; lo puede comprar en una tienda (abrir_tienda) o encontrar (dar_objeto, con el valor en el nombre: "… (${k.po} po)").`,
+    );
+  const nombre = (deInv?.nombre as string | undefined) ?? equipo[i]!;
+  if (k.seGasta && deInv) await sacarDeInventario(c.tx, p.id as string, deInv.objeto_id);
+  else if (k.seGasta) {
+    // "2 diamantes (300 po)": queda uno menos.
+    const n = Number(/^(\d+) /.exec(nombre)?.[1] ?? 1);
+    p.equipo = n > 1 ? equipo.with(i, nombre.replace(/^\d+/, `${n - 1}`)) : equipo.filter((_, j) => j !== i);
+    await c.tx`update personaje set equipo = ${p.equipo as string[]} where id = ${p.id as string}`;
+  }
+  return k.seGasta ? `gastó ${nombre}` : `usó ${nombre} (no se gasta)`;
 }
 
 /** Saca una unidad del inventario (y la fila, si era la última). */

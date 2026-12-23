@@ -37,7 +37,7 @@ export {
 } from "./nivel";
 export { ataqueDelManual, ataquesConLoQueSabe } from "./permitido";
 export { decidirRaro, personajesPorRevisar, type PorRevisar } from "./revisar";
-export { ajustarCa, anotarPuesto, cambiarPuesto, ponerse } from "./equipo";
+export { ajustarCa, anotarPuesto, cambiarPuesto, cambiarSintonia, ponerse, sintonizar } from "./equipo";
 export { MINUTOS_SIN_JUGAR, PREFIJO_REACCION, turnoDeOtro, ultimaJugada } from "./turno";
 export { ErrorImportacion, MAX_BYTES_PDF } from "./pdf";
 export {

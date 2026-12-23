@@ -74,14 +74,18 @@ export const esPared = (m: Mapa, c: Casilla) => m.filas[c.y]![c.x] === PARED;
 export interface Gente {
   cerradas: readonly Casilla[];
   lentas: readonly Casilla[];
+  /** Donde cada pie cuesta cuatro (la maleza de un conjuro). */
+  trabadas?: readonly Casilla[];
 }
 /** Lo que cuesta entrar a esa casilla: el doble en terreno difícil o pasando entre otros. */
 const costoDeEntrar = (m: Mapa, c: Casilla, gente?: Gente) =>
   gente?.cerradas.some((o) => misma(o, c))
     ? Infinity
-    : m.filas[c.y]![c.x] === DIFICIL || gente?.lentas.some((o) => misma(o, c))
-      ? 2 * PIES_POR_CASILLA
-      : PIES_POR_CASILLA;
+    : gente?.trabadas?.some((o) => misma(o, c))
+      ? 4 * PIES_POR_CASILLA
+      : m.filas[c.y]![c.x] === DIFICIL || gente?.lentas.some((o) => misma(o, c))
+        ? 2 * PIES_POR_CASILLA
+        : PIES_POR_CASILLA;
 const indice = (m: Mapa, c: Casilla) => c.y * m.filas[0]!.length + c.x;
 
 const VECINOS = [-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dy) => ({ dx, dy }))).filter((v) => v.dx || v.dy);

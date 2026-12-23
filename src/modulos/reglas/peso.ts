@@ -137,8 +137,11 @@ export function pesoDe(linea: string): number | null {
   if (junto) return (pesoDe(t.replace(junto[0], "")) ?? 0) + (pesoDe(junto[1]!) ?? 0);
   const peso = PESOS.find(([clave]) => clave.test(t))?.[1];
   if (peso === undefined) return null;
+  // Las antorchas y el aceite que ya sacó del paquete están anotados aparte.
+  const sacado = (/sin antorchas/.test(t) ? 10 : 0) + (/sin frascos de aceite/.test(t) ? 2 : 0);
   const traia = racionesDelPaquete(linea);
-  if (traia) return peso - (traia - raciones) * 2;
+  if (traia) return peso - (traia - raciones) * 2 - sacado;
+  if (sacado) return peso - sacado;
   return Math.round(peso * cantidadEn(t) * 100) / 100;
 }
 

@@ -50,6 +50,8 @@ describe("definiciones de herramientas", () => {
       "pasar_turno",
       "terminar_combate",
       "hacer_salvar",
+      "zona",
+      "criaturas",
       "accion_de_combate",
       "montura",
       "poner_trampa",

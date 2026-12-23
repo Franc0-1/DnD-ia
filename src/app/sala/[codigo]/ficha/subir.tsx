@@ -47,6 +47,8 @@ export function SubirNivel({
   const [trucos, setTrucos] = useState<string[]>([]);
   const [conjuros, setConjuros] = useState<string[]>([]);
   const [arcano, setArcano] = useState<string[]>([]);
+  const [deja, setDeja] = useState("");
+  const [aprende, setAprende] = useState("");
   const [elecciones, setElecciones] = useState<Record<string, string[]>>({});
   const [error, setError] = useState<string | null>(null);
   const [hecho, setHecho] = useState<string | null>(null);
@@ -68,6 +70,8 @@ export function SubirNivel({
     setTrucos([]);
     setConjuros([]);
     setArcano([]);
+    setDeja("");
+    setAprende("");
     setElecciones({});
   }
 
@@ -87,6 +91,8 @@ export function SubirNivel({
       arcano.length !== (s.magia.arcano ? 1 : 0)
     )
       return setError("Te faltan conjuros por elegir.");
+    if (deja && !aprende)
+      return setError(`Elegí qué conjuro aprendés en lugar de ${deja}, o dejalo como estaba.`);
     const falta = pendientes.find((p) => (elecciones[p.id] ?? []).length !== p.cuantos);
     if (falta) return setError(`${falta.titulo}: elegí ${falta.cuantos}.`);
     startTransition(async () => {
@@ -98,6 +104,7 @@ export function SubirNivel({
         trucos,
         conjuros,
         arcano: arcano[0],
+        ...(deja && { cambio: { deja, aprende } }),
         elecciones: Object.fromEntries(pendientes.map((p) => [p.id, elecciones[p.id] ?? []])),
       }).catch(() => ({
         ok: false as const,
@@ -397,6 +404,55 @@ export function SubirNivel({
               elegidos={arcano}
               cambiar={setArcano}
             />
+          )}
+
+          {s.cambio && (
+            <fieldset className="flex flex-col gap-2">
+              <legend className={legend}>Cambiar un conjuro (si querés)</legend>
+              <p className="text-sm text-tinta-suave">
+                Al subir de nivel podés olvidarte de uno que sabés y aprender otro en su lugar.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <select
+                  aria-label="Conjuro que dejás"
+                  value={deja}
+                  onChange={(e) => {
+                    setDeja(e.target.value);
+                    if (!e.target.value) setAprende("");
+                  }}
+                  className={campo}
+                >
+                  <option value="">No cambio ninguno</option>
+                  {s.cambio.deja.map((c) => (
+                    <option key={c.nombre} value={c.nombre}>
+                      Dejo {c.nombre} (nivel {c.nivel})
+                    </option>
+                  ))}
+                </select>
+                {deja && (
+                  <select
+                    aria-label={`Conjuro que aprendés en lugar de ${deja}`}
+                    value={aprende}
+                    onChange={(e) => setAprende(e.target.value)}
+                    className={`${campo} max-w-full`}
+                  >
+                    <option value="">Aprendo…</option>
+                    {s.cambio.aprende
+                      .filter((c) => !conjuros.includes(c.nombre))
+                      .map((c) => (
+                        <option key={c.nombre} value={c.nombre}>
+                          {c.nombre} (nivel {c.nivel})
+                        </option>
+                      ))}
+                  </select>
+                )}
+              </div>
+              {aprende && s.cambio.aprende.find((c) => c.nombre === aprende)?.queHace && (
+                <p className="text-sm text-tinta-suave">
+                  Qué hace: {s.cambio.aprende.find((c) => c.nombre === aprende)!.queHace}
+                </p>
+              )}
+            </fieldset>
           )}
 
           {error && (

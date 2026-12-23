@@ -38,7 +38,9 @@ import {
   indiceTamanio,
   moverA,
   ocupadas,
+  pararse,
   revisarAgarres,
+  sinMiedoLejano,
   ve,
   type Combate,
   type Participante,
@@ -60,11 +62,14 @@ import {
   type Contexto,
   type Pedido,
 } from "./herramienta";
+import { sacarCondicion } from "./area";
+import { conQueZafa, loAtrapa } from "./zonas";
 
 const ACCIONES = [
   "esquivar",
   "destrabarse",
   "correr",
+  "levantarse",
   "ayudar",
   "esconderse",
   "preparar",
@@ -106,11 +111,12 @@ export const HERRAMIENTAS_ACCIONES = [
     "Un personaje jugador hace una acción de combate en su turno (las de ataque van por atacar; moverse, por mover). " +
       "esquivar (lo atacan con desventaja y tiene ventaja en salvaciones de Destreza hasta su próximo turno) · " +
       "destrabarse (este turno se mueve sin provocar ataques de oportunidad) · correr (una velocidad más de movimiento este turno) · " +
+      "levantarse (el derribado se para sin caminar: le cuesta la mitad de su velocidad, no la acción; mover ya lo para solo) · " +
       "ayudar ('aliado': ventaja en su próximo ataque contra 'objetivo', que tiene que estar a 5 pies del que ayuda; sin objetivo, en su próxima prueba) · " +
       "esconderse (tira Sigilo contra la Percepción pasiva de los enemigos; tiene que estar fuera de su vista: si algo lo tapa que el mapa no muestra, pasá tapado) · " +
       "preparar ('que': qué hace y ante qué; cuando pase, usá atacar con reaccion) · " +
       "agarrar y empujar ('objetivo' a 5 pies, de hasta un tamaño más; tira Atletismo contra el monstruo; empujar: 'empujon' derribar o alejar) · " +
-      "escapar (de quien lo agarra, en 'objetivo') · soltar (suelta a quien tenía agarrado) · " +
+      "escapar (de quien lo agarra, en 'objetivo'; o de la Telaraña, los tentáculos o las raíces que lo atraparon, sin objetivo) · soltar (suelta a quien tenía agarrado) · " +
       "usar_objeto ('que': darle una poción a otro, prender una antorcha con yesca, cualquier cosa que le lleve la acción). " +
       "Cada uno tiene una acción por turno (atacar, lanzar un conjuro o una de estas): la cuenta el sistema. " +
       "adicional: con la acción astuta del pícaro (nivel 2+), correr, destrabarse o esconderse como acción adicional.",
@@ -171,7 +177,7 @@ export const HERRAMIENTAS_ACCIONES = [
       const animal = efectosDe(pj).montura?.montado ? efectosDe(pj).montura : null;
       // Lo que no es su acción: soltar, lo que hace su montura, y agarrar y empujar (van en vez de un ataque).
       const gratuita =
-        ["soltar", "agarrar", "empujar"].includes(e.accion) ||
+        ["soltar", "agarrar", "empujar", "levantarse"].includes(e.accion) ||
         (!!animal && (e.accion === "correr" || e.accion === "destrabarse" || e.de_la_montura));
       if (!gratuita) await gastarAccion(c, pj, e.accion.replaceAll("_", " "), e.adicional);
       const ef = { ...efectosDe(pj) };
@@ -242,6 +248,11 @@ export const HERRAMIENTAS_ACCIONES = [
           await guardar(`${yo.nombre} corre`);
           return { efecto: `Una velocidad más de movimiento este turno (+${yo.velocidad} pies).${gratis}` };
         }
+        case "levantarse": {
+          const pies = await pararse(c, co, yo);
+          await guardar(`${yo.nombre} se levanta (${pies} pies)`);
+          return { efecto: `Se paró: le costó ${pies} pies de movimiento. Conserva su acción.` };
+        }
         case "usar_objeto":
           if (!e.que) throw new ErrorHerramienta("Decí qué usa y para qué, en 'que'.");
           await guardar(`${yo.nombre} usa: ${e.que}`);
@@ -256,7 +267,7 @@ export const HERRAMIENTAS_ACCIONES = [
           };
         case "ayudar": {
           const aliado = buscar(co, e.aliado ?? "");
-          if (esEnemigo(aliado) || aliado === yo || !enPie(aliado))
+          if (!aliado.personajeId || aliado === yo || !enPie(aliado))
             throw new ErrorHerramienta("Se ayuda a otro personaje en pie.");
           const contra = e.objetivo ? objetivo() : null;
           co.expiran = [
@@ -294,7 +305,7 @@ export const HERRAMIENTAS_ACCIONES = [
             tapado: e.tapado,
             nombre: `${nombre} para esconderse`,
             bono,
-            modo: modoPorRasgos(pj, atributo, modoDeSigilo(pj)),
+            modo: modoPorRasgos(await sinMiedoLejano(c, pj), atributo, modoDeSigilo(pj)),
             contra: pasiva,
             contraTexto: `la Percepción pasiva de los enemigos (${pasiva})`,
           });
@@ -327,13 +338,28 @@ export const HERRAMIENTAS_ACCIONES = [
             ...(cuenta.golpe && { golpe: cuenta.golpe }),
             nombre: `${nombre} para ${accion === "agarrar" ? "agarrar" : accion === "derribar" ? "derribar" : "alejar"} a ${o.nombre}`,
             bono,
-            modo: modoPorRasgos(pj, atributo, "normal"),
+            modo: modoPorRasgos(await sinMiedoLejano(c, pj), atributo, "normal"),
             contra: t.total,
             contraTexto: t.texto,
             objetivoId: o.id,
           });
         }
         case "escapar": {
+          const atrapa = loAtrapa(co, yo);
+          if (atrapa && !yo.condiciones.includes("agarrado")) {
+            const atributo = conQueZafa(atrapa, pj);
+            const { nombre, bono } = await bonoDe(c, pj, { tipo: "atributo", atributo });
+            return concurso({
+              accion: "escapar",
+              zona: atrapa.zona,
+              nombre: `${nombre} para zafarte de ${atrapa.zona}`,
+              bono,
+              modo: modoPorRasgos(await sinMiedoLejano(c, pj), atributo, "normal"),
+              // En los concursos el empate no alcanza; contra una CD, sí.
+              contra: atrapa.cd - 1,
+              contraTexto: `CD ${atrapa.cd}`,
+            });
+          }
           if (!yo.condiciones.includes("agarrado"))
             throw new ErrorHerramienta(`${yo.nombre} no está agarrado.`);
           const o = objetivo();
@@ -350,16 +376,16 @@ export const HERRAMIENTAS_ACCIONES = [
             ...confiable(mejor.competente),
             nombre: `${mejor.nombre} para escapar de ${o.nombre}`,
             bono: mejor.bono,
-            modo: modoPorRasgos(pj, mejor.atributo, "normal"),
+            modo: modoPorRasgos(await sinMiedoLejano(c, pj), mejor.atributo, "normal"),
             contra: t.total,
             contraTexto: t.texto,
             objetivoId: o.id,
           });
         }
         case "soltar": {
-          const suyos = co.expiran.filter((x) => x.tipo === "agarre" && x.de === yo.id);
+          const suyos = co.expiran.flatMap((x) => (x.tipo === "agarre" && x.de === yo.id ? [x] : []));
           if (!suyos.length) throw new ErrorHerramienta(`${yo.nombre} no tiene a nadie agarrado.`);
-          co.expiran = co.expiran.filter((x) => !suyos.includes(x));
+          co.expiran = co.expiran.filter((x) => !suyos.includes(x as never));
           for (const x of suyos) {
             const t = co.participantes.get(x.quien);
             if (t && !co.expiran.some((y) => y.tipo === "agarre" && y.quien === t.id))
@@ -499,6 +525,12 @@ export async function resolverConcurso(c: Contexto, pj: Record<string, unknown>,
       await guardarEfectos(c, pj.id as string, ef);
     }
     return { exito, texto: exito ? "queda escondido" : "lo ven: no se puede esconder" };
+  }
+  if (p.zona) {
+    const a = loAtrapa(co, yo);
+    const exito = total > p.contra;
+    if (exito && a) await sacarCondicion(c, co, yo, a.condicion);
+    return { exito, texto: exito ? `se zafa de ${p.zona}` : `sigue atrapado en ${p.zona}` };
   }
   const o = co.participantes.get(p.objetivoId!);
   if (!o || !enPie(o)) throw new ErrorHerramienta("ese enemigo ya no está en pie");

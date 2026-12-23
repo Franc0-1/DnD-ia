@@ -55,6 +55,8 @@ export interface EleccionNivel {
   conjuros?: string[];
   /** Brujo en el 11, 13, 15 y 17: el conjuro de su Arcano místico. */
   arcano?: string;
+  /** El que aprende sus conjuros puede cambiar uno por otro (lo valida el servidor contra el catálogo). */
+  cambio?: { deja: string; aprende: string };
   /** Lo elegido en cada elección del nivel (estilo de combate, invocaciones...), por su id. */
   elecciones?: Record<string, string[]>;
 }

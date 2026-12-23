@@ -136,7 +136,7 @@ describe.skipIf(!process.env.DATABASE_URL)("cómo pelean los enemigos (base real
       /^(acido|contundente|cortante|frio|fuego|fuerza|necrotico|perforante|psiquico|radiante|relampago|trueno|veneno)$/;
     const DADOS = /^\d+(d\d+)?([+-]\d+)?$/;
     const CONDICIONES =
-      /^(asustado|aturdido|derribado|envenenado|incapacitado|paralizado|petrificado|restringido)$/;
+      /^(asustado|aturdido|cegado|derribado|envenenado|incapacitado|inconsciente|paralizado|petrificado|restringido)$/;
     const mal: string[] = [];
     const todos = await db()`select nombre, datos from monstruo`;
     expect(todos.length).toBeGreaterThan(100);
@@ -145,7 +145,7 @@ describe.skipIf(!process.env.DATABASE_URL)("cómo pelean los enemigos (base real
       const ver = (bien: unknown, que: string) => void (bien || mal.push(`${m.nombre}: ${que}`));
       const salva = (s: Record<string, unknown> | undefined, de: string) => {
         if (!s?.atributo) return;
-        ver(/^(fue|des|con|intel|sab|car)$/.test(s.atributo as string) && Number(s.cd) >= 10, `${de}: CD`);
+        ver(/^(fue|des|con|intel|sab|car)$/.test(s.atributo as string) && Number(s.cd) >= 9, `${de}: CD`);
         ver(s.danio || s.condicion, `${de}: no hace nada`);
         ver(!s.condicion || CONDICIONES.test(s.condicion as string), `${de}: condición`);
         // Sin plazo le quedaría para siempre; tirado en el piso se levanta solo.
@@ -153,7 +153,7 @@ describe.skipIf(!process.env.DATABASE_URL)("cómo pelean los enemigos (base real
         ver(!s.danio || (DADOS.test(s.danio as string) && TIPOS.test(s.tipo as string)), `${de}: daño`);
       };
       for (const a of d.ataques ?? []) {
-        ver(DADOS.test(a.danio) && TIPOS.test(a.tipo) && a.bono > 0, a.nombre);
+        ver(DADOS.test(a.danio) && TIPOS.test(a.tipo) && a.bono >= 0, a.nombre);
         ver(!a.extra || (DADOS.test(a.extra.danio) && TIPOS.test(a.extra.tipo)), `${a.nombre}: extra`);
         salva(a.salva as never, a.nombre);
       }

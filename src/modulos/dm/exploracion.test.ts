@@ -115,7 +115,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect(await modoDelAtaque(campania)).toBe("desventaja");
 
       const antorcha = await usar(campania, "luz", { quien: "Ana", fuente: "antorcha" });
-      expect(antorcha.datos.hecho).toEqual(["Ana alumbra con una antorcha"]);
+      expect(antorcha.datos.hecho).toEqual(["Ana alumbra con una antorcha (le quedan 9)"]);
       expect(await vistos(campania)).toBeGreaterThan(20);
       expect((await verCombate(campania))!.luces[1]![1]).toBe("2");
       expect(await modoDelAtaque(campania)).toBe("normal");

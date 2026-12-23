@@ -4,6 +4,7 @@ import { db } from "@/modulos/db";
 import type { Llm } from "@/modulos/ia";
 import { rngDelSistema, type Rng } from "@/modulos/reglas";
 import { armarContexto, mensajesParaClaude } from "./contexto";
+import { pedirSalvacionesDeMuerte } from "./herramienta";
 import { definicionesHerramientas, ejecutarHerramienta } from "./herramientas";
 import { registrarUso, usoDeLaSesion } from "./uso";
 
@@ -155,6 +156,7 @@ async function terminar(
       values (${campaniaId}, ${turnoId}, ${autor}, ${contenido}, ${destinatario}, (select e.id from escena e
         join sesion s on s.id = e.sesion_id where s.campania_id = ${campaniaId}
         order by s.numero desc, e.orden desc limit 1))`;
+    await pedirSalvacionesDeMuerte({ tx, campaniaId, rng: rngDelSistema });
   });
   return contenido;
 }

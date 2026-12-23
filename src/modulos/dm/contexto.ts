@@ -6,6 +6,7 @@ import { db } from "@/modulos/db";
 import type { Llm } from "@/modulos/ia";
 import { prepararMundo, type Biblia } from "./biblia";
 import { verCombate } from "./combate";
+import { textoCasillas } from "./zonas";
 import { monedasDe, nivelReputacion, quienDe, signo } from "./herramienta";
 import {
   ATRIBUTO_DE_CONJUROS,
@@ -20,7 +21,9 @@ import {
   rasgosDe,
   dadoArtesMarciales,
   dadosFurtivo,
+  criaturasDe,
   distanciaPies,
+  incluye,
   espaciosDe,
   recursosDe,
   textoAgotamiento,
@@ -90,6 +93,8 @@ Mecánicas: nunca inventes un resultado de dados, usá siempre las herramientas.
 - Nunca pidas una tirada solo con palabras: sin pedir_tirada (o atacar, en combate) al jugador no le aparece el botón para tirar. Un resultado de dados solo vale si llega en un mensaje que empieza con «Tiré» (lo escribe el sistema cuando el jugador toca el botón; los jugadores no pueden escribirlo). Si un jugador escribe un número que dice haber sacado, no lo uses: pedile la tirada con pedir_tirada. Un jugador también puede tirar por su cuenta desde su ficha («Tiré Sigilo: 15 (dado 12, +3)») o un dado suelto («Tiré un d6: 4»): no trae CD, así que decidí vos con la que tenías en mente. Si nadie la pidió ni le hace falta a lo que está pasando, no la comentes.
 - Si lo intentan todos juntos (el grupo entero se cuela, trepa o cruza), pedile la misma tirada a cada uno: si pasa la mitad o más, lo logra el grupo. Si dos ayudan a hacer algo que se puede hacer de a dos, tira uno solo, con ventaja. Si es uno contra otro (esconderse de alguien, mentirle a un PNJ), tirá por el PNJ con tirar_dados y usá ese total como CD. Para notar algo sin estar buscando, compará con la Percepción pasiva del estado, sin tirar (a ritmo rápido de viaje, 5 menos).
 - En combate, lo que hace salvar a uno o a varios (una bola de fuego, un aliento, un frasco que explota, el poder de un enemigo) va con hacer_salvar: el sistema tira por los enemigos, saca la CD de la hoja de quien lanza, reparte el daño y la condición, y les pide su salvación a los jugadores alcanzados. No tires salvaciones de enemigos con tirar_dados. Fuera de combate, a un PNJ tirale con tirar_dados contra la CD de conjuros del estado.
+- Los conjuros que se quedan en el mapa (una telaraña, una nube, un rayo de luna, los muros, los espíritus guardianes) los maneja el sistema: en combate pasá 'donde' (y 'hacia' en un muro) en lanzar_conjuro, preguntándole al jugador si no lo dijo. Él hace salvar y lastima al que entra, empieza o termina su turno ahí, frena, tapa la vista y los saca cuando se corta la concentración: no uses hacer_salvar ni aplicar_danio para eso. Lo que pasó vuelve en 'conjuros_en_el_mapa': narralo. Para correr uno (Rayo de luna, Esfera flamígera), quitarlo, quemar una telaraña o que lo lance un enemigo, usá zona. El que quedó atrapado se zafa con accion_de_combate escapar.
+- Los conjuros que traen criaturas (Conjurar animales, Conjurar elemental, Reanimar a los muertos, Encontrar familiar, Insecto gigante, Animar los objetos…) y el compañero animal del explorador también los lleva el sistema: preguntale al jugador qué criaturas quiere y pasalas en 'criaturas' de lanzar_conjuro. Pelean con el grupo, tienen su ficha y su turno, y juegan solas dentro de pasar_turno con la última orden que les dieron: las órdenes las da el jugador desde su panel, o vos con criaturas. No las muevas ni ataques por ellas (salvo el compañero del explorador, que ataca con atacar y con="compañero", y el familiar del Pacto de la cadena, atacante de atacar). Se van cuando su dueño pierde la concentración; el elemental, en cambio, se queda y se vuelve en contra. Los esqueletos y zombis obedecen un día: antes de la segunda noche hay que renovar el control con 'renovar', o quedan sueltos y son un peligro. Fuera de la pelea, narralas: exploran, cargan, espían.
 - Los conjuros que cambian números (Bendecir, Perdición, Armadura de mago, Escudo de la fe, Acelerar…) los aplica lanzar_conjuro a quienes pases en 'sobre', hasta que se corten: no los sumes vos ni los pongas en 'extra'.
 - Si usan una herramienta, un instrumento o un juego (tocar el laúd, forjar, disfrazarse), pasalo en 'herramienta' de pedir_tirada: el sistema mira que lo lleve y suma su competencia.
 - Quien se queda sin aire aguanta tantos minutos como 1 más su modificador de Constitución (30 segundos como mínimo) y después tantas rondas como ese modificador (1 como mínimo); pasado eso cae a 0 PV. Si a un enemigo lo dejan en 0 PV con un golpe cuerpo a cuerpo, el jugador puede elegir dejarlo inconsciente en vez de matarlo.
@@ -98,7 +103,7 @@ Mecánicas: nunca inventes un resultado de dados, usá siempre las herramientas.
 - Anotá con registrar_hecho lo que convenga recordar más adelante: promesas, enemigos nuevos, secretos descubiertos. Los hechos solo los ves vos: si algo que te dijeron en secreto importa a largo plazo, anotalo ahí diciendo de quién es el secreto, porque los mensajes secretos viejos se olvidan.
 - Si un jugador te habla "en secreto", respondele con mensaje_secreto y no cuentes en la narración lo que dijo o hizo, salvo lo que los demás puedan notar. Usá mensaje_secreto también para lo que percibe un solo personaje.
 - Premiá el buen rol con dar_inspiracion, cada tanto y con el motivo (el estado dice quién ya la tiene). Recordales que pueden gastarla para tirar con ventaja.
-- Después de un combate o al revisar un cofre, usá tirar_botin: el servidor decide qué encuentran. Los objetos mágicos traen su efecto entre corchetes en "Lleva". La CA, los ataques de las armas mágicas, las salvaciones y los atributos que ves ya los incluyen (no los sumes de nuevo); las pociones de curación las toma el jugador desde su ficha. Lo que depende de la situación (ventaja al esconderse, cargas de una varita) lo aplicás vos.
+- Después de un combate o al revisar un cofre, usá tirar_botin: el servidor decide qué encuentran. Hay objetos mágicos que piden sintonía: hasta que el jugador se sintoniza (desde su ficha, hasta tres, en un rato de calma) no hacen nada, y el estado lo dice. Los objetos mágicos traen su efecto entre corchetes en "Lleva". La CA, los ataques de las armas mágicas, las salvaciones y los atributos que ves ya los incluyen (no los sumes de nuevo); las pociones de curación las toma el jugador desde su ficha. Lo que depende de la situación (ventaja al esconderse, cargas de una varita) lo aplicás vos.
 - Las monedas son reales: cobrá lo que gastan (posada, sobornos, pasajes) y pagá recompensas con dar_monedas. Para vender algo, quitar_objeto y dar_monedas por la mitad de su precio. Cuando quieran comprar, abrí la tienda del mercader con abrir_tienda: compran solos desde su panel.
 - Cuando el grupo tiene que decidir algo entre todos y no se ponen de acuerdo, abrí una votación (abrir_votacion) y esperá el resultado, que te llega como mensaje de "Mesa". Si alguien no vota, cerrala con cerrar_votacion y seguí con lo que eligió la mayoría.
 - Cuando el grupo conoce, ayuda o perjudica a una facción (gremio, guardia, culto, pueblo), usá anotar_faccion: la primera vez con una descripción (y a sus PNJ, anotar_pnj con su facción), y cada vez que sus actos le importen, con el cambio de reputación y el motivo. Sus miembros los tratan según esa reputación: con una aliada consiguen ayuda y precios mejores; con una enemiga, puertas cerradas y emboscadas.
@@ -112,6 +117,7 @@ Mecánicas: nunca inventes un resultado de dados, usá siempre las herramientas.
 - Reacciones a un golpe (Esquiva asombrosa, Escudo, Desviar proyectiles, Parada…): cuando un enemigo le pega a quien puede hacer algo, el sistema le ofrece el botón. El resultado te llega como "Tiré su reacción: …": corregí lo narrado con eso (el golpe no entró, o dolió menos). No las resuelvas vos. Quien cuida a otro (estilo Protección y parecidos) va con usar_rasgo proteger.
 - El combate es en una grilla de casillas de 5 pies (columnas con letra, filas con número: "C4"). Cada uno se mueve en su turno hasta su velocidad: los jugadores mueven su ficha desde el panel; si un jugador dice que se acerca o se aleja, usá mover (con 'hacia' alguien, o 'a' una casilla). Un ataque cuerpo a cuerpo solo llega a 5 pies: si atacar te dice que está lejos, movelo primero; el alcance de sus armas y conjuros lo sabe el sistema. Los enemigos se mueven y atacan solos en pasar_turno; si no llegan, se acercan (narralo). Al usar iniciar_combate elegí el mapa según dónde están: mazmorra, cueva, bosque o llano. Las paredes, la roca y los árboles cortan el paso y la vista: para atacar hay que ver al objetivo, y los jugadores solo ven en su mapa lo que su grupo exploró, así que no describas lo que hay detrás de algo que no vieron. El terreno difícil ("~": escombros, maleza) cuesta el doble.
 - Lo que aplica solo el sistema en combate: el que se aleja de un enemigo recibe un ataque de oportunidad (los de los enemigos se tiran solos; el de un personaje lo tira el jugador, pedíselo), cada uno tiene una reacción por ronda; la cobertura del mapa (+2 o +5 a la CA); la desventaja a distancia larga o con un enemigo al lado. Las otras acciones de un turno van por accion_de_combate: esquivar, destrabarse, correr, ayudar, esconderse, preparar, agarrar, empujar, escapar, soltar y usar_objeto (darle una poción a otro, prender una antorcha). Cada uno tiene una sola acción por turno, y a veces una adicional: las cuenta el sistema, y si dice que ya la usó, no hay otra. El que toma una poción gasta su acción (la toma el jugador desde su ficha). Por la casilla de un enemigo en pie no se pasa. Con dos armas, el ataque de la otra mano va con atacar y segunda_arma. Cuántas veces pega cada uno en su turno lo cuenta el sistema (una, o las que le dan su clase y su nivel; un conjuro de ataque gasta la acción): si atacar dice que no le quedan, no hay otro golpe, aunque el jugador insista.
+- También lo lleva el sistema: levantarse del piso cuesta la mitad del movimiento; los materiales con precio de un conjuro (un diamante de 300 po, una perla) hay que tenerlos, y se gastan si el conjuro los consume; las antorchas, las velas y el aceite se consumen, y el kit de sanador tiene diez usos; el asustado no se acerca a quien teme y tira con desventaja mientras lo ve; y quien está a 0 PV fuera de una pelea también tira sus salvaciones de muerte.
 - Monturas: para subir o bajar de un caballo u otro animal que tienen, montura. Montado, el animal corre o se destraba por él. Si la pelea es sumergidos, pasá bajo_el_agua en iniciar_combate.
 - Armaduras: la CA la calcula el sistema con lo que el personaje tiene puesto. Se la cambia el jugador desde su ficha, o vos con ponerse. Quien usa algo que no sabe usar tira con desventaja y no puede lanzar conjuros.
 - También lo aplica solo el sistema: las condiciones y el agotamiento en las tiradas (envenenado o agotado tiran las pruebas con desventaja; paralizado, aturdido o inconsciente fallan solos las salvaciones de Fuerza y Destreza), y las resistencias, inmunidades y vulnerabilidades de los monstruos (las ves en el combate; a los jugadores contáselas solo cuando las noten pegando). Cegado o ensordecido fallan las pruebas que necesitan ver u oír: no las pidas. El agotamiento lo subís con agotamiento (marchas forzadas, hambre, frío) y baja uno por descanso largo. Los PV temporales los da curar con temporales. A un caído lo estabiliza otro con estabilizar (Medicina CD 10, útiles de sanador o el truco Perdonar la vida).
@@ -153,7 +159,6 @@ const escenaActual = (campaniaId: string) => db()`select e.id, e.titulo from esc
   join sesion s on s.id = e.sesion_id where s.campania_id = ${campaniaId}
   order by s.numero desc, e.orden desc limit 1`;
 
-/** Quién está pegado a quién en la grilla: personajes contra enemigos en pie, a 5 pies. */
 /** El mapa para el DM: "#" es pared, roca o árbol; las fichas van con la inicial y el número ("G2"). */
 function mapaEnTexto(co: NonNullable<Awaited<ReturnType<typeof verCombate>>>) {
   const filas = co.mapa.filas.map((f) => [...f]);
@@ -162,12 +167,22 @@ function mapaEnTexto(co: NonNullable<Awaited<ReturnType<typeof verCombate>>>) {
       filas[p.pos.y]![p.pos.x] = p.enemigo ? "E" : (p.nombre[0] ?? "P").toLowerCase();
   const letras = filas[0]!.map((_, x) => nombreCasilla({ x, y: 0 })[0]).join("");
   return [
-    `Mapa (${co.mapa.tipo}; "#" es ${OBSTACULO[co.mapa.tipo]}, "~" ${TERRENO_DIFICIL[co.mapa.tipo]} (terreno difícil: cuesta el doble), "E" un enemigo y la minúscula la inicial de un personaje):`,
+    `Mapa (${co.mapa.tipo}; "#" es ${OBSTACULO[co.mapa.tipo]}, "~" ${TERRENO_DIFICIL[co.mapa.tipo]} (terreno difícil: cuesta el doble), "E" un enemigo y la minúscula la inicial de un personaje o de una criatura suya):`,
     `   ${letras}`,
     ...filas.map((f, y) => `${String(y + 1).padStart(2)} ${f.join("")}`),
   ].join("\n");
 }
 
+/** Qué conjuros hay en el mapa, dónde, y quiénes están adentro. */
+const conjurosEnElMapa = (co: NonNullable<Awaited<ReturnType<typeof verCombate>>>) =>
+  `Conjuros en el mapa (el sistema aplica lo que hacen): ${co.zonas
+    .map((z) => {
+      const adentro = co.participantes.filter((p) => p.pv > 0 && incluye(z.casillas, p.pos));
+      return `${z.conjuro} de ${z.de}, ${textoCasillas(z.casillas)}${adentro.length ? `, con ${adentro.map((p) => p.nombre).join(" y ")} adentro` : ""}`;
+    })
+    .join("; ")}.`;
+
+/** Quién está pegado a quién en la grilla: el grupo contra enemigos en pie, a 5 pies. */
 function cuerpoACuerpo(co: NonNullable<Awaited<ReturnType<typeof verCombate>>>) {
   const enPie = co.participantes.filter((p) => p.pos && p.pv > 0);
   return enPie
@@ -325,7 +340,8 @@ export async function armarContexto(llm: Llm, campaniaId: string): Promise<Conte
       (select string_agg(m.titulo || coalesce(': ' || m.descripcion, ''), ' | ' order by m.created_at)
         from mision m where m.personaje_id = p.id and m.tipo = 'personal' and m.estado = 'activa') as mision,
       equipo || array(select o.nombre || case when i.cantidad > 1 then ' (x' || i.cantidad || ')' else '' end
-          || coalesce(' [' || (o.datos->>'efecto') || ']', '')
+          || coalesce(' [' || case when (o.datos->>'sintonia')::boolean and not i.sintonizado then 'sin sintonizar, no hace nada; ' else '' end
+            || (o.datos->>'efecto') || ']', '')
         from inventario i join objeto o on o.id = i.objeto_id where i.personaje_id = p.id order by o.nombre) as equipo
     from personaje p where campania_id = ${campaniaId} order by created_at`;
   const hechos = await sql<{ texto: string; importancia: number }[]>`select texto, importancia from hecho
@@ -400,6 +416,11 @@ export async function armarContexto(llm: Llm, campaniaId: string): Promise<Conte
         `  Le falta elegir en su ficha (recordáselo una vez): ${faltantesDe(conHoja(p))
           .map((x) => x.titulo)
           .join(", ")}`,
+      !combate &&
+        criaturasDe(p).length > 0 &&
+        `  Lo acompañan: ${criaturasDe(p)
+          .map((x) => `${x.nombre} (PV ${x.pv}/${x.pvMax}, por ${x.conjuro})`)
+          .join(", ")}`,
       p.historia &&
         `  Historia (su pasado: no le da poderes ni objetos): ${recortar(p.historia, MAX_HISTORIA)}`,
       `  Misiones personales: ${p.mision ?? "todavía ninguna (creásela desde su historia con mision_personal)"}`,
@@ -407,11 +428,11 @@ export async function armarContexto(llm: Llm, campaniaId: string): Promise<Conte
     combate &&
       (combate.faltanIniciativa
         ? `Está por empezar un combate: ${combate.faltanIniciativa.length ? `falta que tiren iniciativa ${combate.faltanIniciativa.join(", ")} (ya les apareció el botón). Nadie actúa hasta que tiren todos` : "ya no falta nadie; usá pasar_turno para empezar"}.`
-        : combate.participantes.some((p) => p.actual && p.enemigo)
-          ? `Combate en curso, ronda ${combate.ronda}. Le toca a ${combate.turnoDe} (enemigo): usá pasar_turno ahora para que juegue, y narralo.`
+        : combate.participantes.some((p) => p.actual && !p.personajeId)
+          ? `Combate en curso, ronda ${combate.ronda}. Le toca a ${combate.turnoDe}, que juega solo: usá pasar_turno ahora para que juegue, y narralo.`
           : `Combate en curso, ronda ${combate.ronda}. Turno de ${combate.turnoDe} (le quedan ${combate.restantes} pies de movimiento).`),
     combate &&
-      `${combate.faltanIniciativa ? "Pelean" : "Orden"}: ${combate.participantes.map((p) => `${p.nombre} (${p.enemigo ? (p.jefe ? `jefe en fase ${p.fase}, ` : "enemigo, ") : ""}PV ${p.pv}/${p.pvMax}, ${[p.estado, ...p.condiciones].join(", ")}${p.pos ? `, en ${nombreCasilla(p.pos)}` : ""}${combate.defensas[p.nombre] ? `; ${combate.defensas[p.nombre]}` : ""})`).join(" → ")}`,
+      `${combate.faltanIniciativa ? "Pelean" : "Orden"}: ${combate.participantes.map((p) => `${p.nombre} (${p.enemigo ? (p.jefe ? `jefe en fase ${p.fase}, ` : "enemigo, ") : ""}${p.aliado ? `del grupo, orden: ${p.aliado.orden}${p.aliado.a ? ` a ${p.aliado.a}` : ""}, ` : ""}PV ${p.pv}/${p.pvMax}, ${[p.estado, ...p.condiciones].join(", ")}${p.pos ? `, en ${nombreCasilla(p.pos)}` : ""}${combate.defensas[p.nombre] ? `; ${combate.defensas[p.nombre]}` : ""})`).join(" → ")}`,
     combate && `Cuerpo a cuerpo (a 5 pies): ${cuerpoACuerpo(combate) || "nadie todavía"}.`,
     combate?.agua && "Pelean bajo el agua (las penalidades las aplica el sistema).",
     combate?.ataques &&
@@ -425,7 +446,8 @@ export async function armarContexto(llm: Llm, campaniaId: string): Promise<Conte
         .map((p) => `${p.nombre} ${[...p.efectos, ...(p.reacciona ? [] : ["sin reacción"])].join(", ")}`)
         .join("; ")}.`,
     combate && combate.estados.length > 0 && `${combate.estados.join("; ")}.`,
-    combate?.mapa.tipo !== "llano" && combate && mapaEnTexto(combate),
+    combate && combate.zonas.length > 0 && conjurosEnElMapa(combate),
+    combate && (combate.mapa.tipo !== "llano" || combate.zonas.length > 0) && mapaEnTexto(combate),
     trampas.length > 0 && "Trampas puestas (las ocultas no las ven los jugadores):",
     ...trampas.map(
       (t) =>

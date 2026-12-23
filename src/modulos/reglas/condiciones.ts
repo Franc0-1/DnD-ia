@@ -47,7 +47,7 @@ export const puedeActuar = (c: Lista) =>
 /**
  * Ventaja o desventaja de un ataque según las condiciones de los dos (pasalas por `condicionesEfectivas`).
  * `cuerpoACuerpo`: el atacante está a 1,5 m del objetivo.
- * shortcut: asustado da desventaja siempre; el SRD la limita a cuando ve la fuente del miedo. Se refina en combate (1d).
+ * El asustado, solo si ve lo que lo asusta: el combate saca la condición antes de llamar si no lo ve.
  */
 export function modoDeAtaque(a: {
   atacante: Lista;

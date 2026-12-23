@@ -62,6 +62,7 @@ import {
 } from "./combate";
 import { verExtra } from "./con-que";
 import { usarDisciplina } from "./rasgos-de-subclase";
+import { sacarZonas, soltarDeZonas, zonasDe } from "./zonas";
 import {
   bonoDe,
   dados,
@@ -154,6 +155,14 @@ export async function dejarCondicion(
   if (!o.condiciones.includes(pone.condicion))
     await guardarCondiciones(c, o, [...o.condiciones, pone.condicion]);
   if (o.personajeId) await sueltaTodo(c, o.personajeId, pone.condicion);
+  // Del piso se levanta solo, en su turno; y lo que dura un turno se va al terminar el que está jugando.
+  if (pone.condicion === "derribado") return true;
+  if (pone.turnos === 0) {
+    const x = { condicion: pone.condicion, quien: o.id, de: o.id, ronda: co.ronda - 1 };
+    co.expiran = [...co.expiran, { tipo: "condicion", ...x }];
+    await guardarExpiran(c, co);
+    return true;
+  }
   co.expiran = [
     ...co.expiran.filter(
       (x) => !(x.tipo === "salvacion" && x.quien === o.id && x.condicion === pone.condicion),
@@ -189,9 +198,15 @@ export async function sacarCondicion(c: Contexto, co: Combate, o: Participante, 
 /** Lastimaron a un enemigo que se concentra en algo: si cae o falla su salvación, se corta. */
 export async function revisarConcentracionDe(c: Contexto, co: Combate, o: Participante, danio: number) {
   const suyas = co.expiran.filter((x): x is DeSalvacion => x.tipo === "salvacion" && x.concentra === o.id);
-  if (!suyas.length || danio <= 0) return;
+  const sostiene = zonasDe(co).some((x) => x.de === o.id && x.concentracion);
+  if ((!suyas.length && !sostiene) || danio <= 0) return;
   if (enPie(o) && (await salvaEnemigo(c, o, "con", Math.max(10, Math.floor(danio / 2)))).pasa) return;
   await sacar(c, co, suyas);
+  await sacarZonas(
+    c,
+    co,
+    zonasDe(co).filter((x) => x.de === o.id && x.concentracion),
+  );
 }
 
 /**
@@ -235,8 +250,9 @@ export async function salvaDeNuevo(c: Contexto, co: Combate, o: Participante, tr
   return pidio;
 }
 
-type DeSalvacion = Extract<Expira, { tipo: "salvacion" }>;
-async function sacar(c: Contexto, co: Combate, cuales: DeSalvacion[]) {
+export type DeSalvacion = Extract<Expira, { tipo: "salvacion" }>;
+/** Se terminan esas condiciones (salvo que otra cosa se la siga dejando). */
+export async function sacar(c: Contexto, co: Combate, cuales: DeSalvacion[]) {
   if (!cuales.length) return;
   co.expiran = co.expiran.filter((x) => !cuales.includes(x as DeSalvacion));
   await guardarExpiran(c, co);
@@ -254,9 +270,9 @@ async function sacar(c: Contexto, co: Combate, cuales: DeSalvacion[]) {
   }
 }
 
-/** Terminó el turno de un enemigo: salva de nuevo contra lo que lo permite, y se le va lo que ya cumplió. */
+/** Terminó el turno de un enemigo (o de una criatura): salva de nuevo contra lo que lo permite, y se le va lo que ya cumplió. */
 export async function terminanSalvaciones(c: Contexto, co: Combate, o: Participante): Promise<string[]> {
-  if (!esEnemigo(o) || !enPie(o)) return [];
+  if (o.personajeId || !enPie(o)) return [];
   const textos: string[] = [];
   const suyas = co.expiran.filter((x): x is DeSalvacion => x.tipo === "salvacion" && x.quien === o.id);
   const fuera: DeSalvacion[] = [];
@@ -285,8 +301,17 @@ export async function terminanSalvaciones(c: Contexto, co: Combate, o: Participa
   return textos;
 }
 
-/** Se van las condiciones de un conjuro cuyo lanzador ya no se concentra en él. */
+/** Se van las condiciones de un conjuro cuyo lanzador ya no se concentra en él (sus zonas ya no se cargan). */
 export async function revisarConcentraciones(c: Contexto, co: Combate) {
+  await sacarZonas(
+    c,
+    co,
+    zonasDe(co).filter((x) => {
+      const de = co.participantes.get(x.de);
+      return x.concentracion && !!de && !de.personajeId && (!enPie(de) || !puedeActuar(condicionesDe(de)));
+    }),
+  );
+  await soltarDeZonas(c, co);
   const atadas = co.expiran.filter((x): x is DeSalvacion => x.tipo === "salvacion" && !!x.conjuro && !!x.de);
   if (!atadas.length) return;
   const pjs = await c.tx`select id, concentracion from personaje where id = any(${atadas.map((x) => x.de!)})`;
@@ -392,9 +417,11 @@ export async function pedirSalvacion(
     modo?: Modo;
     /** Lo de un ataque o un poder de un enemigo (ver `Pedido`). */
     enemigo?: boolean;
-    dura?: { turnos: number; repite?: boolean };
+    dura?: { turnos: number; repite?: boolean; zona?: string };
     empeora?: string;
     concentra?: string;
+    /** El enemigo que se lo hace. */
+    fuente?: string;
     porGolpe?: string;
   },
 ) {
@@ -455,6 +482,7 @@ export async function pedirSalvacion(
     ...(s.dura && { dura: s.dura }),
     ...(s.empeora && { empeora: s.empeora }),
     ...(s.concentra && { concentra: s.concentra }),
+    ...(s.fuente && { fuente: s.fuente }),
     ...(s.porGolpe && { porGolpe: s.porGolpe }),
     ...(extras.length && { extras }),
   });
@@ -466,9 +494,10 @@ export const poneDe = (s: {
   condicion: string;
   atributo: Atributo;
   cd: number;
-  dura: { turnos: number; repite?: boolean };
+  dura: { turnos: number; repite?: boolean; zona?: string };
   empeora?: string;
   concentra?: string;
+  fuente?: string;
 }): Pone => ({
   condicion: s.condicion as Condicion,
   atributo: s.atributo,
@@ -477,6 +506,7 @@ export const poneDe = (s: {
   ...s.dura,
   ...(s.empeora && { empeora: s.empeora }),
   ...(s.concentra && { concentra: s.concentra }),
+  ...(s.fuente && { fuente: s.fuente }),
 });
 
 const DURA = {
@@ -606,7 +636,7 @@ export async function efectosDelGolpe(
       } else if (m.condicion) {
         const atributo = m.salva!;
         const pone = { condicion: m.condicion, atributo, cd: 0, conjuro: null, ...comoDura("un_turno") };
-        const entra = await dejarCondicion(c, co, objetivo, pone, null);
+        const entra = await dejarCondicion(c, co, objetivo, pone, pj.id as string);
         notas.push(entra ? `queda ${m.condicion} hasta el final de su próximo turno` : "es inmune");
       }
       if (m.empuja) notas.push(`lo empuja ${await alejar(c, co, objetivo, yo?.pos ?? null, m.empuja)} pies`);
@@ -675,6 +705,7 @@ export async function tirarArea(c: Contexto, pj: Record<string, unknown>, p: Ped
       tipo: p.tipoDanio,
       siPasa: p.siPasa,
       condicion: p.condicion?.condicion,
+      ...(p.condicion?.zona && { dura: { turnos: p.condicion.turnos, zona: p.condicion.zona } }),
       conjuro: !!buscarConjuro(p.con),
     });
     quedan.push(s.texto ?? `${nombre} tira su salvación`);
@@ -758,11 +789,12 @@ export const HERRAMIENTAS_AREA = [
         throw new ErrorHerramienta(
           "No alcanza a nadie: pasá los nombres en 'contra', o centro y radio_pies.",
         );
-      const enemigos = objetivos.filter(esEnemigo);
-      const personajes = objetivos.filter((x) => !esEnemigo(x));
-
       const pj = de.personajeId ? await personaje(c, de.nombre) : null;
       const cj = buscarConjuro(nombreDeConjuro(e.con));
+      if (cj && zonasDe(co).some((x) => x.conjuro === cj.nombre && x.de === de.id))
+        throw new ErrorHerramienta(
+          `${cj.nombre} está en el mapa: el sistema hace salvar solo a quien lo pisa. No hace falta nada.`,
+        );
       let cd = e.cd;
       let siPasa = e.si_pasa;
       let danio = e.dados?.replace(/\s/g, "");
@@ -797,112 +829,150 @@ export const HERRAMIENTAS_AREA = [
         conjuro: cj?.concentracion ? cj.nombre : null,
         ...comoDura(e.dura),
       };
-      const desde = casilla ?? de.pos;
-      const salvaciones: string[] = [];
-      const resultado: { id: string; nombre: string; pasa: boolean }[] = [];
-      for (const o of enemigos) {
-        const s = await salvaEnemigo(c, o, e.salvacion, cd!, {
-          modo: combinarModos(e.modo, emboscada ? "desventaja" : "normal"),
-          cobertura: desde && o.pos ? cobertura(co.mapa, desde, o.pos, []) : 0,
-          ...(pj && cj && { conjuroDe: pj.id as string }),
-        });
-        salvaciones.push(s.texto);
-        resultado.push({ id: o.id, nombre: o.nombre, pasa: s.pasa });
-      }
-      const nota = {
-        salvacion: `${NOMBRE_ATRIBUTO[e.salvacion]} CD ${cd}`,
-        ...(salvaciones.length && { salvaciones }),
-      };
-
-      // Lo tira el jugador, una vez para todos.
-      if (pj && danio) {
-        const tempestad =
-          ["trueno", "relampago"].includes(e.tipo!) &&
-          tieneSubclase(pj as never, "clerigo", "Dominio de la Tempestad", 2);
-        await pedirTirada(c, pj.id as string, {
-          tipo: "area",
-          con: cj?.nombre ?? e.con,
-          danio,
-          tipoDanio: e.tipo!,
-          siPasa,
-          objetivos: resultado,
-          aliados: personajes.map((x) => x.nombre),
-          salvacion: { atributo: e.salvacion, cd: cd! },
-          ...(pone && { condicion: pone }),
-          ...(tempestad && {
-            extras: [
-              {
-                id: "ira_destructiva",
-                texto: "Ira destructiva: el daño máximo (gasta Canalizar divinidad)",
-                dados: "0",
-                recurso: "canalizar_divinidad",
-              },
-            ],
-          }),
-        });
-        return {
-          ...nota,
-          pendiente: `${pj.nombre} tira el daño desde su panel, una vez para todos: pedíselo y terminá la narración.`,
-        };
-      }
-      const total = danio ? Math.max(0, tirar(danio, c.rng).total) : 0;
-      const quedan: string[] = [];
-      for (const x of resultado) {
-        const o = co.participantes.get(x.id)!;
-        const bruto = !x.pasa ? total : siPasa === "mitad" ? Math.floor(total / 2) : 0;
-        if (bruto)
-          quedan.push(`${o.nombre}: ${(await daniar(c, co, o, bruto, e.tipo!, false)).danio} de daño`);
-        if (!x.pasa && pone && enPie(o))
-          quedan.push(
-            (await dejarCondicion(c, co, o, pone, (pj?.id as string | undefined) ?? null))
-              ? `${o.nombre} queda ${pone.condicion}`
-              : `${o.nombre} es inmune: no queda ${pone.condicion}`,
-          );
-      }
-      const tiran: string[] = [];
-      for (const x of personajes) {
-        const s = await pedirSalvacion(c, co, await personaje(c, x.nombre), {
-          atributo: e.salvacion,
-          cd: cd!,
-          contra: cj?.nombre ?? e.con,
-          danio: `${total}`,
-          tipo: e.tipo ?? "fuerza",
-          siPasa,
-          condicion: e.condicion,
-          conjuro: !!cj,
-          solo: objetivos.length === 1,
-          // Asesino de magos: ventaja contra los conjuros de quien tiene al lado.
-          modo: combinarModos(
-            e.modo,
-            cj &&
-              x.quien &&
-              tieneDote(x.quien, "Asesino de magos") &&
-              x.pos &&
-              de.pos &&
-              distanciaPies(x.pos, de.pos) <= 5
-              ? "ventaja"
-              : "normal",
-          ),
-        });
-        if (s.tira) tiran.push(s.tira);
-        else quedan.push(s.texto!);
-      }
-      const fin = await verFin(c, co);
-      return {
-        ...nota,
-        ...(danio && { danio: `${total} ${e.tipo}` }),
-        ...(quedan.length && { resultado: quedan }),
-        ...(tiran.length && {
-          pendiente: `Tiran su salvación desde el panel ${tiran.join(", ")}: pedíselo y terminá ahí. El sistema aplica lo que pase.`,
-        }),
-        ...(fin && { fin }),
-      };
+      return salvanTodos(c, co, e, {
+        de,
+        pj,
+        cj: cj ?? null,
+        cd: cd!,
+        siPasa,
+        danio,
+        emboscada,
+        pone,
+        objetivos,
+        desde: casilla ?? de.pos,
+      });
     },
   ),
 ];
 
+/**
+ * Esos `objetivos` salvan: los enemigos en el acto y los personajes desde su panel. El daño lo tira el que lo hizo,
+ * si es un personaje, una vez para todos.
+ */
+export async function salvanTodos(
+  c: Contexto,
+  co: Combate,
+  e: { con: string; salvacion: Atributo; tipo?: string; condicion?: Condicion; modo: Modo },
+  x: {
+    de: Participante;
+    pj: Record<string, unknown> | null;
+    cj: Conjuro | null;
+    cd: number;
+    siPasa: "mitad" | "nada";
+    danio: string | undefined;
+    emboscada: boolean;
+    pone: Pone | undefined;
+    objetivos: Participante[];
+    desde: Casilla | null;
+  },
+) {
+  const { de, pj, cj, cd, siPasa, danio, emboscada, pone, desde } = x;
+  // Las criaturas del grupo salvan en el acto, como los enemigos.
+  const enemigos = x.objetivos.filter((o) => !o.personajeId);
+  const personajes = x.objetivos.filter((o) => o.personajeId);
+  const salvaciones: string[] = [];
+  const resultado: { id: string; nombre: string; pasa: boolean }[] = [];
+  for (const o of enemigos) {
+    const s = await salvaEnemigo(c, o, e.salvacion, cd!, {
+      modo: combinarModos(e.modo, emboscada ? "desventaja" : "normal"),
+      cobertura: desde && o.pos ? cobertura(co.mapa, desde, o.pos, []) : 0,
+      ...(pj && cj && { conjuroDe: pj.id as string }),
+    });
+    salvaciones.push(s.texto);
+    resultado.push({ id: o.id, nombre: o.nombre, pasa: s.pasa });
+  }
+  const nota = {
+    salvacion: `${NOMBRE_ATRIBUTO[e.salvacion]} CD ${cd}`,
+    ...(salvaciones.length && { salvaciones }),
+  };
+
+  // Lo tira el jugador, una vez para todos.
+  if (pj && danio) {
+    const tempestad =
+      ["trueno", "relampago"].includes(e.tipo!) &&
+      tieneSubclase(pj as never, "clerigo", "Dominio de la Tempestad", 2);
+    await pedirTirada(c, pj.id as string, {
+      tipo: "area",
+      con: cj?.nombre ?? e.con,
+      danio,
+      tipoDanio: e.tipo!,
+      siPasa,
+      objetivos: resultado,
+      aliados: personajes.map((x) => x.nombre),
+      salvacion: { atributo: e.salvacion, cd: cd! },
+      ...(pone && { condicion: pone }),
+      ...(tempestad && {
+        extras: [
+          {
+            id: "ira_destructiva",
+            texto: "Ira destructiva: el daño máximo (gasta Canalizar divinidad)",
+            dados: "0",
+            recurso: "canalizar_divinidad",
+          },
+        ],
+      }),
+    });
+    return {
+      ...nota,
+      pendiente: `${pj.nombre} tira el daño desde su panel, una vez para todos: pedíselo y terminá la narración.`,
+    };
+  }
+  const total = danio ? Math.max(0, tirar(danio, c.rng).total) : 0;
+  const quedan: string[] = [];
+  for (const r of resultado) {
+    const o = co.participantes.get(r.id)!;
+    const bruto = !r.pasa ? total : siPasa === "mitad" ? Math.floor(total / 2) : 0;
+    if (bruto) quedan.push(`${o.nombre}: ${(await daniar(c, co, o, bruto, e.tipo!, false)).danio} de daño`);
+    if (!r.pasa && pone && enPie(o))
+      quedan.push(
+        (await dejarCondicion(c, co, o, pone, (pj?.id as string | undefined) ?? null))
+          ? `${o.nombre} queda ${pone.condicion}`
+          : `${o.nombre} es inmune: no queda ${pone.condicion}`,
+      );
+  }
+  const tiran: string[] = [];
+  for (const o of personajes) {
+    const s = await pedirSalvacion(c, co, await personaje(c, o.nombre), {
+      atributo: e.salvacion,
+      cd: cd!,
+      contra: cj?.nombre ?? e.con,
+      danio: `${total}`,
+      tipo: e.tipo ?? "fuerza",
+      siPasa,
+      condicion: e.condicion,
+      conjuro: !!cj,
+      solo: x.objetivos.length === 1,
+      ...(pone?.zona && { dura: { turnos: pone.turnos, zona: pone.zona } }),
+      // Asesino de magos: ventaja contra los conjuros de quien tiene al lado.
+      modo: combinarModos(
+        e.modo,
+        cj &&
+          o.quien &&
+          tieneDote(o.quien, "Asesino de magos") &&
+          o.pos &&
+          de.pos &&
+          distanciaPies(o.pos, de.pos) <= 5
+          ? "ventaja"
+          : "normal",
+      ),
+    });
+    if (s.tira) tiran.push(s.tira);
+    else quedan.push(s.texto!);
+  }
+  const fin = await verFin(c, co);
+  return {
+    ...nota,
+    ...(danio && { danio: `${total} ${e.tipo}` }),
+    ...(quedan.length && { resultado: quedan }),
+    ...(tiran.length && {
+      pendiente: `Tiran su salvación desde el panel ${tiran.join(", ")}: pedíselo y terminá ahí. El sistema aplica lo que pase.`,
+    }),
+    ...(fin && { fin }),
+  };
+}
+
 /** Ese conjuro ya lo lanzó en este turno (o lo sostiene): lo marca como resuelto. Devuelve si lo lanzó escondido. */
-async function usarLanzado(
+export async function usarLanzado(
   c: Contexto,
   co: Combate,
   de: Participante,

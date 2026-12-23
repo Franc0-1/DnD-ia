@@ -40,6 +40,8 @@ export interface ConQue {
   conjuro?: boolean;
   /** Un arma mágica: le hace daño entero a quien resiste las comunes. */
   magica?: boolean;
+  /** Pega su compañero animal. */
+  companero?: boolean;
 }
 
 type Entrada = { con?: string; bono?: number; dados?: string; tipo?: string };
@@ -168,7 +170,11 @@ export async function conQueAtaca(
   const n = normalizar(e.con);
   const { companero } = efectosDe(pj);
   if (companero && (/companero|bestia/.test(n) || n.includes(normalizar(companero.nombre))))
-    return { ...companero.ataque, nombre: `${companero.nombre} (${companero.ataque.nombre})` };
+    return {
+      ...companero.ataque,
+      nombre: `${companero.nombre} (${companero.ataque.nombre})`,
+      companero: true,
+    };
   const arma = reconocerArma(e.con);
   const elegida =
     armas.find((a) => normalizar(a.nombre) === n) ??

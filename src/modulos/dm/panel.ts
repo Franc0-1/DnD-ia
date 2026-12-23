@@ -30,9 +30,11 @@ import {
   tamanio,
   textoMonedas,
   lineaAgotamiento,
+  lineaCriaturas,
   textoEfectos,
   textoPrecio,
   type TipoMapa,
+  type Casilla,
 } from "@/modulos/reglas";
 
 const MENSAJES = 50;
@@ -125,6 +127,8 @@ export interface Mesa {
     movido: number;
     /** Puede deshacer su movimiento (no le pegaron al moverse). */
     deshacible: boolean;
+    pararse: number | null;
+    teme: Casilla[];
     /** Quien tiene el turno se mueve sin provocar ataques de oportunidad (se destrabó o está escondido). */
     libreDeOportunidad: boolean;
     /** Ayudas y agarres en curso, en palabras. */
@@ -137,6 +141,9 @@ export interface Mesa {
      * ve: "2" brillante, "1" tenue, "0" a oscuras (lo ve en la oscuridad).
      */
     mapa: { tipo: TipoMapa; filas: string[]; vista: string[]; luces: string[] };
+    /** Los conjuros que hay en el mapa (lo que se sabe de ellos) y dónde frenan a quien tiene el turno. */
+    zonas: VistaCombate["zonas"];
+    frenos: VistaCombate["frenos"];
     /** La luz del lugar. */
     luz: Luz;
     /**
@@ -146,6 +153,8 @@ export interface Mesa {
     participantes: {
       nombre: string;
       enemigo: boolean;
+      /** Una criatura del grupo: de quién es, qué hace y qué se le puede ordenar. */
+      aliado: VistaCombate["participantes"][number]["aliado"];
       pv: string | null;
       estado: string;
       actual: boolean;
@@ -389,7 +398,7 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
     left join personaje pj on pj.id::text = e.actor
     where e.campania_id = ${c.id}
       and (e.datos->>'para' is null or e.datos->>'para' = ${c.personaje_id ?? ""})
-      and e.tipo in ('tirada', 'tiro', 'pedir_tirada', 'aplicar_danio', 'curar', 'tirar_dados', 'anotar_pnj', 'anotar_faccion', 'mision_personal', 'dar_inspiracion', 'abrir_votacion', 'compra', 'pocion', 'nivel', 'aviso', 'mover', 'dar_monedas', 'abrir_tienda', 'tirar_botin', 'dar_objeto', 'quitar_objeto', 'disparar_trampa', 'marcar_trampa', 'plantear_acertijo', 'dar_pista', 'cerrar_acertijo', 'conjuro', 'rasgo', 'condicion', 'descanso', 'luz', 'viaje', 'equipo')
+      and e.tipo in ('tirada', 'tiro', 'pedir_tirada', 'aplicar_danio', 'curar', 'tirar_dados', 'anotar_pnj', 'anotar_faccion', 'mision_personal', 'dar_inspiracion', 'abrir_votacion', 'compra', 'pocion', 'nivel', 'aviso', 'mover', 'dar_monedas', 'abrir_tienda', 'tirar_botin', 'dar_objeto', 'quitar_objeto', 'disparar_trampa', 'marcar_trampa', 'plantear_acertijo', 'dar_pista', 'cerrar_acertijo', 'conjuro', 'rasgo', 'condicion', 'descanso', 'luz', 'viaje', 'equipo', 'criatura')
     order by e.created_at desc limit ${TIRADAS}`;
   const pendientes =
     await sql`select t.datos, p.nombre, p.efectos, p.clase, p.subclase, p.nivel, p.otras_clases, p.rasgos, p.recursos,
@@ -441,7 +450,7 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
     // Preparar conjuros se hace en la ficha: la lista entera no viaja con cada aviso de la mesa.
     hoja: hoja && { ...hoja, prepara: [] },
     grupo: (
-      await sql`select nombre, clase, foto, pv_actual, pv_tope as pv_max, estado, condiciones, efectos, agotamiento from personaje
+      await sql`select nombre, clase, foto, pv_actual, pv_tope as pv_max, estado, condiciones, efectos, concentracion, agotamiento from personaje
         where campania_id = ${c.id} and estado <> 'muerto' order by created_at`
     ).map((p) => ({
       nombre: p.nombre,
@@ -451,7 +460,7 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
       estado: p.estado,
       foto: p.foto,
       condiciones: p.condiciones,
-      efectos: [...textoEfectos(p.efectos), ...lineaAgotamiento(p.agotamiento)],
+      efectos: [...textoEfectos(p.efectos), ...lineaCriaturas(p), ...lineaAgotamiento(p.agotamiento)],
     })),
     mundo: await verMundo(c.id),
     mensajes: mensajes.reverse().map((m) => ({
@@ -484,6 +493,8 @@ export async function verMesa(perfilId: string, codigoSala: string): Promise<Mes
       ataques: combate.ataques,
       restantes: combate.restantes,
       movido: combate.movido,
+      pararse: combate.pararse,
+      teme: combate.teme,
       deshacible: combate.deshacible,
       libreDeOportunidad: combate.libreDeOportunidad,
       estados: combate.estados,
@@ -583,6 +594,11 @@ function conNiebla(co: VistaCombate, miPersonaje: string | null) {
       luces: co.luces.map((f, y) => [...f].map((l, x) => (vista[y * ancho + x] === "1" ? l : "0")).join("")),
     },
     luz: co.luz,
+    frenos: co.frenos,
+    zonas: co.zonas.map((z) => {
+      const conocida = (k: Casilla) => visto[k.y * ancho + k.x] === "1";
+      return { ...z, casillas: z.casillas.filter(conocida), calor: z.calor.filter(conocida) };
+    }),
     participantes: co.participantes.map(({ pv, pvMax, personajeId, pos, huella, ...p }) => ({
       ...p,
       pos: pos && (!p.enemigo || seVe(pos)) ? pos : null,

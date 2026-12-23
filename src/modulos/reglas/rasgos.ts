@@ -5,6 +5,7 @@ import { reconocerClase, type Clase } from "./clases";
 import { bonoCompetencia, modificador, type Atributo } from "./ficha";
 import { clasesDe, type ConClases } from "./multiclase";
 import { esSubclaseSrd } from "./progresion";
+import type { Aliado, Criatura } from "./criaturas";
 import type { ConjuroActivo } from "./conjuros-activos";
 import type { Modo } from "./dados";
 import { activosDe, RASGOS_ACTIVOS, superioridad, tieneDote } from "./rasgos-activos";
@@ -360,6 +361,10 @@ export interface Efectos {
   sanado?: boolean;
   /** Su compañero animal (Señor de las Bestias). */
   companero?: Forma;
+  /** Las criaturas que trajo con un conjuro (ver criaturasDe). */
+  criaturas?: Criatura[];
+  /** (Criaturas) Para quién pelea y qué le ordenaron. */
+  aliado?: Aliado;
   /** La munición que tiró en la pelea: después recupera la mitad. */
   tiradas?: Record<string, number>;
   /** El dado de inspiración bárdica es del Colegio del Valor: sirve también para el daño y la CA. */
@@ -395,6 +400,8 @@ export interface Efectos {
   montura?: Montura & { pvMax: number; montado: boolean; de?: string; esquiva?: boolean };
   /** Lo que lleva encendido (antorcha, linterna…): alumbra donde esté. */
   luz?: FuenteDeLuz;
+  /** Las horas que le quedan a la antorcha, la vela o el aceite que ya empezó. */
+  queda_luz?: Partial<Record<FuenteDeLuz, number>>;
 }
 /** Un golpe que ya se aplicó, con lo que hace falta para rehacerlo si alguien reacciona. */
 export interface GolpeRecibido {

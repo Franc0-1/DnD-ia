@@ -169,6 +169,19 @@ const clave = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").trim().to
 export const buscarObjetoMagico = (nombre: string) =>
   OBJETOS_MAGICOS.find((o) => clave(o.nombre) === clave(nombre));
 
+/** Lo que se guarda de un objeto mágico. Los que piden sintonía no hacen nada hasta que su dueño se sintoniza. */
+export const datosDeMagico = (o: ObjetoMagico) => ({
+  efecto: o.efecto,
+  bonos: o.bonos,
+  cura: o.cura,
+  ...(o.efecto.includes("(sintonía") && {
+    sintonia: true,
+    sintonia_de_lanzador: o.efecto.includes("(sintonía de lanzador"),
+  }),
+});
+/** Con cuántos objetos mágicos se puede sintonizar cada uno. */
+export const MAX_SINTONIAS = 3;
+
 /** Precio de referencia por rareza, en piezas de oro (para vender: la mitad). */
 export const PRECIO_RAREZA: Record<Rareza, number> = {
   comun: 50,

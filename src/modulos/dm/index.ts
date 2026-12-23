@@ -7,7 +7,8 @@ export { armarContexto, mensajesParaClaude, resumirEscenas, REGLAS_DM } from "./
 export { costoUsd, registrarUso, usoDeLaSesion } from "./uso";
 export { describirEvento, verMesa, type Mesa, type MensajeMesa } from "./panel";
 export { tirarPedida } from "./tiradas";
-export { deshacerMovimiento, moverMiFicha } from "./combate";
+export { deshacerMovimiento, levantarMiFicha, moverMiFicha } from "./combate";
+export { ordenarMisCriaturas } from "./criaturas";
 export { proponerVotacion, votar } from "./votaciones";
 export { expulsarJugador } from "./expulsar";
 export { comprar, tomarPocion, vender } from "./tienda";

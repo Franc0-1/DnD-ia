@@ -4,13 +4,16 @@ import { after } from "next/server";
 import { codigoSala, ErrorSala } from "@/modulos/campania";
 import { idJugador } from "@/modulos/db";
 import { ErrorImportacion, tirarDadoLibre } from "@/modulos/personajes";
+import { ORDENES } from "@/modulos/reglas";
 import { z } from "zod";
 import {
   comprar,
   deshacerMovimiento,
   enviarMensaje,
+  levantarMiFicha,
   llmDelDm,
   moverMiFicha,
+  ordenarMisCriaturas,
   procesarMesa,
   proponerVotacion,
   reintentarTurno,
@@ -160,6 +163,43 @@ export async function moverAccion(codigo: string, x: unknown, y: unknown): Promi
   if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
   try {
     await moverMiFicha(id, sala.data, casilla.data);
+    return { ok: true };
+  } catch (e) {
+    if (e instanceof ErrorSala) return { ok: false, error: e.message };
+    throw e;
+  }
+}
+
+/** Le da una orden a sus criaturas (o a una). `a`: contra qué enemigo; null, el que tengan más cerca. */
+export async function ordenarCriaturasAccion(codigo: string, pedido: unknown): Promise<RespuestaHablar> {
+  const sala = codigoSala.safeParse(codigo);
+  const p = z
+    .object({
+      cual: z.string().max(120).nullable(),
+      que: z.enum(ORDENES),
+      a: z.string().max(120).nullable(),
+    })
+    .safeParse(pedido);
+  if (!sala.success || !p.success) return { ok: false, error: "Esa orden no existe." };
+  const id = await idJugador();
+  if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
+  try {
+    await ordenarMisCriaturas(id, sala.data, p.data);
+    return { ok: true };
+  } catch (e) {
+    if (e instanceof ErrorSala) return { ok: false, error: e.message };
+    throw e;
+  }
+}
+
+/** Te levantás del piso sin caminar. */
+export async function levantarseAccion(codigo: string): Promise<RespuestaHablar> {
+  const sala = codigoSala.safeParse(codigo);
+  if (!sala.success) return { ok: false, error: "No te pudiste levantar." };
+  const id = await idJugador();
+  if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
+  try {
+    await levantarMiFicha(id, sala.data);
     return { ok: true };
   } catch (e) {
     if (e instanceof ErrorSala) return { ok: false, error: e.message };

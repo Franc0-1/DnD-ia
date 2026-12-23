@@ -52,6 +52,8 @@ import {
   comoOpcion,
   esTruco,
   estadoDe,
+  escuelasArcanas,
+  libresArcanos,
 } from "./nivel";
 import { ErrorImportacion } from "./pdf";
 
@@ -298,9 +300,9 @@ function conjurosQueFaltan(
   // Caballero y bribón arcanos: dos escuelas, y algunos libres (uno en el 3, y los del 8, 14 y 20).
   for (const c of clases) {
     if (!tieneSubclase(p, c.id, c.id === "guerrero" ? "Caballero arcano" : "Bribón arcano", 3)) continue;
-    const escuelas = c.id === "guerrero" ? ["abjuración", "evocación"] : ["encantamiento", "ilusión"];
+    const escuelas = escuelasArcanas(c.id);
     const sabe = CONOCIDOS_ARCANO[c.nivel - 1]!;
-    const libres = 1 + [8, 14, 20].filter((n) => n <= c.nivel).length;
+    const libres = libresArcanos(c.nivel);
     const marca = c === clases[0] ? undefined : NOMBRE_CLASE[c.id];
     const tiene = p.conjuros.filter((x) => !esTruco(x) && claseDelConjuro(x) === marca).map(canonico);
     const deEscuela = CONJUROS.filter((x) => tiene.includes(x.nombre) && escuelas.includes(x.escuela)).length;

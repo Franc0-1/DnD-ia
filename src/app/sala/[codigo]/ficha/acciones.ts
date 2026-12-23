@@ -8,6 +8,7 @@ import { idJugador } from "@/modulos/db";
 import {
   cambiarFoto,
   cambiarPuesto,
+  cambiarSintonia,
   completarElecciones,
   ErrorImportacion,
   guardarHistoria,
@@ -92,6 +93,7 @@ const eleccionNivel = z.object({
   trucos: z.array(z.string().max(60)).max(4).optional(),
   conjuros: z.array(z.string().max(60)).max(8).optional(),
   arcano: z.string().max(60).optional(),
+  cambio: z.object({ deja: z.string().max(60), aprende: z.string().max(60) }).optional(),
   elecciones: z.record(z.string().max(40), z.array(z.string().max(80)).max(8)).optional(),
 });
 
@@ -144,6 +146,25 @@ export async function ponerseAccion(
   if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
   try {
     return { ok: true, ca: (await cambiarPuesto(id, sala.data, que.data)).ca };
+  } catch (e) {
+    if (e instanceof ErrorImportacion) return { ok: false, error: e.message };
+    throw e;
+  }
+}
+
+/** Se sintoniza con un objeto mágico, o deja de estarlo (hasta tres). */
+export async function sintonizarAccion(
+  codigo: string,
+  objeto: unknown,
+  si: unknown,
+): Promise<{ ok: true; nombre: string; ca: number } | { ok: false; error: string }> {
+  const sala = codigoSala.safeParse(codigo);
+  const cual = z.uuid().safeParse(objeto);
+  if (!sala.success || !cual.success) return { ok: false, error: "Ese objeto no existe." };
+  const id = await idJugador();
+  if (!id) return { ok: false, error: "Tu sesión se cerró: volvé a entrar a la sala." };
+  try {
+    return { ok: true, ...(await cambiarSintonia(id, sala.data, cual.data, si === true)) };
   } catch (e) {
     if (e instanceof ErrorImportacion) return { ok: false, error: e.message };
     throw e;

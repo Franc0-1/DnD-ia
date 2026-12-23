@@ -7,6 +7,7 @@ import {
   caDe,
   deducirPuesto,
   esEscudo,
+  MAX_SINTONIAS,
   puestoAjeno,
   puestosPosibles,
   type Atributo,
@@ -94,6 +95,48 @@ export async function ponerse(tx: TransactionSql, id: string, nuevo: Puesto) {
     await tx`insert into evento (campania_id, tipo, actor, datos) values (${fila.campania_id}, 'equipo', ${id},
       ${tx.json({ texto: `${fila.nombre} ${cambios.join(" y ")}: CA ${ca + fila.magia.ca}` })})`;
   return { ca: ca + (fila.magia.ca as number), sinSaber: puestoAjeno(quien, nuevo) };
+}
+
+/**
+ * Se sintoniza con un objeto mágico que lleva, o deja de estarlo. Hasta tres a la vez, y fuera de la pelea.
+ * shortcut: no exige el descanso corto que pide el Manual; pedirlo si la mesa lo quiere al pie de la letra.
+ */
+export async function sintonizar(tx: TransactionSql, id: string, objetoId: string, si: boolean) {
+  await anotarPuesto(tx, id);
+  const { fila } = await leer(tx, id);
+  const suyos = await tx<
+    { id: string; nombre: string; sintonizado: boolean; lanzador: boolean | null }[]
+  >`select o.id, o.nombre, i.sintonizado, (o.datos->>'sintonia_de_lanzador')::boolean as lanzador
+    from inventario i join objeto o on o.id = i.objeto_id
+    where i.personaje_id = ${id} and (o.datos->>'sintonia')::boolean`;
+  const o = suyos.find((x) => x.id === objetoId);
+  if (!o) throw new ErrorImportacion(`${fila.nombre} no lleva ese objeto, o no pide sintonía.`);
+  if (o.sintonizado === si) return { nombre: o.nombre, ca: fila.ca + fila.magia.ca };
+  const [co] = await tx`select 1 from combate where campania_id = ${fila.campania_id} and estado = 'activo'`;
+  if (co) throw new ErrorImportacion("Sintonizarse lleva un rato en calma: esperá a que termine el combate.");
+  const con = suyos.filter((x) => x.sintonizado).map((x) => x.nombre);
+  if (si && con.length >= MAX_SINTONIAS)
+    throw new ErrorImportacion(
+      `Ya hay sintonía con ${MAX_SINTONIAS} objetos (${con.join(", ")}): primero hay que dejar uno.`,
+    );
+  if (si && o.lanzador && !fila.conjuros.length)
+    throw new ErrorImportacion(`${o.nombre} solo sirve a quien lanza conjuros.`);
+  await tx`update inventario set sintonizado = ${si} where personaje_id = ${id} and objeto_id = ${objetoId}`;
+  // Puede cambiarle un atributo (el Amuleto de salud, el Cinturón): la CA se vuelve a calcular.
+  await ajustarCa(tx, id);
+  const { fila: queda } = await leer(tx, id);
+  await tx`insert into evento (campania_id, tipo, actor, datos) values (${fila.campania_id}, 'equipo', ${id},
+    ${tx.json({ texto: `${fila.nombre} ${si ? "se sintoniza con" : "deja la sintonía con"} ${o.nombre}` })})`;
+  return { nombre: o.nombre, ca: (queda.ca + queda.magia.ca) as number };
+}
+
+/** El jugador lo hace desde su ficha. */
+export async function cambiarSintonia(perfilId: string, codigoSala: string, objetoId: string, si: boolean) {
+  const [p] = await db()`select p.id from personaje p join campania c on c.id = p.campania_id
+    where c.codigo_sala = ${codigoSala} and c.deleted_at is null and p.perfil_id = ${perfilId}
+      and p.estado <> 'muerto'`;
+  if (!p) throw new ErrorImportacion("Todavía no tenés personaje en esta sala.");
+  return db().begin((tx) => sintonizar(tx, p.id, objetoId, si));
 }
 
 /** El jugador cambia lo que lleva puesto, desde su ficha. En combate, solo el escudo y en su turno. */

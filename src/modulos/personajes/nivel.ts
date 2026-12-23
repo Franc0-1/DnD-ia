@@ -1,5 +1,6 @@
 import { db } from "@/modulos/db";
 import {
+  aprendeConjuros,
   ATRIBUTOS,
   clasesDe,
   conjurosPreparados,
@@ -21,6 +22,7 @@ import {
   rngDelSistema,
   subclaseDe,
   subirNivel,
+  tieneSubclase,
   type Atributo,
   type Clase,
   type ConClases,
@@ -77,7 +79,71 @@ export type Subida = ReturnType<typeof queTraeElNivel> & {
   /** Niveles que le alcanzan con su XP: se suben de a uno, cada uno con sus elecciones. */
   pendientes: number;
   opciones: { trucos: OpcionConjuro[]; conjuros: OpcionConjuro[]; arcano: OpcionConjuro[] };
+  /** Los que aprenden sus conjuros pueden cambiar uno por nivel: cuáles puede dejar y por cuáles. null si no. */
+  cambio: { deja: OpcionConjuro[]; aprende: OpcionConjuro[] } | null;
 };
+
+/** Caballero y bribón arcanos: sus dos escuelas, y cuántos de sus conjuros pueden ser de otras (uno en el 3, 8, 14 y 20). */
+export const escuelasArcanas = (clase: Clase) =>
+  clase === "guerrero" ? ["abjuración", "evocación"] : ["encantamiento", "ilusión"];
+export const libresArcanos = (nivel: number) => 1 + [8, 14, 20].filter((n) => n <= nivel).length;
+
+/** Los conjuros de esa clase que puede cambiar al llegar a `nivel` en ella, y por cuáles. */
+function cambioDe(p: ParaSubir, clase: Clase, nivel: number, ya: ReadonlySet<string>): Subida["cambio"] {
+  const arcana =
+    clase === "guerrero" || clase === "picaro"
+      ? tieneSubclase(p, clase, clase === "guerrero" ? "Caballero arcano" : "Bribón arcano", 3)
+      : false;
+  if (!arcana && !aprendeConjuros(clase)) return null;
+  const deja = p.conjuros
+    .filter((c) => esPreparadoDe(p, clase, c))
+    .flatMap((c) => buscarConjuro(nombreDeConjuro(c)) ?? [])
+    .sort(porNivel);
+  if (!deja.length) return null;
+  const maximo = nivelMaximoDeConjuro(clase, nivel, arcana);
+  const aprende = CONJUROS.filter(
+    (c) =>
+      c.nivel >= 1 &&
+      c.nivel <= maximo &&
+      !ya.has(c.nombre) &&
+      (arcana
+        ? c.clases.includes("mago")
+        : c.clases.includes(clase) || delPatron(p, clase).includes(c.nombre)),
+  ).sort(porNivel);
+  return { deja: deja.map(comoOpcion), aprende: aprende.map(comoOpcion) };
+}
+
+/** Valida el cambio y devuelve los conjuros de la ficha con el nuevo en el lugar del que deja. */
+function cambiarConjuro(
+  p: ParaSubir,
+  clase: Clase,
+  nivel: number,
+  { deja, aprende }: { deja: string; aprende: string },
+) {
+  const cambio = cambioDe(p, clase, nivel, new Set(yaTiene(p)));
+  if (!cambio) throw new ErrorImportacion("Tu clase no cambia conjuros al subir de nivel.");
+  const [viejo, nuevo] = [canonico(deja), canonico(aprende)];
+  if (!cambio.deja.some((c) => c.nombre === viejo))
+    throw new ErrorImportacion(`"${deja}" no es un conjuro de ${NOMBRE_CLASE[clase]} que puedas dejar.`);
+  if (!cambio.aprende.some((c) => c.nombre === nuevo))
+    throw new ErrorImportacion(`"${aprende}" no es un conjuro que puedas aprender en su lugar.`);
+  if (clase === "guerrero" || clase === "picaro") {
+    const escuelas = escuelasArcanas(clase);
+    const deOtra = (n: string) => !escuelas.includes(buscarConjuro(n)!.escuela);
+    const quedan = cambio.deja.filter((c) => c.nombre !== viejo && deOtra(c.nombre)).length;
+    if (deOtra(nuevo) && quedan >= libresArcanos(nivel))
+      throw new ErrorImportacion(
+        `${nuevo} no es de ${escuelas.join(" ni ")}, y ya tenés todos los de otras escuelas que podés.`,
+      );
+  }
+  return p.conjuros.map((c) =>
+    esPreparadoDe(p, clase, c) && canonico(c) === viejo ? anotarConjuro(p, clase, nuevo) : c,
+  );
+}
+const yaTiene = (p: ParaSubir) => [
+  ...p.conjuros.map(canonico),
+  ...conjurosSiempreListos(p).map((c) => c.nombre),
+];
 
 type ParaSubir = ConClases & {
   xp: number;
@@ -91,7 +157,7 @@ type ParaSubir = ConClases & {
 export function subidaDe(p: ParaSubir, en?: Clase): Subida | null {
   if (p.nivel >= 20 || nivelPorXp(p.xp) <= p.nivel || !reconocerClase(p.clase)) return null;
   const t = queTraeElNivel({ ...p, estado: estadoDe(p) }, en);
-  const ya = new Set([...p.conjuros.map(canonico), ...conjurosSiempreListos(p).map((c) => c.nombre)]);
+  const ya = new Set(yaTiene(p));
   const libres = CONJUROS.filter(
     (c) =>
       !ya.has(c.nombre) &&
@@ -107,6 +173,7 @@ export function subidaDe(p: ParaSubir, en?: Clase): Subida | null {
         : [],
       arcano: t.magia.arcano ? libres.filter((c) => c.nivel === t.magia.arcano).map(comoOpcion) : [],
     },
+    cambio: t.nueva ? null : cambioDe(p, t.clase, t.nivelDeClase, ya),
   };
 }
 
@@ -364,6 +431,11 @@ export async function subirDeNivel(
         ? [anotarConjuro(p as never, r.clase, delCatalogo(r.arcano, "arcano"), "arcano místico")]
         : []),
     ];
+    if (nuevos.some((c) => eleccion.cambio && canonico(c) === canonico(eleccion.cambio.aprende)))
+      throw new ErrorImportacion(`${eleccion.cambio!.aprende} ya lo elegiste entre los nuevos.`);
+    const suyos = eleccion.cambio
+      ? cambiarConjuro(p as never, r.clase, r.nivelDeClase, eleccion.cambio)
+      : (p.conjuros as string[]);
     // Con más competencia o mejores atributos, sus armas pegan mejor (nunca peor que lo que ya tenía anotado).
     const ataques = ataquesAlDia(p.ataques, {
       clase: p.clase,
@@ -382,7 +454,7 @@ export async function subirDeNivel(
           else pv_actual end,
         subclase = ${r.clases.subclase}, otras_clases = ${tx.json(r.clases.otras_clases as never)},
         rasgos = ${tx.json([...((p.rasgos as string[]) ?? []), ...r.rasgos])},
-        conjuros = ${[...p.conjuros, ...nuevos]}, ataques = ${ataques},
+        conjuros = ${[...suyos, ...nuevos]}, ataques = ${ataques},
         competencias = ${[...new Set([...p.competencias, ...r.competencias])]},
         version = version + 1, updated_at = now()
       where id = ${p.id}`;
@@ -397,6 +469,9 @@ export async function subirDeNivel(
       ...(r.piesGanados ? [`velocidad ${p.velocidad + r.piesGanados}`] : []),
       ...r.rasgos.filter((x) => x.startsWith("Dote: ")).map((x) => x.split(":").slice(0, 2).join(":")),
       ...(nuevos.length ? [`aprendió ${nuevos.map(nombreDeConjuro).join(", ")}`] : []),
+      ...(eleccion.cambio
+        ? [`cambió ${canonico(eleccion.cambio.deja)} por ${canonico(eleccion.cambio.aprende)}`]
+        : []),
     ];
     const texto = `${p.nombre} subió a nivel ${r.nivel}${r.clases.otras_clases.length ? ` (${NOMBRE_CLASE[r.clase]} ${r.nivelDeClase})` : ""}: +${r.pvGanados} PV${r.tirado ? ` (sacó ${r.tirado} en el d${r.caras})` : ""}${extra.length ? `, ${extra.join(", ")}` : ""}`;
     await tx`insert into evento (campania_id, tipo, actor, datos) values (${p.campania_id}, 'nivel', ${p.id},

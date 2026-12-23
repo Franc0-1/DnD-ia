@@ -356,7 +356,7 @@ function Portada({ hoja: h, sala }: { hoja: Hoja; sala: string }) {
                 key={x}
                 className="flex items-center gap-1.5 rounded-full border border-lacre bg-papel px-3 py-1"
               >
-                <Flame aria-hidden className="size-4 text-lacre" />
+                <Flame aria-hidden className="size-4 shrink-0 text-lacre" />
                 <span className="first-letter:uppercase">{x}</span>
               </span>
             ))}

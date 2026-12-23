@@ -96,7 +96,7 @@ describe.skipIf(!process.env.DATABASE_URL)("reglas de combate del Manual (base r
   const enemigo = async (campania: string) =>
     (
       await db()`select pa.* from participante pa join combate co on co.id = pa.combate_id
-        where co.campania_id = ${campania} and co.estado = 'activo' and pa.personaje_id is null order by pa.id`
+        where co.campania_id = ${campania} and co.estado = 'activo' and pa.personaje_id is null and not pa.efectos ? 'aliado' order by pa.id`
     )[0]!;
   const pendiente = async (campania: string) =>
     (
@@ -470,7 +470,7 @@ describe.skipIf(!process.env.DATABASE_URL)("reglas de combate del Manual (base r
     expect((await rasgo("portento", { cantidad: dados[0], objetivo: "Ogro" })).error).toBe(false);
     expect((await enemigo(campania)).efectos.dado_fijo).toBe(dados[0]);
     expect((await pj(campania, "Uno")).efectos.portento).toHaveLength(1);
-    await db()`update participante set efectos = '{}' where personaje_id is null and combate_id =
+    await db()`update participante set efectos = '{}' where personaje_id is null and not efectos ? 'aliado' and combate_id =
       (select id from combate where campania_id = ${campania} and estado = 'activo')`;
 
     await ser("guerrero", "Maestro de batalla", 3, ["Maniobra: Alentar"]);

@@ -382,7 +382,7 @@ export async function tirarPedida(
         dados = dadosD20(r.d20, r.natural);
         const queda =
           v.estado === "consciente"
-            ? "¡vuelve en sí con 1 PV y juega su turno!"
+            ? `¡vuelve en sí con 1 PV${(await combateActivo(c)) ? " y juega su turno" : ""}!`
             : v.estado === "muerto"
               ? "tercer fallo: muere"
               : estaEstable(v)

@@ -1,10 +1,10 @@
 import "server-only";
+import type { TransactionSql } from "postgres";
 import { z } from "zod";
 import { ErrorSala } from "@/modulos/campania";
 import { db } from "@/modulos/db";
 import { ataquesConLoQueSabe, buscarConjuro } from "@/modulos/personajes";
 import {
-  aLaVistaConLuz,
   ataquesDelTurno,
   deEsteTurno,
   golpeAdicional,
@@ -23,6 +23,7 @@ import {
   esFuenteDeLuz,
   FUENTES_DE_LUZ,
   iluminacion,
+  incluye,
   LUCES,
   veCasilla,
   visionDeRaza,
@@ -106,6 +107,8 @@ import {
   MANIOBRAS_DE_GOLPE,
   type Atributo,
   fuerzaParaCargar,
+  type Aliado,
+  type Mandato,
 } from "@/modulos/reglas";
 import { hayReaccionQueEspera, ofrecerReaccion } from "./reacciones";
 import {
@@ -118,13 +121,42 @@ import {
 } from "./area";
 import { recuperarMuniciones, verMunicion, gastarMunicion } from "./municion";
 import {
+  alPisar,
+  aplicarZonas,
+  avanzanZonas,
+  casillasDe,
+  cuchillasEnMedio,
+  defDe,
+  enSilencio,
+  frenosDe,
+  loAtrapa,
+  ojosDe,
+  pisar,
+  seZafa,
+  tocanZonas,
+  vientoEnMedio,
+  zonasDe,
+  zonasQueTraen,
+} from "./zonas";
+import {
+  atacaCriatura,
+  companeroEnPelea,
+  duenoDe,
+  entranLasDeTodos,
+  esFamiliar,
+  guardarCriaturas,
+  jugarAliado,
+  ordenesDe,
+  revisarInvocadas,
+  trasSuDueno,
+} from "./criaturas";
+import {
   dados,
   daniarMontura,
   daniarPersonaje,
   efectosDe,
   ErrorHerramienta,
   guardarEfectos,
-  lleva,
   bonoDe,
   modoPorRasgos,
   herramienta,
@@ -132,6 +164,7 @@ import {
   pedirTirada,
   personaje,
   quienDe,
+  encender,
   textoPedido,
   vidaDe,
   type Contexto,
@@ -245,6 +278,8 @@ export interface Participante {
   tipo: string;
   /** Lo que tiene activo por sus rasgos (furia, forma salvaje…); {} para los enemigos. */
   efectos: Efectos;
+  /** Una criatura que pelea para un personaje; null en los demás. */
+  aliado: Aliado | null;
   /** Ya usó su reacción en esta ronda (la recupera al empezar su turno). */
   reaccion: boolean;
   /** pequeno, mediano o grande. */
@@ -290,6 +325,30 @@ export type Expira =
       empeora?: string;
       /** El enemigo que se concentra en eso: se corta si cae o si lo lastiman y falla. */
       concentra?: string;
+      /** El enemigo que se lo hizo: el asustado lo está solo mientras lo ve. */
+      fuente?: string;
+      /** El conjuro del mapa que lo tiene así: se le va cuando ese conjuro se termina. */
+      zona?: string;
+    }
+  // Un conjuro que se queda en el mapa (ver `ZONAS`). `centro` y `hacia`, como se puso; `casillas`, las que ocupa (la que
+  // sigue al lanzador se recalcula); `calor`, las que quema de un lado. `mas`: niveles por encima del suyo.
+  | {
+      tipo: "zona";
+      conjuro: string;
+      de: string;
+      centro: Casilla;
+      hacia?: Casilla;
+      casillas: Casilla[];
+      calor?: Casilla[];
+      cd: number;
+      mas: number;
+      concentracion: boolean;
+      /** La ronda en que se termina. */
+      hasta?: number;
+      /** Lo que le queda por hacer: daño o golpes. */
+      queda?: number;
+      /** A quiénes ya les hizo lo de entrar en este turno. */
+      ya?: { turno: string; ids: string[] };
     }
   | { tipo: "expulsado"; quien: string; hasta: number }
   // Ayuda: `quien` ataca a `contra` con ventaja (o, sin `contra`, hace su próxima prueba con ventaja), hasta que
@@ -304,6 +363,45 @@ export const esMaldito = (p: { tipo: string }) => /muerto viviente|infernal|demo
 /** Las condiciones que cuentan en una tirada: las suyas más las de estar a 0 PV. */
 export const condicionesDe = (p: Participante) =>
   condicionesEfectivas(p.estado === "inconsciente" ? [...p.condiciones, "inconsciente"] : p.condiciones);
+
+/** Los que le dan miedo y siguen en pie; null si no se sabe de quién es (vale siempre). */
+function deQuienTieneMiedo(co: Combate, p: Participante) {
+  const suyas = co.expiran.filter(
+    (x) => x.tipo === "salvacion" && x.quien === p.id && x.condicion === "asustado",
+  ) as Extract<Expira, { tipo: "salvacion" }>[];
+  if (!suyas.length || suyas.some((x) => !x.fuente && !x.de)) return null;
+  return suyas.flatMap((x) =>
+    [...co.participantes.values()].filter(
+      (o) => enPie(o) && (o.id === x.fuente || (!!o.personajeId && o.personajeId === x.de)),
+    ),
+  );
+}
+
+/** Las condiciones que le cambian las tiradas ahora: el miedo, solo mientras tiene a la vista lo que lo asusta. */
+export function condicionesQueCuentan(co: Combate, p: Participante) {
+  const c = condicionesDe(p);
+  const miedo = c.includes("asustado") ? deQuienTieneMiedo(co, p) : null;
+  return miedo && !miedo.some((o) => ve(co, p, o.pos)) ? c.filter((x) => x !== "asustado") : c;
+}
+
+/** Las casillas de los que lo asustan y tiene a la vista: no se les puede acercar por su voluntad. */
+const loQueTeme = (co: Combate, p: Participante) =>
+  !p.condiciones.includes("asustado")
+    ? []
+    : (deQuienTieneMiedo(co, p) ?? []).filter((o) => o.pos && ve(co, p, o.pos));
+
+/** Quien lo asusta, si ir a `hasta` lo dejaría más cerca. */
+export const seLeAcerca = (co: Combate, p: Participante, hasta: Casilla) =>
+  loQueTeme(co, p).find((o) => distanciaPies(hasta, o.pos!) < distanciaPies(p.pos!, o.pos!));
+
+/** El personaje como queda para tirar una prueba: sin el miedo, si en la pelea no ve lo que lo asusta. */
+export async function sinMiedoLejano<T extends Record<string, unknown>>(c: Contexto, pj: T): Promise<T> {
+  if (!(pj.condiciones as string[]).includes("asustado")) return pj;
+  const co = await combateActivo(c);
+  const yo = co && [...co.participantes.values()].find((x) => x.personajeId === pj.id);
+  if (!yo || condicionesQueCuentan(co, yo).includes("asustado")) return pj;
+  return { ...pj, condiciones: (pj.condiciones as string[]).filter((x) => x !== "asustado") };
+}
 
 /** Derribado: pararse le cuesta la mitad de su velocidad, o 5 pies con Atleta (0 si está de pie). */
 const costoDeLevantarse = (p: Participante) =>
@@ -353,6 +451,18 @@ async function levantarse(c: Contexto, p: Participante) {
   return costo;
 }
 
+/** Se para sin caminar, en su turno. Devuelve los pies que le costó. */
+export async function pararse(c: Contexto, co: Combate, p: Participante) {
+  const costo = costoDeLevantarse(p);
+  if (!costo) throw new ErrorHerramienta(`${p.nombre} no está en el piso.`);
+  const quedan = Math.max(0, velocidadDelTurno(co, p) - p.movido);
+  if (quedan < costo)
+    throw new ErrorHerramienta(
+      `Levantarse cuesta ${costo} pies de movimiento y a ${p.nombre} le quedan ${quedan}.`,
+    );
+  return levantarse(c, p);
+}
+
 /** Ventaja o desventaja según las condiciones de los dos, combinada con la que pidió el DM. */
 export function modoContra(
   co: Combate,
@@ -363,7 +473,7 @@ export function modoContra(
   const cuerpoACuerpo =
     !atacante.pos || !objetivo.pos || distanciaPies(atacante.pos, objetivo.pos) <= ALCANCE_CUERPO_A_CUERPO;
   const porCondiciones = modoDeAtaque({
-    atacante: condicionesDe(atacante),
+    atacante: condicionesQueCuentan(co, atacante),
     objetivo: condicionesDe(objetivo),
     cuerpoACuerpo,
     agotamiento: atacante.agotamiento,
@@ -426,7 +536,12 @@ export interface Combate {
   orden: string[];
   modo: ModoMuerte;
   participantes: Map<string, Participante>;
+  /** El mapa con lo que le cambian los conjuros que hay en él; `base`, sin ellos. */
   mapa: Mapa;
+  base: Mapa;
+  /** El mapa para la vista (las nubes tapan como paredes) y las casillas donde no se ve: `diablo`, en la oscuridad mágica. */
+  paraVer: { comun: Mapa; diablo: Mapa };
+  tapadas: { comun: Casilla[]; diablo: Casilla[] };
   /** Lo que el grupo ya vio, "0" y "1" por casilla; null si todavía no se calculó. */
   explorado: string | null;
   expiran: Expira[];
@@ -442,27 +557,34 @@ export interface Combate {
 
 /** La luz de cada casilla ("2", "1", "0"): la del lugar más lo que lleva encendido cada uno. */
 const lucesDe = (co: Combate) =>
-  iluminacion(
-    co.mapa,
-    co.luz,
-    [...co.participantes.values()].flatMap((p) =>
+  iluminacion(co.paraVer.comun, co.luz, [
+    ...[...co.participantes.values()].flatMap((p) =>
       p.pos && p.fuente ? [{ pos: p.pos, fuente: p.fuente }] : [],
     ),
-  );
+    ...zonasDe(co).flatMap((x) => (defDe(x).alumbra ? [{ pos: x.centro, fuente: "antorcha" as const }] : [])),
+  ]);
 
-/** Si `a` ve la casilla (por defecto, donde está `b`): sin paredes en medio y con luz, o con visión en la oscuridad. */
+/** Si desde ahí se ve la casilla: ni una pared ni una nube en medio, con luz o con visión en la oscuridad. */
+const veDesde = (co: Combate, a: Participante, b: Casilla, luces: string) => {
+  const ojos = ojosDe(a);
+  const tapado = co.tapadas[ojos];
+  return (
+    veCasilla(co.paraVer[ojos], luces, a.pos!, a.oscuridad, b) &&
+    (!tapado.length || distanciaPies(a.pos!, b) === 0 || (!incluye(tapado, a.pos) && !incluye(tapado, b)))
+  );
+};
+
+/** Si `a` ve la casilla `b`: no está cegado, sin paredes en medio y con luz, o con visión en la oscuridad. */
 export const ve = (co: Combate, a: Participante, b: Casilla | null, luces = lucesDe(co)) =>
-  !a.pos || !b || veCasilla(co.mapa, luces, a.pos, a.oscuridad, b);
+  !a.condiciones.includes("cegado") && (!a.pos || !b || veDesde(co, a, b, luces));
 
 /** Lo que ve el grupo ahora ("1" y "0" por casilla): los personajes en pie, con su luz y su visión. */
-const vistaDelGrupo = (co: Combate, luces = lucesDe(co)) =>
-  aLaVistaConLuz(
-    co.mapa,
-    luces,
-    [...co.participantes.values()]
-      .filter((p) => !esEnemigo(p) && enPie(p) && p.pos)
-      .map((p) => ({ pos: p.pos!, oscuridad: p.oscuridad })),
-  );
+const vistaDelGrupo = (co: Combate, luces = lucesDe(co)) => {
+  const ojos = [...co.participantes.values()].filter((p) => !esEnemigo(p) && enPie(p) && p.pos);
+  return co.base.filas
+    .flatMap((f, y) => [...f].map((_, x) => (ojos.some((p) => veDesde(co, p, { x, y }, luces)) ? "1" : "0")))
+    .join("");
+};
 
 /** Cómo ven los jugadores la vida de un enemigo: sin números. */
 export function pvAproximado(pv: number, pvMax: number): string {
@@ -471,7 +593,8 @@ export function pvAproximado(pv: number, pvMax: number): string {
   return pv > pvMax / 2 ? "herido" : "muy herido";
 }
 
-export const esEnemigo = (p: Participante) => p.personajeId === null;
+/** Del otro bando. Ojo: una criatura del grupo tampoco es un personaje (`personajeId` null), pero no es enemiga. */
+export const esEnemigo = (p: Participante) => p.personajeId === null && !p.aliado;
 export const enPie = (p: Participante) => p.estado === "consciente";
 
 export async function cargar(
@@ -497,7 +620,7 @@ export async function cargar(
       coalesce((select jsonb_agg(jsonb_build_object('nombre', o.nombre, 'cantidad', i.cantidad))
         from inventario i join objeto o on o.id = i.objeto_id where i.personaje_id = p.id), '[]') as p_objetos,
       coalesce(p.condiciones, pa.condiciones) as condiciones,
-      p.pv_actual as p_pv, p.pv_tope as p_pv_max, p.estado as p_estado,
+      p.concentracion, p.pv_actual as p_pv, p.pv_tope as p_pv_max, p.estado as p_estado,
       coalesce((p.efectos->'forma'->>'ca')::int, p.ca + (magia(p.id)->>'ca')::int) as p_ca
     from participante pa
     left join monstruo m on m.id = pa.monstruo_id
@@ -535,6 +658,7 @@ export async function cargar(
         ),
         tipo: f.tipo ?? "",
         efectos,
+        aliado: (!f.personaje_id && efectos.aliado) || null,
         reaccion: f.reaccion,
       };
       const m = (f.datos ?? {}) as DatosMonstruo;
@@ -597,22 +721,33 @@ export async function cargar(
       ];
     }),
   );
-  return {
+  const base = (c.mapa as Mapa | null) ?? mapaLlano();
+  const sinConcentrarse = (x: Expira) =>
+    x.tipo === "zona" &&
+    x.concentracion &&
+    filas.some((f) => f.id === x.de && f.personaje_id && f.concentracion !== x.conjuro);
+  const co: Combate = {
     id: c.id,
     ronda: c.ronda,
     indice: c.turno_idx,
     orden: c.orden,
     modo: c.modo_muerte,
     participantes,
-    mapa: (c.mapa as Mapa | null) ?? mapaLlano(),
+    mapa: base,
+    base,
+    paraVer: { comun: base, diablo: base },
+    tapadas: { comun: [], diablo: [] },
     explorado: c.explorado,
-    expiran: c.expiran as Expira[],
+    // El que soltó la concentración ya no tiene su nube.
+    expiran: (c.expiran as Expira[]).filter((x) => !sinConcentrarse(x)),
     luz: c.luz,
     agua: c.agua,
     faltanIniciativa: filas.some((f) => f.iniciativa === null)
       ? filas.filter((f) => f.iniciativa === null && f.p_estado !== "muerto").map((f) => f.nombre)
       : null,
   };
+  aplicarZonas(co);
+  return co;
 }
 
 /** El combate en curso, bloqueado y con su orden; null si no hay. Mientras falte iniciativa nadie hace nada. */
@@ -638,7 +773,10 @@ async function ordenarCombate(c: Contexto, co: Combate) {
     where pa.combate_id = ${co.id} and pa.id = any(${co.orden}::uuid[])`;
   const orden = ordenarIniciativa(filas, c.rng);
   Object.assign(co, {
-    orden: orden.map((f) => f.id),
+    orden: trasSuDueno(
+      co,
+      orden.map((f) => f.id),
+    ),
     indice: 0,
     faltanIniciativa: null,
     recienOrdenado: true,
@@ -662,7 +800,7 @@ export async function empezarPelea(c: Contexto, co: Combate) {
     }
   const primero = turnoActual(co);
   if (
-    !esEnemigo(primero) &&
+    primero.personajeId &&
     !pierdeElTurno(primero) &&
     !estaEstable(vidaDe(await personaje(c, primero.nombre)))
   )
@@ -816,7 +954,12 @@ export function coberturaDe(
   const enMedio = [...co.participantes.values()]
     .filter((x) => x !== a && x !== o && x.pos && x.estado !== "muerto" && x.estado !== "caido")
     .map((x) => x.pos!);
-  const delMapa = a.pos && o.pos ? cobertura(co.mapa, a.pos, o.pos, enMedio) : 0;
+  const delMapa =
+    a.pos && o.pos
+      ? cuchillasEnMedio(co, a, o)
+        ? COBERTURA.tres_cuartos
+        : cobertura(co.mapa, a.pos, o.pos, enMedio)
+      : 0;
   return Math.max(delMapa, COBERTURA[pedida]);
 }
 
@@ -897,9 +1040,11 @@ export function genteDe(co: Combate, quien: Participante): Gente {
   const otros = [...co.participantes.values()].filter(
     (p) => p.id !== quien.id && p.pos && p.estado !== "muerto" && p.estado !== "caido",
   );
+  const { lentas, trabadas } = frenosDe(co, quien);
   return {
     cerradas: otros.filter(cierra).map((p) => p.pos!),
-    lentas: otros.filter((p) => !cierra(p)).map((p) => p.pos!),
+    lentas: [...otros.filter((p) => !cierra(p)).map((p) => p.pos!), ...lentas],
+    trabadas,
   };
 }
 
@@ -924,7 +1069,8 @@ export async function moverA(c: Contexto, co: Combate, p: Participante, hasta: C
  * Camina hasta `hasta` por el camino más corto (la casilla ya validada). Al irse del alcance de alguien del otro
  * bando que tiene su reacción, ese le hace un ataque de oportunidad (salvo que se haya destrabado, o que esté
  * escondido de los monstruos): un monstruo lo tira en el acto; un personaje lo tira desde su panel. Si cae, se
- * queda donde lo golpearon. Al que tiene agarrado lo arrastra. Devuelve los ataques que provocó.
+ * queda donde lo golpearon. Al que tiene agarrado lo arrastra. Si entra en un conjuro del mapa, le hace lo suyo (y si
+ * lo atrapa, no sigue). Devuelve lo que le pasó en el camino.
  */
 export async function caminar(c: Contexto, co: Combate, p: Participante, hasta: Casilla) {
   const gente = genteDe(co, p);
@@ -933,7 +1079,7 @@ export async function caminar(c: Contexto, co: Combate, p: Participante, hasta: 
   // Hasta dónde llega cada uno que puede reaccionar: un personaje con una alabarda o un gigante, 10 pies o más.
   const llegan = new Map<string, number>();
   for (const o of co.participantes.values())
-    if (esEnemigo(o)) llegan.set(o.id, alcanceDe(o));
+    if (!o.personajeId) llegan.set(o.id, alcanceDe(o));
     else if (esEnemigo(p) && puedeReaccionar(co, o))
       llegan.set(o.id, reconocerArma(armaDe(await personaje(c, o.nombre)).con ?? "")?.alcance ?? 5);
   const llega = (o: Participante) => llegan.get(o.id) ?? ALCANCE_CUERPO_A_CUERPO;
@@ -942,13 +1088,15 @@ export async function caminar(c: Contexto, co: Combate, p: Participante, hasta: 
   const reacciones: unknown[] = [];
   const libre = p.efectos.destrabado === claveTurno(co);
   let gastado = 0;
-  for (let i = 0; i < pasos.length - 1 && !libre; i++) {
+  for (let i = 0; i < pasos.length - 1; i++) {
     const aca = pasos[i]!;
     const prox = pasos[i + 1]!;
     const provocan = [...co.participantes.values()].filter(
       (o) =>
+        !libre &&
         esEnemigo(o) !== esEnemigo(p) &&
         puedeReaccionar(co, o) &&
+        !esFamiliar(o) &&
         !(esEnemigo(o) && p.efectos.escondido) &&
         // Ágil: aquel al que atacó de cerca en este turno no lo ataca al irse.
         !(p.efectos.agil?.turno === claveTurno(co) && p.efectos.agil.de.includes(o.id)) &&
@@ -956,17 +1104,26 @@ export async function caminar(c: Contexto, co: Combate, p: Participante, hasta: 
         distanciaPies(o.pos!, aca) <= llega(o) &&
         distanciaPies(o.pos!, prox) > llega(o),
     );
-    if (!provocan.length) continue;
-    if (i > 0) {
-      await moverA(c, co, p, aca, costo(aca) - gastado);
-      gastado = costo(aca);
+    const llegar = async (a: Casilla) => {
+      await moverA(c, co, p, a, costo(a) - gastado);
+      gastado = costo(a);
+    };
+    if (provocan.length) {
+      if (i > 0 && gastado < costo(aca)) await llegar(aca);
+      for (const o of provocan) if (enPie(p)) reacciones.push(await ataqueDeOportunidad(c, co, o, p, aca));
+      if (!enPie(p)) return { pies: gastado, reacciones };
     }
-    for (const o of provocan) if (enPie(p)) reacciones.push(await ataqueDeOportunidad(c, co, o, p, aca));
-    if (!enPie(p)) return { pies: gastado, reacciones };
+    const pisa = alPisar(co, p, aca, prox);
+    if (!pisa.length) continue;
+    await llegar(prox);
+    const { textos, frena } = await pisar(c, co, p, pisa);
+    if (textos.length) reacciones.push({ zona: textos.join(". ") });
+    if (frena) return { pies: gastado, reacciones };
   }
-  await moverA(c, co, p, hasta, costo(hasta) - gastado);
+  if (p.pos!.x !== hasta.x || p.pos!.y !== hasta.y) await moverA(c, co, p, hasta, costo(hasta) - gastado);
   // Arrastra a los que tiene agarrados: quedan en la casilla por la que pasó antes de llegar.
-  for (const x of co.expiran.filter((y) => y.tipo === "agarre" && y.de === p.id)) {
+  for (const x of co.expiran) {
+    if (x.tipo !== "agarre" || x.de !== p.id) continue;
     const t = co.participantes.get(x.quien);
     const atras = pasos.length > 1 ? pasos[pasos.length - 2]! : null;
     if (!t?.pos || distanciaPies(t.pos, hasta) <= ALCANCE_CUERPO_A_CUERPO || !atras) continue;
@@ -984,7 +1141,7 @@ async function ataqueDeOportunidad(
   objetivo: Participante,
   desde: Casilla,
 ) {
-  if (esEnemigo(o)) {
+  if (!o.personajeId) {
     await gastarReaccion(c, o);
     // Escapar de la horda, o el Tótem del Águila en furia: con desventaja.
     const q = objetivo.quien;
@@ -1048,6 +1205,8 @@ async function pedidoDeAtaque(
     municion?: boolean;
     conjuro?: boolean;
     magica?: boolean;
+    /** Pega su compañero animal, desde ahí. */
+    desde?: Participante;
   },
 ): Promise<Pedido> {
   const pj = await personaje(c, atacante.nombre);
@@ -1068,7 +1227,7 @@ async function pedidoDeAtaque(
     indiceTamanio(objetivo.tamanio) < indiceTamanio(m.tamanio);
   const modo = modoContra(
     co,
-    atacante,
+    a.desde ?? atacante,
     objetivo,
     combinarModos(
       a.modo,
@@ -1124,6 +1283,8 @@ async function pedidoDeAtaque(
         criticoDesde: golpesDe(pj as never).criticoDesde,
         ...(a.cobertura && { cobertura: a.cobertura }),
         ...(a.frena && { frena: a.frena }),
+        ...(a.desde?.pos &&
+          objetivo.pos && { pegado: distanciaPies(a.desde.pos, objetivo.pos) <= ALCANCE_CUERPO_A_CUERPO }),
         ...(a.municion && { municion: true }),
         ...((a.magica || a.conjuro || conArma > 0 || ef.arma_sagrada || golpeaConMagia(pj, a.con)) && {
           magica: true,
@@ -1170,7 +1331,11 @@ export async function alejar(c: Contexto, co: Combate, o: Participante, desde: C
     hasta = prox;
     movio += 5;
   }
-  if (movio) await moverA(c, co, o, hasta, 0);
+  if (movio) {
+    const pisa = alPisar(co, o, o.pos, hasta);
+    await moverA(c, co, o, hasta, 0);
+    await pisar(c, co, o, pisa);
+  }
   return movio;
 }
 
@@ -1190,7 +1355,7 @@ export async function usarAyuda(c: Contexto, personajeId: string, contraId: stri
 
 /** Suelta los agarres que ya no valen: el que agarra cayó o quedó incapacitado, o se separaron. */
 export async function revisarAgarres(c: Contexto, co: Combate) {
-  const sueltan = co.expiran.filter((x) => {
+  const sueltan = co.expiran.filter((x): x is Extract<Expira, { tipo: "agarre" }> => {
     if (x.tipo !== "agarre") return false;
     const g = co.participantes.get(x.de);
     const t = co.participantes.get(x.quien);
@@ -1200,11 +1365,11 @@ export async function revisarAgarres(c: Contexto, co: Combate) {
       !enPie(g) ||
       !enPie(t) ||
       !puedeActuar(condicionesDe(g)) ||
-      distanciaPies(g.pos, t.pos) > (esEnemigo(g) ? alcanceDe(g) : ALCANCE_CUERPO_A_CUERPO)
+      distanciaPies(g.pos, t.pos) > (g.personajeId ? ALCANCE_CUERPO_A_CUERPO : alcanceDe(g))
     );
   });
   if (!sueltan.length) return [];
-  co.expiran = co.expiran.filter((x) => !sueltan.includes(x));
+  co.expiran = co.expiran.filter((x) => !sueltan.includes(x as never));
   for (const x of sueltan) {
     const t = co.participantes.get(x.quien);
     if (t && !co.expiran.some((y) => y.tipo === "agarre" && y.quien === t.id))
@@ -1331,6 +1496,8 @@ export async function resolver(
       bruto = Math.max(0, bruto - 3);
     ({ danio, fase } = await daniar(c, co, objetivo, bruto, a.tipo, critico, false, {
       mas: a.mas && { danio: mas, tipo: a.mas.tipo },
+      // Entre criaturas: garras y colmillos no son armas mágicas.
+      comun: !yo.personajeId,
     }));
     if (antes && r)
       puedeReaccionarA = await ofrecerReaccion(c, co, objetivo, yo, antes, podia, {
@@ -1446,6 +1613,8 @@ export async function daniar(
   /** Más daño del mismo golpe, de otro tipo; y si es de un arma que no es mágica. */
   x: { mas?: { danio: number; tipo: string }; comun?: boolean } = {},
 ): Promise<{ danio: number; fase: string | null }> {
+  // En un Silencio no hay trueno.
+  if (tipo === "trueno" && enSilencio(co, objetivo)) bruto = 0;
   // Bajo el agua todos resisten el fuego.
   const enElAgua = co.agua && tipo === "fuego";
   if (objetivo.personajeId) {
@@ -1467,9 +1636,9 @@ export async function daniar(
   if (x.comun && objetivo.datos?.resiste_armas)
     defensas.resistencias = [...(defensas.resistencias ?? []), ...FISICO];
   if (ignoraResistencia) defensas.resistencias = [];
-  const danio = esTipoDanio(tipo)
-    ? ajustarDanio(bruto, tipo, { ...defensas, condiciones: condicionesDe(objetivo) })
-    : bruto;
+  const recibe = (n: number, t: string) =>
+    esTipoDanio(t) ? ajustarDanio(n, t, { ...defensas, condiciones: condicionesDe(objetivo) }) : n;
+  const danio = recibe(bruto, tipo) + (x.mas ? recibe(x.mas.danio, x.mas.tipo) : 0);
   // Al que un conjuro durmió, un golpe lo despierta (queda en el piso).
   if (danio > 0 && objetivo.condiciones.includes("inconsciente"))
     await guardarCondiciones(c, objetivo, [
@@ -1556,6 +1725,7 @@ async function segundaFase(c: Contexto, co: Combate, jefe: Participante): Promis
       huella: [],
       tipo: m!.tipo,
       efectos: {},
+      aliado: null,
       reaccion: false,
       tamanio: d.tamanio ?? "mediano",
       stats: { fue: d.fue ?? 0, des: d.des ?? 0, percepcion: d.percepcion ?? d.sab ?? 0 },
@@ -1589,6 +1759,7 @@ const cancelarAtaques = (c: Contexto) =>
 async function terminarEfectosDeCombate(c: Contexto, co: Combate) {
   // Lo que les dejaron los enemigos dura un minuto a lo sumo: se les pasa.
   for (const x of co.expiran) {
+    if (x.tipo === "zona") continue;
     const o = co.participantes.get(x.quien);
     const k = x.tipo === "salvacion" ? x.condicion : x.tipo === "agarre" ? "agarrado" : null;
     if (o?.personajeId && k)
@@ -1596,6 +1767,7 @@ async function terminarEfectosDeCombate(c: Contexto, co: Combate) {
   }
   await c.tx`update tirada set estado = 'cancelada', updated_at = now() where campania_id = ${c.campaniaId}
     and estado in ('pendiente', 'espera') and tipo = 'salvacion' and datos ? 'quita'`;
+  await guardarCriaturas(c, co);
   await c.tx`update personaje set efectos = efectos - ${[...EFECTOS_DE_COMBATE]}::text[],
     condiciones = array_remove(condiciones, 'derribado')
     where campania_id = ${c.campaniaId}`;
@@ -1605,7 +1777,7 @@ async function terminarEfectosDeCombate(c: Contexto, co: Combate) {
 export async function verFin(c: Contexto, co: Combate) {
   const todos = [...co.participantes.values()];
   const enemigos = todos.filter(esEnemigo);
-  const personajes = todos.filter((p) => !esEnemigo(p));
+  const personajes = todos.filter((p) => p.personajeId);
   let fin: { resultado: "victoria"; xp_por_personaje: number } | { resultado: "derrota" } | null = null;
   if (enemigos.every((e) => !enPie(e))) {
     const vivos = personajes.filter((p) => p.estado !== "muerto");
@@ -1653,8 +1825,7 @@ async function terminaSuTurno(c: Contexto, co: Combate, id: string, ronda: numbe
     if (loVen) {
       const ef = { ...quien.efectos };
       delete ef.escondido;
-      await guardarEfectos(c, quien.personajeId!, ef);
-      quien.efectos = ef;
+      await guardarEfectosDe(c, quien, ef);
     }
   }
   if (quien?.efectos.provocado || quien?.efectos.jugo) {
@@ -1670,7 +1841,10 @@ async function terminaSuTurno(c: Contexto, co: Combate, id: string, ronda: numbe
     delete ef.fauces;
     await guardarEfectosDe(c, quien, ef);
   }
-  if (quien) salvaciones.push(...(await terminanSalvaciones(c, co, quien)));
+  if (quien) {
+    salvaciones.push(...(await terminanSalvaciones(c, co, quien)));
+    salvaciones.push(...(await tocanZonas(c, co, quien, "terminar", `${co.id}:${ronda}:${id}`)));
+  }
   // Lo que le dejó un enemigo (miedo, veneno): el personaje salva de nuevo. Al que no podía actuar ya se le pidió.
   if (
     quien?.personajeId &&
@@ -1745,10 +1919,10 @@ async function hastaUnJugador(c: Contexto, co: Combate, avanzar: boolean) {
   const acciones: unknown[] = [];
   if (avanzar) await cancelarAtaques(c);
   let orden = { ids: co.orden, indice: co.indice, ronda: co.ronda };
-  // Juegan los enemigos en pie y los personajes que no murieron (a 0 PV, para la salvación de muerte).
+  // Juegan los enemigos y las criaturas en pie, y los personajes que no murieron (a 0 PV, para la salvación de muerte).
   const puedeJugar = (id: string) => {
     const p = co.participantes.get(id)!;
-    return esEnemigo(p) ? enPie(p) : p.estado !== "muerto";
+    return p.personajeId ? p.estado !== "muerto" : enPie(p);
   };
   let caido: string | null = null;
   /** Cayó, pero todavía puede reaccionar al golpe: la pelea lo espera. */
@@ -1760,7 +1934,7 @@ async function hastaUnJugador(c: Contexto, co: Combate, avanzar: boolean) {
   for (let paso = 0; !fin && paso < co.orden.length * 3; paso++) {
     if (avanzar) {
       const sale = co.participantes.get(orden.ids[orden.indice]!)!;
-      if (!esEnemigo(sale)) {
+      if (sale.personajeId) {
         const l = await legendarias(c, co, `${orden.ronda}:${orden.indice}`, acciones);
         if ((fin = l.fin)) break;
         if ((espera = l.espera)) break;
@@ -1770,6 +1944,7 @@ async function hastaUnJugador(c: Contexto, co: Combate, avanzar: boolean) {
       if (salvaciones.length) acciones.push({ salvaciones });
     }
     await revisarConcentraciones(c, co);
+    await revisarInvocadas(c, co);
     if (avanzar || !puedeJugar(orden.ids[orden.indice]!)) orden = siguienteTurno(orden, puedeJugar);
     avanzar = true;
     const actual = co.participantes.get(orden.ids[orden.indice]!)!;
@@ -1785,7 +1960,18 @@ async function hastaUnJugador(c: Contexto, co: Combate, avanzar: boolean) {
     }
     const sueltos = await revisarAgarres(c, co);
     if (sueltos.length) acciones.push({ se_sueltan_del_agarre: sueltos });
-    if (!esEnemigo(actual)) {
+    // Los conjuros del mapa: avanzan o se apagan los suyos, y le hace lo suyo aquel en el que está parado.
+    const turnoDe = `${co.id}:${orden.ronda}:${actual.id}`;
+    const zonas = [
+      ...(await avanzanZonas(c, co, actual, orden.ronda)),
+      ...(await tocanZonas(c, co, actual, "empezar", turnoDe)),
+    ];
+    if (zonas.length) {
+      acciones.push({ conjuros_en_el_mapa: zonas });
+      if ((fin = await verFin(c, co))) break;
+      if (!puedeJugar(actual.id)) continue;
+    }
+    if (actual.personajeId) {
       const terminan = await empiezaSuTurno(c, actual, orden.ronda);
       if (terminan.length) acciones.push({ se_termina: terminan, de: actual.nombre });
       if (actual.efectos.sorprendido && !seSacudeLaSorpresa(actual)) {
@@ -1807,7 +1993,7 @@ async function hastaUnJugador(c: Contexto, co: Combate, avanzar: boolean) {
       }
       if (estaEstable(vidaDe(await personaje(c, actual.nombre)))) continue;
       // Caído: su turno es la salvación de muerte, y la tira él. Con agotamiento 3 o más, con desventaja.
-      await pedirTirada({ ...c, privado: null }, actual.personajeId!, {
+      await pedirTirada({ ...c, privado: null }, actual.personajeId, {
         tipo: "muerte",
         bono: 0,
         modo: actual.agotamiento >= 3 ? "desventaja" : "normal",
@@ -1827,8 +2013,23 @@ async function hastaUnJugador(c: Contexto, co: Combate, avanzar: boolean) {
       continue;
     }
     if (await levantarse(c, actual)) acciones.push({ se_levanta: actual.nombre });
+    // Atrapado en una telaraña y sin nadie al alcance: su acción es zafarse.
+    if (
+      loAtrapa(co, actual) &&
+      ![...co.participantes.values()].some(
+        (o) =>
+          esEnemigo(o) !== esEnemigo(actual) &&
+          enPie(o) &&
+          o.pos &&
+          actual.pos &&
+          distanciaPies(o.pos, actual.pos) <= alcanceDe(actual),
+      )
+    ) {
+      acciones.push(await seZafa(c, co, actual));
+      continue;
+    }
     const enPieTodos = [...co.participantes.values()].filter(
-      (p) => !esEnemigo(p) && enPie(p) && !p.condiciones.includes("petrificado"),
+      (p) => esEnemigo(p) !== esEnemigo(actual) && enPie(p) && !p.condiciones.includes("petrificado"),
     );
     let objetivos = enPieTodos.filter((p) => !p.efectos.escondido);
     const expulsado = co.expiran.find(
@@ -1856,8 +2057,7 @@ async function hastaUnJugador(c: Contexto, co: Combate, avanzar: boolean) {
       for (const o of objetivos) {
         const ef = { ...o.efectos };
         delete ef.escondido;
-        await guardarEfectos(c, o.personajeId!, ef);
-        o.efectos = ef;
+        await guardarEfectosDe(c, o, ef);
       }
       acciones.push({
         busca: actual.nombre,
@@ -1881,7 +2081,14 @@ async function hastaUnJugador(c: Contexto, co: Combate, avanzar: boolean) {
       if ((espera = await esperaReaccion(c, co, actual, objetivo))) break;
       continue;
     }
-    ({ fin, espera } = await jugarEnemigo(c, co, actual, objetivos, acciones));
+    ({ fin, espera } = await (actual.aliado ? jugarAliado : jugarEnemigo)(
+      c,
+      co,
+      actual,
+      objetivos,
+      acciones,
+    ));
+    fin ??= await verFin(c, co);
     if (espera) break;
   }
   await c.tx`update combate set ronda = ${orden.ronda}, turno_idx = ${orden.indice}, version = version + 1,
@@ -1914,7 +2121,8 @@ export async function yaNoLoSorprenden(c: Contexto, p: Participante) {
 
 /** Si el enemigo dejó a 0 PV a alguien que puede reaccionar, su turno queda jugado y la pelea espera. */
 export async function esperaReaccion(c: Contexto, co: Combate, actual: Participante, objetivo: Participante) {
-  if (enPie(objetivo) || !(await hayReaccionQueEspera(c, objetivo.personajeId!))) return null;
+  if (enPie(objetivo) || !objetivo.personajeId || !(await hayReaccionQueEspera(c, objetivo.personajeId)))
+    return null;
   if (enPie(actual)) await guardarEfectosDe(c, actual, { ...actual.efectos, jugo: true });
   return objetivo.nombre;
 }
@@ -2332,7 +2540,9 @@ export const HERRAMIENTAS_COMBATE = [
       for (const f of filas) {
         await c.tx`insert into participante ${c.tx({ ...f, combate_id: co!.id, iniciativa: iniciativa.get(f.id as string) ?? null })}`;
       }
+      const conEllos = await entranLasDeTodos(c, (await cargar(c.tx, c.campaniaId, true))!);
       const combate = (await cargar(c.tx, c.campaniaId, false))!;
+      await zonasQueTraen(c, combate);
       await explorarMapa(c, combate);
       for (const p of personajes)
         await pedirTirada({ ...c, privado: null }, p.id, {
@@ -2351,6 +2561,7 @@ export const HERRAMIENTAS_COMBATE = [
       return {
         pendiente: `Que tiren iniciativa ${personajes.map((p) => p.nombre).join(", ")}: ya les apareció el botón.`,
         enemigos: tiradas.map((t) => combate.participantes.get(t.id)!.nombre),
+        ...(conEllos.length && { pelean_con_el_grupo: conEllos }),
         ...(sorpresa && {
           sigilo: sorpresa.texto,
           sorprendidos: sorpresa.nombres.length ? sorpresa.nombres : "nadie: los vieron venir",
@@ -2377,7 +2588,8 @@ export const HERRAMIENTAS_COMBATE = [
         .describe("Monstruos o tipos de monstruo que pueden aparecer"),
     }),
     async (c, e) => {
-      const catalogo = await c.tx`select slug, nombre, vd, tipo from monstruo`;
+      // Una rana o un mueble animado no son un encuentro.
+      const catalogo = await c.tx`select slug, nombre, vd, tipo from monstruo where vd > 0`;
       const niveles = (
         await c.tx`select nivel from personaje where campania_id = ${c.campaniaId} and estado <> 'muerto'`
       ).map((f) => f.nivel as number);
@@ -2532,15 +2744,28 @@ export const HERRAMIENTAS_COMBATE = [
         throw new ErrorHerramienta(`${objetivo.nombre} ya cayó.`);
       if (atacante.efectos.sorprendido) throw sorprendido(atacante);
       const turno = turnoActual(co);
+      if (atacante.aliado) return atacaCriatura(c, co, atacante, objetivo, e.con);
       if (atacante.personajeId && !e.reaccion && turno.id !== atacante.id)
         throw new ErrorHerramienta(
           `Es el turno de ${turno.nombre}: ${atacante.nombre} no puede atacar hasta el suyo. Decíselo y seguí con ${turno.nombre}.`,
         );
-      const lejos = atacante.pos && objetivo.pos ? distanciaPies(atacante.pos, objetivo.pos) : 0;
+      let lejos = atacante.pos && objetivo.pos ? distanciaPies(atacante.pos, objetivo.pos) : 0;
       // Un personaje pega con lo que tiene en su hoja y con esos números; un enemigo, con su ficha.
       const suyo = atacante.personajeId
         ? await conQueAtaca(c, await personaje(c, atacante.nombre), e, lejos)
         : null;
+      // El compañero animal pega desde donde está él.
+      const bicho = suyo?.companero && companeroEnPelea(co, atacante);
+      const desde = bicho || atacante;
+      if (bicho) {
+        if (!enPie(bicho) || !puedeActuar(condicionesDe(bicho)))
+          throw new ErrorHerramienta(`${bicho.nombre} no está en condiciones de atacar.`);
+        lejos = desde.pos && objetivo.pos ? distanciaPies(desde.pos, objetivo.pos) : 0;
+      }
+      if (suyo && !suyo.conjuro && lejos > 10 && vientoEnMedio(co, desde, objetivo))
+        throw new ErrorHerramienta(
+          `El Muro de viento desvía lo que ${atacante.nombre} le tire a ${objetivo.nombre}: que ataque de otra forma.`,
+        );
       if (suyo?.conjuro) {
         const pj = await personaje(c, atacante.nombre);
         const ajeno = puestoAjeno(pj as never, pj.puesto);
@@ -2559,7 +2784,7 @@ export const HERRAMIENTAS_COMBATE = [
           : (suyo?.alcance?.normal ?? e.alcance_pies) *
             (suyo?.conjuro && dote("Francotirador de conjuros") ? 2 : 1);
       const largo = suyo?.alcance ? suyo.alcance.largo : e.alcance_largo_pies;
-      verAlcance(co, atacante, objetivo, largo ?? alcance);
+      verAlcance(co, desde, objetivo, largo ?? alcance);
       const base =
         suyo ??
         atacante.datos?.ataques?.find((a) => normalizar(a.nombre) === normalizar(e.con ?? "")) ??
@@ -2588,7 +2813,7 @@ export const HERRAMIENTAS_COMBATE = [
           throw new ErrorHerramienta(
             `Bajo el agua, más allá de ${alcance} pies ese ataque falla siempre (${objetivo.nombre} está a ${lejos}): que se acerque.`,
           );
-        if (modoEnElAgua(co, atacante, arma, aDistancia) === "desventaja") {
+        if (modoEnElAgua(co, desde, arma, aDistancia) === "desventaja") {
           modos.push("desventaja");
           notas.push("bajo el agua esa arma no sirve bien: desventaja");
         }
@@ -2614,7 +2839,7 @@ export const HERRAMIENTAS_COMBATE = [
       }
       // Francotirador, y Francotirador de conjuros: la cobertura que no es total no les molesta.
       const apunta = alcance > 10 && dote(suyo?.conjuro ? "Francotirador de conjuros" : "Francotirador");
-      const cubre = coberturaDe(co, atacante, objetivo, e.cobertura) * (apunta ? 0 : 1);
+      const cubre = coberturaDe(co, desde, objetivo, e.cobertura) * (apunta ? 0 : 1);
       if (cubre) notas.push(`${objetivo.nombre} tiene cobertura: +${cubre} a su CA`);
       // Un conjuro con la reacción ya la gastó al lanzarlo.
       if (e.reaccion && !(suyo?.conjuro && atacante.reaccion)) {
@@ -2686,6 +2911,7 @@ export const HERRAMIENTAS_COMBATE = [
           conjuro: !!suyo!.conjuro,
           magica: suyo!.magica,
           municion: !!tira,
+          ...(bicho && { desde: bicho }),
         });
         await pedirTirada(c, atacante.personajeId, pedido);
         return {
@@ -2741,6 +2967,8 @@ export const HERRAMIENTAS_COMBATE = [
         );
       if (!enPie(p)) throw new ErrorHerramienta(`${p.nombre} no está en condiciones de moverse.`);
       if (!p.pos) throw new ErrorHerramienta("Este combate empezó sin grilla: narrá el movimiento.");
+      if (p.personajeId && (await debeSalvar(c.tx, p.personajeId)))
+        throw new ErrorHerramienta(`${p.nombre} primero tira la salvación que tiene pendiente: esperala.`);
       if (!e.hacia === !e.a)
         throw new ErrorHerramienta("Pasá 'hacia' (alguien) o 'a' (una casilla), uno de los dos.");
       const levantarseCuesta = costoDeLevantarse(p);
@@ -2772,6 +3000,11 @@ export const HERRAMIENTAS_COMBATE = [
         const letra = e.a!.toUpperCase().charCodeAt(0) - 65;
         hasta = { x: letra, y: Number(e.a!.slice(1)) - 1 };
       }
+      const temido = seLeAcerca(co, p, hasta);
+      if (temido)
+        throw new ErrorHerramienta(
+          `${p.nombre} está asustado de ${temido.nombre} y lo ve: no se le puede acercar por su voluntad.`,
+        );
       let costo: number;
       try {
         costo = validarMovimiento({
@@ -2788,6 +3021,8 @@ export const HERRAMIENTAS_COMBATE = [
       }
       await levantarse(c, p);
       const { reacciones } = await caminar(c, co, p, hasta);
+      const deZonas = (reacciones as { zona?: string }[]).filter((r) => r.zona);
+      const golpes = reacciones.filter((r) => !deZonas.includes(r as never));
       const llego = p.pos!;
       const fin = reacciones.length ? await verFin(c, co) : null;
       const cerca = [...co.participantes.values()]
@@ -2800,12 +3035,13 @@ export const HERRAMIENTAS_COMBATE = [
         ...(levantarseCuesta && { se_levanto: `pararse le costó ${levantarseCuesta} pies` }),
         a: nombreCasilla(llego),
         ...((llego.x !== hasta.x || llego.y !== hasta.y) && {
-          no_llego: `cayó en ${nombreCasilla(llego)}, antes de llegar`,
+          no_llego: `${enPie(p) ? "se frenó" : "cayó"} en ${nombreCasilla(llego)}, antes de llegar`,
         }),
         pies: costo,
         le_quedan: Math.max(0, quedan - costo),
         cuerpo_a_cuerpo_con: cerca,
-        ...(reacciones.length && { ataques_de_oportunidad: reacciones }),
+        ...(golpes.length && { ataques_de_oportunidad: golpes }),
+        ...(deZonas.length && { conjuros_en_el_mapa: deZonas.map((r) => r.zona) }),
         ...(fin && { fin }),
       };
     },
@@ -2828,7 +3064,7 @@ export const HERRAMIENTAS_COMBATE = [
       const enemigo =
         co &&
         [...co.participantes.values()].find(
-          (p) => esEnemigo(p) && normalizar(p.nombre) === normalizar(e.quien),
+          (p) => !p.personajeId && normalizar(p.nombre) === normalizar(e.quien),
         );
       const fila = enemigo ? null : await personaje(c, e.quien);
       if (e.poner && enemigo?.datos?.inmune_condiciones?.includes(e.condicion))
@@ -2856,7 +3092,7 @@ export const HERRAMIENTAS_COMBATE = [
 
   herramienta(
     "luz",
-    "Prende o apaga lo que alumbra (antorcha, linterna, vela o el conjuro Luz) que lleva un personaje o, en combate, un enemigo; o cambia la luz del lugar del combate (se apagan las antorchas de la sala, se nubla la luna). Con eso el sistema calcula qué ve el grupo en el mapa y quién ve a quién: atacar a quien no se ve es con desventaja, y al que no ve a su atacante le pegan con ventaja.",
+    "Prende o apaga lo que alumbra (antorcha, linterna, vela o el conjuro Luz) que lleva un personaje o, en combate, un enemigo (el sistema gasta la antorcha, la vela o el aceite, y se apagan solos cuando pasan las horas de un descanso o un viaje); o cambia la luz del lugar del combate (se apagan las antorchas de la sala, se nubla la luna). Con eso el sistema calcula qué ve el grupo en el mapa y quién ve a quién: atacar a quien no se ve es con desventaja, y al que no ve a su atacante le pegan con ventaja.",
     z.object({
       quien: z.string().min(1).optional().describe("El personaje o el enemigo que la prende o la apaga"),
       fuente: z
@@ -2880,7 +3116,7 @@ export const HERRAMIENTAS_COMBATE = [
         const enemigo =
           co &&
           [...co.participantes.values()].find(
-            (p) => esEnemigo(p) && normalizar(p.nombre) === normalizar(e.quien!),
+            (p) => !p.personajeId && normalizar(p.nombre) === normalizar(e.quien!),
           );
         if (enemigo) {
           await c.tx`update participante set luz = ${fuente} where id = ${enemigo.id}`;
@@ -2891,27 +3127,16 @@ export const HERRAMIENTAS_COMBATE = [
           );
         } else {
           const p = await personaje(c, e.quien);
-          // shortcut: las antorchas y velas no se gastan (no se lleva la hora); sacalas con quitar_objeto si se acaban.
-          const necesita: Record<FuenteDeLuz, [RegExp, string]> = {
-            antorcha: [/antorcha|paquete de (explorador|mazmorra)/, "antorchas"],
-            linterna: [/linterna/, "una linterna"],
-            vela: [/vela|paquete de sacerdote/, "velas"],
-            luz: [/^luz\b|^light\b/, "el truco Luz"],
-          };
-          if (fuente) {
-            const [patron, que] = necesita[fuente];
-            const tiene =
-              fuente === "luz"
-                ? (p.conjuros as string[]).some((x) => patron.test(normalizar(x)))
-                : await lleva(c, p, patron);
-            if (!tiene) throw new ErrorHerramienta(`${p.nombre} no tiene ${que} en su hoja.`);
+          const quedan = fuente ? await encender(c, p, fuente) : null;
+          if (!fuente) {
+            const ef = { ...efectosDe(p) };
+            delete ef.luz;
+            await guardarEfectos(c, p.id, ef);
           }
-          const ef = { ...efectosDe(p) };
-          if (fuente) ef.luz = fuente;
-          else delete ef.luz;
-          await guardarEfectos(c, p.id, ef);
           textos.push(
-            fuente ? `${p.nombre} alumbra con ${FUENTES_DE_LUZ[fuente].nombre}` : `${p.nombre} apaga su luz`,
+            fuente
+              ? `${p.nombre} alumbra con ${FUENTES_DE_LUZ[fuente].nombre}${quedan === null ? "" : ` (le quedan ${quedan})`}`
+              : `${p.nombre} apaga su luz`,
           );
         }
       }
@@ -2947,7 +3172,7 @@ export const HERRAMIENTAS_COMBATE = [
       return hastaUnJugador(
         c,
         co,
-        esEnemigo(turno) ? !!turno.efectos.jugo : !co.recienOrdenado && !pierdeElTurno(turno),
+        !turno.personajeId ? !!turno.efectos.jugo : !co.recienOrdenado && !pierdeElTurno(turno),
       );
     },
   ),
@@ -2997,7 +3222,8 @@ export async function tirarAtaque(
       asesina ||
       criticoAutomatico(
         condicionesDe(objetivo),
-        !yo?.pos || !objetivo.pos || distanciaPies(yo.pos, objetivo.pos) <= ALCANCE_CUERPO_A_CUERPO,
+        p.pegado ??
+          (!yo?.pos || !objetivo.pos || distanciaPies(yo.pos, objetivo.pos) <= ALCANCE_CUERPO_A_CUERPO),
       ),
     afortunado: esMediano((pj.raza as string) ?? ""),
   });
@@ -3292,26 +3518,67 @@ export async function tirarDanioPedido(
   };
 }
 
+/** El personaje del jugador y su combate, si es su turno y se puede mover. */
+async function miTurno(tx: TransactionSql, perfilId: string, codigoSala: string) {
+  const [pj] = await tx`select p.id, p.campania_id from personaje p join campania c on c.id = p.campania_id
+    where c.codigo_sala = ${codigoSala} and c.deleted_at is null and p.perfil_id = ${perfilId}
+      and p.estado <> 'muerto'`;
+  if (!pj) throw new ErrorSala("Todavía no tenés personaje en esta sala.");
+  const co = await cargar(tx, pj.campania_id, true);
+  if (!co) throw new ErrorSala("No hay ningún combate en curso.");
+  if (co.faltanIniciativa) throw new ErrorSala("La pelea empieza cuando todos tiren iniciativa.");
+  const turno = turnoActual(co);
+  if (turno.personajeId !== pj.id) throw new ErrorSala(`Es el turno de ${turno.nombre}: esperá el tuyo.`);
+  if (!enPie(turno)) throw new ErrorSala("Ahora no podés moverte.");
+  if (turno.efectos.sorprendido)
+    throw new ErrorSala("Te tomaron por sorpresa: en este turno no podés moverte.");
+  if (sinVelocidad(condicionesDe(turno)))
+    throw new ErrorSala(`No te podés mover: estás ${turno.condiciones.join(", ")}.`);
+  if (await debeSalvar(tx, pj.id)) throw new ErrorSala("Primero tirá la salvación que tenés pendiente.");
+  return { pj, co, turno };
+}
+
+/** Entró en algo que lo puede atrapar y todavía no tiró: no sigue hasta saberlo. */
+const debeSalvar = async (q: Contexto["tx"], personajeId: string) =>
+  (
+    await q`select 1 from tirada where personaje_id = ${personajeId} and tipo = 'salvacion'
+      and estado in ('pendiente', 'espera') and datos->'dura' ? 'zona' limit 1`
+  ).length > 0;
+
+/** El jugador derribado se para donde está, en su turno, sin caminar. */
+export async function levantarMiFicha(perfilId: string, codigoSala: string): Promise<string> {
+  return db().begin(async (tx) => {
+    const { pj, co, turno } = await miTurno(tx, perfilId, codigoSala);
+    let costo: number;
+    try {
+      costo = await pararse({ tx, campaniaId: pj.campania_id, rng: rngDelSistema }, co, turno);
+    } catch (e) {
+      if (e instanceof ErrorHerramienta) throw new ErrorSala(e.message);
+      throw e;
+    }
+    // Como un movimiento: se puede deshacer mientras sea su turno.
+    await tx`insert into evento (campania_id, tipo, actor, datos) values (${pj.campania_id}, 'mover', ${pj.id},
+      ${tx.json({
+        texto: `${turno.nombre} se levantó (${costo} pies)`,
+        desde: turno.pos,
+        costo,
+        levanto: true,
+        turno: claveTurno(co),
+      })})`;
+    return pj.campania_id as string;
+  });
+}
+
 /**
  * El jugador mueve su ficha en su turno, con el movimiento que le queda. No pasa por el DM: lo ve en el
  * estado de la mesa la próxima vez que narra. Devuelve la campaña, para avisar a la sala.
  */
 export async function moverMiFicha(perfilId: string, codigoSala: string, hasta: Casilla): Promise<string> {
   return db().begin(async (tx) => {
-    const [pj] = await tx`select p.id, p.campania_id from personaje p join campania c on c.id = p.campania_id
-      where c.codigo_sala = ${codigoSala} and c.deleted_at is null and p.perfil_id = ${perfilId}
-        and p.estado <> 'muerto'`;
-    if (!pj) throw new ErrorSala("Todavía no tenés personaje en esta sala.");
-    const co = await cargar(tx, pj.campania_id, true);
-    if (!co) throw new ErrorSala("No hay ningún combate en curso.");
-    if (co.faltanIniciativa) throw new ErrorSala("La pelea empieza cuando todos tiren iniciativa.");
-    const turno = co.participantes.get(co.orden[co.indice]!)!;
-    if (turno.personajeId !== pj.id) throw new ErrorSala(`Es el turno de ${turno.nombre}: esperá el tuyo.`);
-    if (!enPie(turno) || !turno.pos) throw new ErrorSala("Ahora no podés moverte.");
-    if (turno.efectos.sorprendido)
-      throw new ErrorSala("Te tomaron por sorpresa: en este turno no podés moverte.");
-    if (sinVelocidad(condicionesDe(turno)))
-      throw new ErrorSala(`No te podés mover: estás ${turno.condiciones.join(", ")}.`);
+    const { pj, co, turno } = await miTurno(tx, perfilId, codigoSala);
+    if (!turno.pos) throw new ErrorSala("Ahora no podés moverte.");
+    const temido = seLeAcerca(co, turno, hasta);
+    if (temido) throw new ErrorSala(`Estás asustado de ${temido.nombre}: no te le podés acercar.`);
     try {
       validarMovimiento({
         desde: turno.pos,
@@ -3331,9 +3598,12 @@ export async function moverMiFicha(perfilId: string, codigoSala: string, hasta: 
     const { pies, reacciones } = await caminar(c, co, turno, hasta);
     const llego = turno.pos!;
     // Los ataques de oportunidad que recibió, en palabras para la mesa.
-    const golpes = (reacciones as { atacante?: string; impacta?: boolean; danio?: number }[])
-      .filter((r) => r.atacante)
-      .map((r) => `${r.atacante} le pega al irse${r.impacta ? ` (${r.danio} de daño)` : ", pero falla"}`);
+    const golpes = (reacciones as { atacante?: string; impacta?: boolean; danio?: number; zona?: string }[])
+      .filter((r) => r.atacante || r.zona)
+      .map(
+        (r) =>
+          r.zona ?? `${r.atacante} le pega al irse${r.impacta ? ` (${r.danio} de daño)` : ", pero falla"}`,
+      );
     const fin = reacciones.length ? await verFin(c, co) : null;
     // El evento avisa a la sala por Realtime y deja el movimiento en el registro. `desde`, `costo` y `turno`
     // (combate, ronda y lugar en la ronda) sirven para deshacerlo mientras sea su turno; si le pegaron, no se deshace.
@@ -3412,6 +3682,10 @@ export interface VistaCombate {
   restantes: number;
   /** Pies que ya se movió en su turno (para ofrecer «Deshacer»). */
   movido: number;
+  /** Está en el piso y es su turno: lo que le cuesta pararse, si le alcanza el movimiento. */
+  pararse: number | null;
+  /** Las casillas de quienes asustan al que tiene el turno: no se les puede acercar. */
+  teme: Casilla[];
   /** Se movió y lo puede deshacer: no le pegaron al moverse. */
   deshacible: boolean;
   /** Quien tiene el turno se mueve sin provocar ataques de oportunidad (se destrabó o está escondido). */
@@ -3437,6 +3711,8 @@ export interface VistaCombate {
   participantes: {
     nombre: string;
     enemigo: boolean;
+    /** Una criatura del grupo: de quién es, lo que está haciendo y lo que se le puede ordenar. */
+    aliado: { de: string | null; orden: Mandato["que"]; a: string | null; ordenes: Mandato["que"][] } | null;
     pv: number;
     pvMax: number;
     estado: string;
@@ -3456,6 +3732,10 @@ export interface VistaCombate {
     /** Lo que tiene activo (escondido, esquivando, preparó…) y su agotamiento, en palabras. */
     efectos: string[];
   }[];
+  /** Los conjuros que hay en el mapa. `mio`: del bando del grupo. */
+  zonas: { conjuro: string; de: string; delGrupo: boolean; casillas: Casilla[]; calor: Casilla[] }[];
+  /** Las casillas donde un conjuro frena a quien tiene el turno: al doble, o cuatro veces más. */
+  frenos: { lentas: Casilla[]; trabadas: Casilla[] };
   /** Ayudas y agarres en curso, en palabras. */
   estados: string[];
   /**
@@ -3488,6 +3768,11 @@ export async function verCombate(campaniaId: string): Promise<VistaCombate | nul
     turnoDe: co.faltanIniciativa ? "" : turno.nombre,
     restantes: restantes(co, turno),
     movido: turno.movido,
+    pararse:
+      costoDeLevantarse(turno) && velocidadDelTurno(co, turno) - turno.movido >= costoDeLevantarse(turno)
+        ? costoDeLevantarse(turno)
+        : null,
+    teme: loQueTeme(co, turno).map((o) => o.pos!),
     deshacible:
       turno.movido > 0 &&
       !(
@@ -3506,9 +3791,21 @@ export async function verCombate(campaniaId: string): Promise<VistaCombate | nul
       return {
         nombre: p.nombre,
         enemigo: esEnemigo(p),
+        aliado: p.aliado && {
+          de: duenoDe(co, p)?.nombre ?? null,
+          orden: p.aliado.orden.que,
+          a: co.participantes.get(p.aliado.orden.a ?? "")?.nombre ?? null,
+          ordenes: ordenesDe(p),
+        },
         pv: p.pv,
         pvMax: p.pvMax,
-        estado: p.efectos.huyo ? "huyó" : esEnemigo(p) ? pvAproximado(p.pv, p.pvMax) : p.estado,
+        estado: p.efectos.huyo
+          ? "huyó"
+          : esEnemigo(p)
+            ? pvAproximado(p.pv, p.pvMax)
+            : p.estado === "caido"
+              ? "caído"
+              : p.estado,
         actual: i === co.indice && !co.faltanIniciativa,
         personajeId: p.personajeId,
         pos: p.pos,
@@ -3519,6 +3816,17 @@ export async function verCombate(campaniaId: string): Promise<VistaCombate | nul
         reacciona: puedeReaccionar(co, p),
         cierraElPaso: genteDe(co, turno).cerradas.some((o) => o === p.pos),
         efectos: [...textoEfectos(p.efectos), ...lineaAgotamiento(p.agotamiento)],
+      };
+    }),
+    frenos: frenosDe(co, turno),
+    zonas: zonasDe(co).map((x) => {
+      const de = co.participantes.get(x.de);
+      return {
+        conjuro: x.conjuro,
+        de: de?.nombre ?? "?",
+        delGrupo: !!de && !esEnemigo(de),
+        casillas: casillasDe(co, x),
+        calor: x.calor ?? [],
       };
     }),
     estados: co.expiran.flatMap((x) => {

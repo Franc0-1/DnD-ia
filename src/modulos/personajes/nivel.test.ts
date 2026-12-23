@@ -199,6 +199,35 @@ describe.skipIf(!process.env.DATABASE_URL)("subir de nivel (base real)", () => {
     });
   });
 
+  it("quien aprende sus conjuros puede cambiar uno al subir", async () => {
+    const id = (await verHoja(clariga, codigo))!.id;
+    await db()`update personaje set clase = 'brujo', subclase = 'El Diabólico', xp = 300, conjuros = '{Luz (truco),Mal de ojo,Hechizar persona}' where id = ${id}`;
+    const h = (await verHoja(clariga, codigo))!;
+    expect(h.subida!.cambio!.deja.map((c) => c.nombre)).toEqual(["Hechizar persona", "Mal de ojo"]);
+    const nuevo = h.subida!.opciones.conjuros[0]!.nombre;
+    const otro = h.subida!.cambio!.aprende.find((c) => c.nombre !== nuevo)!.nombre;
+    const elecciones = Object.fromEntries(
+      h.subida!.elecciones.map((e) => [e.id, e.opciones.slice(0, e.cuantos).map((o) => o.valor)]),
+    );
+    const subir = (deja: string, aprende: string) =>
+      subirDeNivel(clariga, codigo, {
+        pv: "promedio",
+        conjuros: [nuevo],
+        elecciones,
+        cambio: { deja, aprende },
+      });
+    await expect(subir("Bendecir", otro)).rejects.toThrow(/que puedas dejar/);
+    await expect(subir("Mal de ojo", "Bendecir")).rejects.toThrow(/aprender en su lugar/);
+    await expect(subir("Mal de ojo", nuevo)).rejects.toThrow(/ya lo elegiste/);
+    expect((await subir("Mal de ojo", otro)).texto).toContain(`cambió Mal de ojo por ${otro}`);
+    expect((await verHoja(clariga, codigo))!.conjuros).toEqual([
+      "Luz (truco)",
+      otro,
+      "Hechizar persona",
+      nuevo,
+    ]);
+  });
+
   it("completa lo que le falta, y no se elige dos veces", async () => {
     const antes = (await verHoja(perfil, codigo))!;
     expect(antes.faltan.map((x) => x.id)).toEqual(["estilo_guerrero"]);

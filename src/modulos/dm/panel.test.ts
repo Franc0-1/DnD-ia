@@ -393,6 +393,10 @@ describe.skipIf(!process.env.DATABASE_URL)("panel de la mesa (base real)", () =>
       tipo: "consumible",
       cantidad: 2,
     });
+    // La capa y el cinturón piden sintonía: hasta entonces no suman.
+    expect((await verHoja(ana, codigo))!.ca).toBe(antes.ca);
+    for (const sintonizar of ["Capa de protección", "Cinturón de fuerza"])
+      await herramienta("ponerse", { personaje: "Ana", sintonizar });
 
     const h = (await verHoja(ana, codigo))!;
     expect(h.ca).toBe(antes.ca + 1);

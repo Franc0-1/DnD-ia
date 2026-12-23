@@ -30,6 +30,7 @@ import {
   cargaDe,
   fuerzaParaCargar,
   lineaAgotamiento,
+  lineaCriaturas,
   textoEfectos,
   esHabilidad,
   HABILIDADES,
@@ -167,6 +168,8 @@ export interface Hoja {
   carga: ReturnType<typeof cargaDe>;
   /** El equipo de su hoja más lo que recibió jugando. */
   lleva: string[];
+  /** Los objetos mágicos que piden sintonía, y con cuáles la tiene. */
+  sintonias: { id: string; nombre: string; efecto: string; sintonizado: boolean }[];
   /** Lo que está fabricando o aprendiendo en su tiempo libre. */
   proyectos: Proyecto[];
   /** Tiene inspiración para gastar en una tirada con ventaja. */
@@ -317,9 +320,14 @@ export function bonoDeTirada(f: Ficha, t: Tirable) {
 async function filaPersonaje(perfilId: string, codigoSala: string) {
   const [p] = await db()`select p.*, c.id as campania_id,
       array(select o.nombre || case when i.cantidad > 1 then ' (x' || i.cantidad || ')' else '' end
-          || coalesce(': ' || (o.datos->>'efecto'), '')
+          || coalesce(': ' || case when (o.datos->>'sintonia')::boolean and not i.sintonizado then 'sin sintonizar, no hace nada; ' else '' end
+            || (o.datos->>'efecto'), '')
         from inventario i join objeto o on o.id = i.objeto_id where i.personaje_id = p.id order by o.nombre) as objetos,
       magia(p.id) as magia,
+      coalesce((select jsonb_agg(jsonb_build_object('id', o.id, 'nombre', o.nombre, 'efecto', o.datos->>'efecto',
+          'sintonizado', i.sintonizado) order by o.nombre)
+        from inventario i join objeto o on o.id = i.objeto_id
+        where i.personaje_id = p.id and (o.datos->>'sintonia')::boolean), '[]') as sintonias,
       coalesce((select jsonb_agg(jsonb_build_object('nombre', o.nombre, 'cantidad', i.cantidad))
         from inventario i join objeto o on o.id = i.objeto_id where i.personaje_id = p.id), '[]') as objetos_carga,
       coalesce((select jsonb_agg(jsonb_build_object('nombre', o.nombre, 'arma', o.datos->'bonos'->'arma') order by o.nombre)
@@ -403,7 +411,7 @@ export async function verHoja(perfilId: string, codigoSala: string): Promise<Hoj
         p.recursos,
       ),
     ).map((r) => ({ nombre: r!.nombre, max: r!.max, usados: r!.usados, recupera: r!.recupera })),
-    efectos: [...textoEfectos(p.efectos), ...lineaAgotamiento(p.agotamiento)],
+    efectos: [...textoEfectos(p.efectos), ...lineaCriaturas(p), ...lineaAgotamiento(p.agotamiento)],
     estado: p.estado,
     ca: caDeHoy(p.ca + p.magia.ca, p.efectos, {
       modDes: modificador(p.des),
@@ -436,6 +444,7 @@ export async function verHoja(perfilId: string, codigoSala: string): Promise<Hoj
         })),
     ],
     lleva: [...p.equipo, ...p.objetos],
+    sintonias: p.sintonias,
     carga: cargaDe(
       fuerzaParaCargar(p.fue, p),
       p.equipo,

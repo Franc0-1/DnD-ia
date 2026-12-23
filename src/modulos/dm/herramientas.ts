@@ -11,6 +11,7 @@ import {
   gastarAccion,
   HERRAMIENTAS_COMBATE,
   revisarFinDelCombate,
+  sinMiedoLejano,
   usarAyuda,
   verTurno,
 } from "./combate";
@@ -20,11 +21,16 @@ import { HERRAMIENTAS_ACCIONES } from "./acciones";
 import { HERRAMIENTAS_TRAMPAS } from "./trampas";
 import { dormir, esquemaAgua, esquemaComida, HERRAMIENTAS_VIAJE, pasanDias, sumarAgotamiento } from "./viaje";
 import { distingue, HERRAMIENTAS_TIEMPO, sabeUsar } from "./tiempo";
-import { aplicarConjuro, HERRAMIENTAS_AREA } from "./area";
+import { aplicarConjuro, cdDelConjuro, HERRAMIENTAS_AREA, usarLanzado } from "./area";
+import { CON_CRIATURAS, HERRAMIENTAS_CRIATURAS, invocar } from "./criaturas";
+import { DONDE, enSilencio, HERRAMIENTAS_ZONAS, ponerZona } from "./zonas";
 import { alLanzar } from "./rasgos-de-subclase";
 import {
   bonoDe,
   condicionesDePj,
+  gastarUnidad,
+  seGastanLasLuces,
+  usarComponente,
   dados,
   daniarPersonaje,
   ErrorHerramienta,
@@ -61,6 +67,7 @@ import {
   ErrorImportacion,
   nombreDeConjuro,
   ponerse,
+  sintonizar,
   type Tirable,
 } from "@/modulos/personajes";
 import {
@@ -70,6 +77,8 @@ import {
   puedeActuar,
   puestoAjeno,
   rayosDe,
+  SIN_PALABRAS,
+  ZONAS,
   tieneRasgo,
   type Clase,
   type Puesto,
@@ -111,6 +120,7 @@ import {
   tieneSubclase,
   PERICIA_LADRON,
   recuperarPacto,
+  UTILES_DE_SANADOR,
 } from "@/modulos/reglas";
 
 // La tirada en el formato que entiende la IA: habilidad ("sigilo"), atributo ("fue") o salvación ("salvacion_des").
@@ -212,7 +222,12 @@ const HERRAMIENTAS = [
         ayudado ? "ventaja" : "normal",
         e.tirada === "sigilo" ? modoDeSigilo(p) : "normal",
       ] as const;
-      const modo = modoPorRasgos(p, atributo, combinarModos(...pedido), t.tipo === "salvacion");
+      const modo = modoPorRasgos(
+        await sinMiedoLejano(c, p),
+        atributo,
+        combinarModos(...pedido),
+        t.tipo === "salvacion",
+      );
       await pedirTirada(c, p.id, {
         tipo: "prueba",
         nombre,
@@ -227,7 +242,7 @@ const HERRAMIENTAS = [
   ),
   herramienta(
     "aplicar_danio",
-    "Le hace daño a un personaje jugador. Pasá los dados del daño; el servidor los tira y descuenta los PV (primero los temporales).",
+    "Le hace daño a un personaje jugador (a una criatura suya, con criaturas). Pasá los dados del daño; el servidor los tira y descuenta los PV (primero los temporales).",
     z.object({
       personaje: nombrePersonaje,
       dados,
@@ -255,7 +270,7 @@ const HERRAMIENTAS = [
   ),
   herramienta(
     "curar",
-    "Cura a un personaje jugador (poción, conjuro, descanso). Pasá los dados de la curación; a 0 PV lo despierta. Con temporales: le da PV temporales (Vida falsa, un rasgo): no curan ni se suman a los que tiene, queda el valor más alto, y el daño los gasta primero.",
+    "Cura a un personaje jugador (poción, conjuro, descanso; a una criatura suya, con criaturas). Pasá los dados de la curación; a 0 PV lo despierta. Con temporales: le da PV temporales (Vida falsa, un rasgo): no curan ni se suman a los que tiene, queda el valor más alto, y el daño los gasta primero.",
     z.object({
       personaje: nombrePersonaje,
       dados,
@@ -312,7 +327,7 @@ const HERRAMIENTAS = [
           tipo: "habilidad",
           habilidad: "medicina",
         });
-        const modo = modoPorRasgos(cuida, atributo, "normal");
+        const modo = modoPorRasgos(await sinMiedoLejano(c, cuida), atributo, "normal");
         await pedirTirada(c, cuida.id, {
           tipo: "prueba",
           nombre: `${nombre} para estabilizar a ${caido.nombre}`,
@@ -323,9 +338,10 @@ const HERRAMIENTAS = [
         });
         return { pendiente: true, tira: cuida.nombre, tirada: `${nombre} CD 10` };
       }
+      let usos: number | null = null;
       if (e.como === "kit") {
-        // shortcut: no cuenta los diez usos del kit; si se le acaba, sacalo con quitar_objeto.
-        if (!(await lleva(c, cuida, /sanador/)))
+        usos = await gastarUnidad(c, cuida, UTILES_DE_SANADOR);
+        if (usos === null)
           throw new ErrorHerramienta(`${cuida.nombre} no lleva útiles de sanador: que tire Medicina.`);
       } else if (
         !(cuida.conjuros as string[]).some(
@@ -339,6 +355,7 @@ const HERRAMIENTAS = [
         ${c.tx.json({ texto, exito: true })})`;
       return {
         estable: caido.nombre,
+        ...(usos !== null && { usos_que_le_quedan_al_kit: usos }),
         nota: "Ya no tira salvaciones de muerte; sigue a 0 PV hasta que lo curen, o vuelve en sí con 1 PV después de unas horas (un descanso largo o un viaje).",
       };
     },
@@ -428,7 +445,7 @@ const HERRAMIENTAS = [
   ),
   herramienta(
     "ponerse",
-    "Un personaje jugador se pone o se saca una armadura o un escudo de los que lleva: el sistema calcula su CA. El jugador también lo hace solo desde su ficha. En combate no hay tiempo para la armadura; tomar o guardar el escudo es su acción.",
+    "Un personaje jugador se pone o se saca una armadura o un escudo de los que lleva, o se sintoniza con un objeto mágico: el sistema calcula su CA. El jugador también lo hace solo desde su ficha. En combate no hay tiempo para la armadura; tomar o guardar el escudo es su acción.",
     z.object({
       personaje: nombrePersonaje,
       armadura: z
@@ -441,9 +458,32 @@ const HERRAMIENTAS = [
         .max(80)
         .optional()
         .describe("Como figura en lo que lleva, o 'ninguno'. Sin el dato, no cambia"),
+      sintonizar: z
+        .string()
+        .max(80)
+        .optional()
+        .describe(
+          "Un objeto mágico que lleva y pide sintonía: se sintoniza con él (hasta tres a la vez, fuera de la pelea)",
+        ),
+      dejar_sintonia: z.string().max(80).optional().describe("El objeto mágico con el que deja de estarlo"),
     }),
     async (c, e) => {
       const { id } = await personaje(c, e.personaje);
+      const sintonias: string[] = [];
+      for (const [cual, si] of [
+        [e.dejar_sintonia, false],
+        [e.sintonizar, true],
+      ] as const) {
+        if (!cual) continue;
+        const o = (
+          await c.tx`select o.id, o.nombre from inventario i join objeto o on o.id = i.objeto_id
+            where i.personaje_id = ${id}`
+        ).find((x) => normalizar(x.nombre).includes(normalizar(cual)));
+        if (!o) throw new ErrorHerramienta(`No lleva "${cual}".`);
+        const r = await sintonizar(c.tx, id, o.id, si);
+        sintonias.push(`${si ? "sintonizado con" : "ya no está sintonizado con"} ${r.nombre} (CA ${r.ca})`);
+      }
+      if (sintonias.length && e.armadura === undefined && e.escudo === undefined) return { hecho: sintonias };
       await gastarAccion(c, await personaje(c, e.personaje), "cambiar de escudo");
       await anotarPuesto(c.tx, id);
       const p = await personaje(c, e.personaje);
@@ -881,6 +921,7 @@ const HERRAMIENTAS = [
         .filter((p) => p.pv_actual > 0)
         .reduce((m, p) => Math.max(m, enClase(p as never, "bardo").nivel), 0);
       const cancion = dadoCancionDeDescanso(bardo);
+      const luces = await seGastanLasLuces(c, 1);
       for (const p of pjs) {
         if (p.pv_actual > 0) {
           // Vuelven los rasgos de descanso corto; lo que dura minutos (furia, inspiración bárdica) ya pasó.
@@ -917,6 +958,7 @@ const HERRAMIENTAS = [
       }
       return {
         tiran_dado_de_golpe: tiran,
+        ...(luces.length && { luces }),
         no_tiran: no,
         ...(brujos.length && { recuperan_espacios_de_conjuro: brujos }),
         ...(recuperan.length && { recuperan_rasgos: recuperan }),
@@ -944,7 +986,7 @@ const HERRAMIENTAS = [
   ),
   herramienta(
     "lanzar_conjuro",
-    "Un personaje jugador lanza un conjuro de su hoja: gasta el espacio (los trucos y los rituales no gastan) y, si es de concentración, suelta el que sostenía. Llamala antes de resolver el efecto; después, si ataca seguí con atacar, y si en combate hace tirar una salvación (Bola de fuego, Manos ardientes, Inmovilizar persona), con hacer_salvar. Los que cambian números los aplica acá mismo el sistema, a quienes pases en 'sobre': Bendecir, Perdición, Orientación divina, Resistencia, Armadura de mago, Escudo de la fe, Piel robliza, Acelerar, Ralentizar, Contorno borroso, Protección contra el bien y el mal, Favor divino y Arma mágica (los enemigos salvan solos). A nivel superior pasá `nivel` y subí vos los dados según el conjuro. Si no le quedan espacios, no lo puede lanzar: decíselo.",
+    "Un personaje jugador lanza un conjuro de su hoja: gasta el espacio (los trucos y los rituales no gastan) y, si es de concentración, suelta el que sostenía. Llamala antes de resolver el efecto; después, si ataca seguí con atacar, y si en combate hace tirar una salvación (Bola de fuego, Manos ardientes, Inmovilizar persona), con hacer_salvar. Los que se quedan en el mapa (Telaraña, Grasa, Enmarañar, Nube brumosa, Oscuridad, Rayo de luna, Espíritus guardianes, los muros…) llevan 'donde' y los maneja el sistema de punta a punta: no uses hacer_salvar. Los que cambian números los aplica acá mismo el sistema, a quienes pases en 'sobre': Bendecir, Perdición, Orientación divina, Resistencia, Armadura de mago, Escudo de la fe, Piel robliza, Acelerar, Ralentizar, Contorno borroso, Protección contra el bien y el mal, Favor divino y Arma mágica (los enemigos salvan solos). Los que traen criaturas (Conjurar animales, Reanimar a los muertos, Encontrar familiar, Animar los objetos…) llevan 'criaturas'. A nivel superior pasá `nivel` y subí vos los dados según el conjuro. Si pide un material con precio (Revivir, 300 po en diamantes), el sistema se fija que lo lleve y lo gasta. Si no le quedan espacios, no lo puede lanzar: decíselo.",
     z.object({
       personaje: nombrePersonaje,
       conjuro: z.string().min(1).max(80).describe("Nombre del conjuro, como figura en su hoja"),
@@ -966,6 +1008,8 @@ const HERRAMIENTAS = [
         .max(12)
         .optional()
         .describe("A quiénes les cambia los números: los nombres de los aliados o de los enemigos"),
+      ...DONDE,
+      ...CON_CRIATURAS,
     }),
     async (c, e) => {
       const p = await personaje(c, e.personaje);
@@ -1018,6 +1062,12 @@ const HERRAMIENTAS = [
       // Los trucos y conjuros de su turno gastan la acción (o la adicional): lo que le queda para atacar cambia.
       const co = conReaccion || /reacci/i.test(cj.tiempo) ? null : await combateActivo(c);
       if (/minuto|hora/i.test(cj.tiempo)) await sinCombate(c, `lanzar ${cj.nombre} (tarda ${cj.tiempo})`);
+      const enElla = await combateActivo(c);
+      const suyo = enElla && [...enElla.participantes.values()].find((x) => x.personajeId === p.id);
+      if (suyo && enSilencio(enElla, suyo) && !SIN_PALABRAS.includes(cj.nombre))
+        throw new ErrorHerramienta(
+          `${p.nombre} está en medio de un Silencio: no puede decir las palabras de ${cj.nombre}. Que salga primero.`,
+        );
       const espacios = espaciosDe(p as never, p.espacios_conjuro);
       let gasta: number | null = null;
       // El Arcano místico del brujo: una vez por descanso largo, sin gastar espacio.
@@ -1096,8 +1146,23 @@ const HERRAMIENTAS = [
         await c.tx`update personaje set concentracion = null where id = ${p.id}`;
         await c.tx`update personaje set concentracion = ${cj.nombre} where id = ${p.id}`;
       }
+      const material = await usarComponente(c, p, cj.nombre);
       const efecto = await aplicarConjuro(c, p, cj, gasta ?? cj.nivel, e.sobre);
       const notas = await alLanzar(c, p, cj, gasta);
+      const trae = await invocar(c, p.nombre, cj, gasta ?? cj.nivel, e);
+      // Los que se quedan en el mapa. Se vuelve a leer la pelea: soltar el anterior se llevó lo suyo.
+      let mapa = null;
+      const enMapa = yo && ZONAS[cj.nombre] ? await combateActivo(c) : null;
+      if (enMapa) {
+        const pj = await personaje(c, p.nombre);
+        const de = enMapa.participantes.get(yo!.id)!;
+        if (ZONAS[cj.nombre]!.lanzar && co) await usarLanzado(c, enMapa, de, pj, cj);
+        mapa = await ponerZona(c, enMapa, de, cj, e, {
+          mas: Math.max(0, (gasta ?? cj.nivel) - cj.nivel),
+          cd: cdDelConjuro(pj, cj),
+          pj,
+        });
+      }
       const como = gasta
         ? `con un espacio de nivel ${gasta}`
         : cj.nivel === 0
@@ -1118,8 +1183,11 @@ const HERRAMIENTAS = [
         ...(cj.concentracion && { concentracion: cj.nombre }),
         ...(suelta && { deja_de_concentrarse_en: suelta }),
         ...(sale && { deja_de_estar_escondido: true }),
+        ...(material && { material }),
         ...(efecto && { ...efecto, nota: "Los números ya los lleva el sistema: no los sumes." }),
         ...(levanta && { efecto: "+5 a la CA hasta que empiece su próximo turno (lo aplica el sistema)" }),
+        ...(mapa && mapa),
+        ...(trae && trae),
         ...(notas.length && { ademas: notas }),
         ...(conReaccion && { usa_su_reaccion: "si hace daño, seguí con atacar y reaccion" }),
         tiempo: cj.tiempo,
@@ -1142,6 +1210,8 @@ const HERRAMIENTAS = [
   ...HERRAMIENTAS_RASGOS,
   ...HERRAMIENTAS_COMBATE,
   ...HERRAMIENTAS_AREA,
+  ...HERRAMIENTAS_ZONAS,
+  ...HERRAMIENTAS_CRIATURAS,
   ...HERRAMIENTAS_ACCIONES,
   ...HERRAMIENTAS_TRAMPAS,
   ...HERRAMIENTAS_ACERTIJOS,

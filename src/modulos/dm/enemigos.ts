@@ -19,7 +19,7 @@ import {
   type FormaDeArea,
   type Modo,
 } from "@/modulos/reglas";
-import { comoDura, pedirSalvacion, type Dura } from "./area";
+import { comoDura, dejarCondicion, pedirSalvacion, salvaEnemigo, type Dura } from "./area";
 import {
   ALCANCE_CUERPO_A_CUERPO,
   caminar,
@@ -39,11 +39,14 @@ import {
   ocupadas,
   resolver,
   restantes,
+  seLeAcerca,
   verFin,
   type Combate,
   type Participante,
 } from "./combate";
+import { curarPersonaje } from "./criaturas";
 import { personaje, type Contexto } from "./herramienta";
+import { enSilencio, vientoEnMedio } from "./zonas";
 
 // Cómo pelea un enemigo en su turno. Todo sale de su ficha en el catálogo (sus ataques, sus poderes y cómo se
 // comporta): la IA solo lo narra. Las salvaciones de los personajes las tiran sus jugadores.
@@ -143,7 +146,7 @@ export interface ComoPelea {
 const HUYE_CON = 1 / 4;
 
 export const ataquesDe = (o: Participante): AtaqueMonstruo[] =>
-  o.datos?.ataques ?? (o.ataque ? [o.ataque] : []);
+  o.aliado?.ataque ? [o.aliado.ataque] : (o.datos?.ataques ?? (o.ataque ? [o.ataque] : []));
 /** Hasta dónde llega de cerca con ese ataque; 0 si es solo a distancia. */
 const deCerca = (a: AtaqueMonstruo) => a.alcance ?? (a.lejos ? 0 : ALCANCE_CUERPO_A_CUERPO);
 /** Hasta dónde pega de cerca: ahí provoca ataques de oportunidad quien se va. */
@@ -183,13 +186,15 @@ export async function golpear(
 ) {
   const d = lejosDe(yo, o);
   const tira = d > deCerca(a);
+  if (tira && vientoEnMedio(co, yo, o))
+    return { atacante: yo.nombre, objetivo: o.nombre, impacta: false, porque: "el Muro de viento lo desvía" };
   const datos: ComoPelea = yo.datos ?? {};
   const acompaniado = aliadoPegado(co, yo, o);
   const estorban =
     tira &&
     [...co.participantes.values()].some(
       (x) =>
-        !esEnemigo(x) &&
+        esEnemigo(x) !== esEnemigo(yo) &&
         enPie(x) &&
         puedeActuar(condicionesDe(x)) &&
         lejosDe(yo, x) <= ALCANCE_CUERPO_A_CUERPO,
@@ -210,7 +215,7 @@ export async function golpear(
   const corrio = (pies?: number) => !pies || yo.movido >= pies;
   const r = await resolver(c, co, yo.nombre, o, {
     bono: a.bono,
-    danio: artero ? `${a.danio}+${datos.artero}` : a.danio,
+    danio: [a.danio, artero && datos.artero, yo.aliado?.masDanio].filter(Boolean).join("+"),
     tipo: a.tipo,
     modo: final,
     cobertura: coberturaDe(co, yo, o),
@@ -227,7 +232,7 @@ export async function golpear(
     if (pv > yo.pv) hecho.se_cura = pv - yo.pv;
     await ponerPv(c, yo, pv);
   }
-  if (!enPie(o) || !o.personajeId) return hecho;
+  if (!enPie(o)) return hecho;
   if (a.agarra && !o.condiciones.includes("agarrado")) {
     await guardarCondiciones(c, o, [...o.condiciones, "agarrado"]);
     co.expiran = [...co.expiran, { tipo: "agarre", quien: o.id, de: yo.id }];
@@ -251,7 +256,7 @@ async function ponerPv(c: Contexto, o: Participante, pv: number) {
   await c.tx`update participante set pv_actual = ${pv}, version = version + 1, updated_at = now() where id = ${o.id}`;
 }
 
-/** Le pide a un personaje que salve; null si no le hace nada (ya está así, o es inmune). */
+/** Le pide a un personaje que salve (una criatura salva en el acto); null si no le hace nada (ya está así, o es inmune). */
 async function hacerSalvar(
   c: Contexto,
   co: Combate,
@@ -263,6 +268,34 @@ async function hacerSalvar(
   const condicion = s.condicion && !o.condiciones.includes(s.condicion) ? s.condicion : undefined;
   const danio = x.danio ?? s.danio ?? "0";
   if (danio === "0" && !condicion) return null;
+  if (!o.personajeId) {
+    const r = await salvaEnemigo(c, o, s.atributo, s.cd);
+    const total = Math.max(0, tirar(danio, c.rng).total);
+    const bruto = !r.pasa ? total : s.siPasa === "mitad" ? Math.floor(total / 2) : 0;
+    const hecho = bruto ? (await daniar(c, co, o, bruto, s.tipo ?? "fuerza", false)).danio : 0;
+    const queda =
+      !r.pasa &&
+      condicion &&
+      enPie(o) &&
+      (await dejarCondicion(
+        c,
+        co,
+        o,
+        {
+          condicion,
+          atributo: s.atributo,
+          cd: s.cd,
+          conjuro: null,
+          turnos: 10,
+          ...(s.dura && comoDura(s.dura)),
+          ...(s.empeora && { empeora: s.empeora }),
+          ...(x.concentra && { concentra: yo.id }),
+        },
+        null,
+      ));
+    const texto = `${r.texto}${total ? `, ${hecho} de daño` : ""}${queda ? `, queda ${condicion}` : ""}${enPie(o) ? "" : ", cae"}`;
+    return { tira: undefined, texto };
+  }
   const pj = await personaje(c, o.nombre);
   if (s.noElfos && /\belf|\bdrow/i.test((pj.raza as string) ?? "")) return null;
   const r = await pedirSalvacion(c, co, pj, {
@@ -277,6 +310,7 @@ async function hacerSalvar(
     ...(condicion && s.dura && { dura: comoDura(s.dura) }),
     ...(condicion && s.empeora && { empeora: s.empeora }),
     ...(condicion && x.concentra && { concentra: yo.id }),
+    ...(condicion && { fuente: yo.id }),
     ...(x.porGolpe && { porGolpe: x.porGolpe }),
     ...(x.conjuro && { conjuro: true }),
   });
@@ -326,7 +360,7 @@ function apuntar(co: Combate, yo: Participante, p: Poder, todos: Participante[])
   const aliados = [...co.participantes.values()].filter(
     (x) =>
       x !== yo &&
-      esEnemigo(x) &&
+      esEnemigo(x) === esEnemigo(yo) &&
       enPie(x) &&
       x.pos &&
       !(p.tipo && x.datos?.inmunidades?.includes(p.tipo) && !p.condicion),
@@ -395,7 +429,7 @@ async function usarPoder(c: Contexto, co: Combate, yo: Participante, p: Poder, c
   };
 }
 
-type Resultado = { fin: Awaited<ReturnType<typeof verFin>>; espera: string | null };
+export type Resultado = { fin: Awaited<ReturnType<typeof verFin>>; espera: string | null };
 
 /** Se aleja de los personajes todo lo que puede, sin que le peguen al irse (`libre`: usa su acción para eso). */
 export async function huir(
@@ -414,7 +448,7 @@ export async function huir(
 }
 
 /** Camina; `libre`: sin provocar ataques de oportunidad. */
-async function irA(c: Contexto, co: Combate, yo: Participante, hasta: Casilla, libre: boolean) {
+export async function irA(c: Contexto, co: Combate, yo: Participante, hasta: Casilla, libre: boolean) {
   const antes = yo.efectos;
   if (libre) yo.efectos = { ...antes, destrabado: claveTurno(co) };
   const r = await caminar(c, co, yo, hasta);
@@ -452,6 +486,8 @@ export async function jugarEnemigo(
   yo: Participante,
   objetivos: Participante[],
   acciones: unknown[],
+  /** No se mueve de donde está. */
+  quieto = false,
 ): Promise<Resultado> {
   const datos: ComoPelea = yo.datos ?? {};
   const ataques = ataquesDe(yo);
@@ -466,7 +502,7 @@ export async function jugarEnemigo(
   // Un jefe furioso ataca una vez más.
   const furioso = yo.jefe && yo.fase === 2 && (yo.fase2?.tipo ?? "furia") === "furia";
   const todos = [...co.participantes.values()].filter(
-    (p) => !esEnemigo(p) && enPie(p) && !p.condiciones.includes("petrificado"),
+    (p) => esEnemigo(p) !== esEnemigo(yo) && enPie(p) && !p.condiciones.includes("petrificado"),
   );
   const libre = !!datos.escurridizo;
   let fin: Resultado["fin"] = null;
@@ -475,7 +511,7 @@ export async function jugarEnemigo(
     await guardarEfectosDe(c, yo, { ...yo.efectos, temerario: true });
 
   // El cobarde malherido se va: destrabándose si tiene a alguien encima, y del todo si ya llegó al borde.
-  if (datos.cobarde && !yo.jefe && yo.pv <= yo.pvMax * HUYE_CON) {
+  if (datos.cobarde && !yo.aliado && !yo.jefe && yo.pv <= yo.pvMax * HUYE_CON) {
     const { ancho, alto } = tamanio(co.mapa);
     const borde = yo.pos!.x === 0 || yo.pos!.y === 0 || yo.pos!.x === ancho - 1 || yo.pos!.y === alto - 1;
     const pegado = todos.some((o) => lejosDe(yo, o) <= ALCANCE_CUERPO_A_CUERPO);
@@ -499,13 +535,17 @@ export async function jugarEnemigo(
   /** Usa el primer poder que le convenga. Devuelve si gastó la acción. */
   const conPoder = async (gratis: boolean) => {
     for (const p of datos.poderes ?? []) {
-      if (!!p.gratis !== gratis || !loTiene(yo, p)) continue;
+      if (!!p.gratis !== gratis || !loTiene(yo, p) || (p.conjuro && enSilencio(co, yo))) continue;
       if (p.siLejos && todos.some((o) => lejosDe(yo, o) <= ALCANCE_CUERPO_A_CUERPO)) continue;
       if (p.concentra && co.expiran.some((x) => x.tipo === "salvacion" && x.concentra === yo.id)) continue;
       if (p.cura) {
         const herido = [...co.participantes.values()]
           .filter(
-            (x) => esEnemigo(x) && enPie(x) && x.pv <= x.pvMax / 2 && lejosDe(yo, x) <= (p.alcance ?? 5),
+            (x) =>
+              esEnemigo(x) === esEnemigo(yo) &&
+              (enPie(x) || x.estado === "inconsciente") &&
+              x.pv <= x.pvMax / 2 &&
+              lejosDe(yo, x) <= (p.alcance ?? 5),
           )
           .sort((a, b) => a.pv / a.pvMax - b.pv / b.pvMax)[0];
         if (!herido) continue;
@@ -514,7 +554,9 @@ export async function jugarEnemigo(
           ...yo.efectos,
           poderes: { ...yo.efectos.poderes, [p.nombre]: usosDe(yo, p) + 1 },
         });
-        await ponerPv(c, herido, Math.min(herido.pvMax, antes + tirar(p.cura, c.rng).total));
+        const cura = tirar(p.cura, c.rng).total;
+        if (herido.personajeId) await curarPersonaje(c, herido, cura);
+        else await ponerPv(c, herido, Math.min(herido.pvMax, antes + cura));
         acciones.push({ usa: p.nombre, quien: yo.nombre, cura_a: herido.nombre, pv: herido.pv - antes });
         return true;
       }
@@ -560,6 +602,7 @@ export async function jugarEnemigo(
     if (!encima || libre) hasta = lugarParaTirar(co, yo, enPieAhora, rango);
   } else if (lejosDe(yo, objetivo) > Math.max(ALCANCE_CUERPO_A_CUERPO, deCerca(ataques[golpes[0]!]!)))
     hasta = pasoHacia(yo.pos!, objetivo.pos!, restantes(co, yo), ocupadas(co, yo), co.mapa, genteDe(co, yo));
+  if (quieto || seLeAcerca(co, yo, hasta)) hasta = yo.pos!;
   if (hasta.x !== yo.pos!.x || hasta.y !== yo.pos!.y)
     acciones.push(...(await irA(c, co, yo, hasta, libre)).reacciones);
   if (!enPie(yo)) return { fin: await verFin(c, co), espera: null };

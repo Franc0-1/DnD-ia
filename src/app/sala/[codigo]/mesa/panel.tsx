@@ -24,6 +24,8 @@ import {
   ListChecks,
   LocateFixed,
   Minus,
+  PawPrint,
+  PersonStanding,
   Plus,
   RotateCcw,
   Lock,
@@ -46,6 +48,8 @@ import {
   comprarAccion,
   deshacerMovimientoAccion,
   hablarAccion,
+  levantarseAccion,
+  ordenarCriaturasAccion,
   moverAccion,
   proponerVotacionAccion,
   reintentarAccion,
@@ -280,7 +284,10 @@ export function PanelMesa({ mesa }: { mesa: Mesa }) {
         >
           <div className={soloEn("mapa")}>
             {combateConGrilla && mesa.combate ? (
-              <Mapa codigo={mesa.codigo} combate={mesa.combate} />
+              <>
+                <Mapa codigo={mesa.codigo} combate={mesa.combate} />
+                <MisCriaturas codigo={mesa.codigo} combate={mesa.combate} />
+              </>
             ) : mesa.mundo ? (
               <MapaDelMundo mundo={mesa.mundo} />
             ) : (
@@ -695,11 +702,17 @@ function Luchador({
           {turno}
         </span>
       )}
-      <Retrato clase={de?.clase} foto={de?.foto} enemigo={p.enemigo} />
+      {p.aliado ? (
+        <PawPrint aria-hidden className={`size-5 ${p.actual ? "" : "text-vida"}`} />
+      ) : (
+        <Retrato clase={de?.clase} foto={de?.foto} enemigo={p.enemigo} />
+      )}
       <span className="flex flex-col">
         <span className={`flex items-baseline gap-1.5 ${fuera ? "line-through" : ""}`}>
           <span className="font-bold">{p.nombre}</span>
-          {!p.enemigo && <span className="sr-only">, aliado</span>}
+          {!p.enemigo && (
+            <span className="sr-only">{p.aliado ? `, criatura de ${p.aliado.de}` : ", aliado"}</span>
+          )}
           {p.enemigo && (
             <span className="sr-only">
               {p.jefe ? (p.fase === 2 ? ", jefe furioso" : ", jefe") : ", enemigo"}
@@ -817,6 +830,17 @@ const TEMA: Record<
   bosque: { suelo: "pasto", obstaculo: "arbol", oscuro: "grano bg-[#33402a]", repite: true, rango: PASTO },
   llano: { suelo: "pradera", obstaculo: "muro", oscuro: "grano bg-[#5f4e3d]", repite: true, rango: PASTO },
 };
+/** De qué color se tiñen las casillas de un conjuro del mapa (el nombre va en la leyenda). */
+const COLOR_ZONA: [RegExp, string][] = [
+  [/fuego|flamígera|incendiaria/i, "bg-orange-600/50"],
+  [/hielo|granizo|viento|fuerza/i, "bg-sky-500/45"],
+  [/apestosa|aniquiladora|insectos/i, "bg-lime-700/50"],
+  [/enmarañar|vegetal|espinas/i, "bg-green-900/50"],
+  [/oscuridad|hadar|tentáculos/i, "bg-violet-950/65"],
+  [/luna|espíritus|guardián/i, "bg-amber-300/50"],
+  [/brumosa|telaraña|silencio/i, "bg-white/55"],
+];
+const colorDeZona = (conjuro: string) => COLOR_ZONA.find(([r]) => r.test(conjuro))?.[1] ?? "bg-stone-600/50";
 /** Ancho de casilla con zoom (0 = que entre la grilla entera). */
 const ZOOM = [0, 2.75, 3.5, 4.5];
 
@@ -836,7 +860,8 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
   const otros = fichas.filter((p) => p !== mia);
   const gente = {
     cerradas: otros.filter((p) => p.cierraElPaso).map((p) => p.pos!),
-    lentas: otros.filter((p) => !p.cierraElPaso).map((p) => p.pos!),
+    lentas: [...otros.filter((p) => !p.cierraElPaso).map((p) => p.pos!), ...combate.frenos.lentas],
+    trabadas: combate.frenos.trabadas,
   };
   const destinos =
     mia && !moviendo
@@ -846,7 +871,7 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
           otros.map((p) => p.pos!),
           conocido,
           gente,
-        )
+        ).filter((d) => !combate.teme.some((t) => distanciaPies(d, t) < distanciaPies(mia.pos!, t)))
       : [];
   const clave = (c: Casilla) => `${c.x},${c.y}`;
   const libres = new Set(destinos.map(clave));
@@ -868,6 +893,11 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
       return quienes.length ? [[clave(d), quienes.map((q) => q.nombre)] as const] : [];
     }),
   );
+  /** Los conjuros que ocupan cada casilla. */
+  const zonasEn = new Map<string, string[]>();
+  for (const z of combate.zonas)
+    for (const c of z.casillas) zonasEn.set(clave(c), [...(zonasEn.get(clave(c)) ?? []), z.conjuro]);
+  const calor = new Set(combate.zonas.flatMap((z) => z.calor.map(clave)));
   const enCasilla = new Map(fichas.map((p) => [clave(p.pos!), p]));
   // Por dónde caminó cada uno en su último turno (se borra cuando le vuelve a tocar).
   const pisadas = new Map(combate.participantes.flatMap((p) => p.huella.map((c) => [clave(c), p] as const)));
@@ -978,6 +1008,7 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
                 const fondo = terreno === "?" ? tema.oscuro : terreno === "#" ? tema.obstaculo : tema.suelo;
                 const turno = p ? combate.participantes.indexOf(p) + 1 : 0;
                 const pisada = p ? undefined : pisadas.get(clave(c));
+                const zonas = zonasEn.get(clave(c)) ?? [];
                 return (
                   <div
                     key={x}
@@ -986,10 +1017,14 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
                       terreno === "?"
                         ? `${nombre}, sin explorar`
                         : conDetalle(nombre, [
-                            terreno === "#"
+                            zonas.length > 0 ? zonas.join(" y ") : null,
+                            calor.has(clave(c)) ? "quema el Muro de fuego" : null,
+                            terreno === "#" && !zonas.length
                               ? OBSTACULO[tipo]
                               : terreno === "~"
-                                ? `${TERRENO_DIFICIL[tipo]}: cuesta el doble`
+                                ? zonas.length
+                                  ? "cuesta el doble"
+                                  : `${TERRENO_DIFICIL[tipo]}: cuesta el doble`
                                 : null,
                             vista[y]![x] !== "1"
                               ? "fuera de la vista"
@@ -1023,6 +1058,16 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
                         }`}
                       />
                     )}
+                    {zonas.map((z) => (
+                      <span
+                        key={z}
+                        aria-hidden
+                        className={`zona pointer-events-none absolute inset-0 ${colorDeZona(z)}`}
+                      />
+                    ))}
+                    {calor.has(clave(c)) && (
+                      <span aria-hidden className="pointer-events-none absolute inset-0 bg-orange-500/25" />
+                    )}
                     {pisada && (
                       <Footprints
                         aria-hidden
@@ -1041,7 +1086,7 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
                           // Las fichas, por encima de los carteles de las vecinas; los carteles, sobre las casillas.
                           className={`relative z-20 flex size-[80%] items-center justify-center rounded-full border-2 border-dorado text-xs font-bold shadow-[0_2px_4px_rgba(0,0,0,0.45)] ${
                             p.enemigo ? "bg-lacre text-sobre-lacre" : "bg-papel text-tinta"
-                          } ${
+                          } ${p.aliado ? "border-dashed" : ""} ${
                             p.actual
                               ? "ring-2 ring-dorado ring-offset-2 ring-offset-cuero-oscuro/60 shadow-[0_0_12px_rgba(227,194,122,0.9)]"
                               : ""
@@ -1050,7 +1095,7 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
                           }`}
                         >
                           {/* Los enemigos llevan su número en la ronda: con dos «Goblin», así se sabe cuál es cuál. */}
-                          {p.enemigo ? `#${turno}` : sigla(p.nombre)}
+                          {p.enemigo || p.aliado ? `#${turno}` : sigla(p.nombre)}
                           {p.condiciones.length > 0 && (
                             <span
                               aria-hidden
@@ -1102,6 +1147,12 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
           <span className="mr-1 inline-block size-3 rounded-full border-2 border-dorado bg-lacre align-middle" />{" "}
           enemigos
         </span>
+        {fichas.some((p) => p.aliado) && (
+          <span>
+            <span className="mr-1 inline-block size-3 rounded-full border-2 border-dashed border-dorado bg-papel align-middle" />{" "}
+            criaturas del grupo
+          </span>
+        )}
         <span>
           <span className="mr-1 inline-block size-3 rounded-full ring-2 ring-dorado align-middle" /> tiene el
           turno
@@ -1157,6 +1208,14 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
             </span>
           </>
         )}
+        {[...new Set(combate.zonas.filter((z) => z.casillas.length).map((z) => z.conjuro))].map((z) => (
+          <span key={z} className="font-bold text-tinta">
+            <span className={`${tema.suelo} relative mr-1 inline-block size-3 align-middle`}>
+              <span className={`zona absolute inset-0 ${colorDeZona(z)}`} />
+            </span>{" "}
+            {z}
+          </span>
+        ))}
         {pisadas.size > 0 && (
           <span>
             <Footprints aria-hidden className="mr-1 inline-block size-3.5 align-middle text-cuero-oscuro" />{" "}
@@ -1189,6 +1248,16 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
       </p>
       {mia && (
         <div className="flex flex-wrap justify-end gap-2 border-t border-linea pt-2">
+          {combate.pararse !== null && (
+            <button
+              type="button"
+              disabled={moviendo}
+              onClick={() => hacer(() => levantarseAccion(codigo))}
+              className="flex min-h-11 items-center gap-2 rounded-xl border-2 border-cuero bg-papel px-4 font-bold disabled:opacity-60"
+            >
+              <PersonStanding aria-hidden className="size-4" /> Levantarte ({combate.pararse} pies)
+            </button>
+          )}
           {combate.deshacible && (
             <button
               type="button"
@@ -1210,6 +1279,107 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
           </button>
         </div>
       )}
+      {error && (
+        <p role="alert" className="text-enemigo">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+const NOMBRE_ORDEN = {
+  atacar: "Atacar",
+  proteger: "Que me cuiden",
+  quieto: "Quietas",
+  ayudar: "Ayudarme",
+} as const;
+
+/** Las órdenes a tus criaturas: juegan solas en su turno con la última que les diste. */
+function MisCriaturas({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["combate"]> }) {
+  const [cual, setCual] = useState("");
+  const [contra, setContra] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [mandando, empezar] = useTransition();
+  const router = useRouter();
+  const yo = combate.participantes.find((p) => p.mio);
+  const enPie = combate.participantes.filter((p) => !["caído", "caido", "muerto", "huyó"].includes(p.estado));
+  const mias = enPie.filter((p) => p.aliado && p.aliado.de === yo?.nombre);
+  if (!yo || yo.estado !== "consciente" || !mias.length || combate.faltanIniciativa) return null;
+  const elegidas = mias.some((p) => p.nombre === cual) ? mias.filter((p) => p.nombre === cual) : mias;
+  const enemigos = enPie.filter((p) => p.enemigo);
+  const objetivo = enemigos.some((p) => p.nombre === contra) ? contra : "";
+  const ordenes = [...new Set(elegidas.flatMap((p) => p.aliado!.ordenes))];
+  const campo = "min-h-11 w-full rounded-lg border border-linea bg-papel px-2 text-tinta";
+  return (
+    <section
+      aria-labelledby="criaturas-titulo"
+      className="mt-3 flex flex-col gap-2 border-t border-linea pt-3"
+    >
+      <h3 id="criaturas-titulo" className="flex items-center gap-2 font-bold">
+        <PawPrint aria-hidden className="size-4 text-vida" /> Tus criaturas
+      </h3>
+      <ul className="text-sm text-tinta-suave">
+        {mias.map((p) => (
+          <li key={p.nombre}>
+            <span className="font-bold text-tinta">{p.nombre}</span> · {p.pv} PV ·{" "}
+            {
+              {
+                atacar: `ataca a ${p.aliado!.a ?? "quien tenga más cerca"}`,
+                proteger: "te cuida",
+                quieto: "se queda donde está",
+                ayudar: `te ayuda contra ${p.aliado!.a ?? "quien tenga más cerca"}`,
+              }[p.aliado!.orden]
+            }
+          </li>
+        ))}
+      </ul>
+      <div className="grid gap-2 @md:grid-cols-2">
+        {mias.length > 1 && (
+          <label className="flex flex-col gap-1 text-sm">
+            A quién le ordenás
+            <select value={cual} onChange={(e) => setCual(e.target.value)} className={campo}>
+              <option value="">A todas</option>
+              {mias.map((p) => (
+                <option key={p.nombre}>{p.nombre}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label className="flex flex-col gap-1 text-sm">
+          Contra quién
+          <select value={objetivo} onChange={(e) => setContra(e.target.value)} className={campo}>
+            <option value="">El que tengan más cerca</option>
+            {enemigos.map((p) => (
+              <option key={p.nombre}>{p.nombre}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {ordenes.map((que) => (
+          <button
+            key={que}
+            type="button"
+            disabled={mandando}
+            onClick={() =>
+              empezar(async () => {
+                const a = que === "atacar" || que === "ayudar" ? objetivo || null : null;
+                const r = await ordenarCriaturasAccion(codigo, {
+                  cual: elegidas.length === 1 ? elegidas[0]!.nombre : null,
+                  que,
+                  a,
+                });
+                setError(r.ok ? null : r.error);
+                if (r.ok) router.refresh();
+              })
+            }
+            className="min-h-11 rounded-xl border-2 border-cuero bg-papel px-4 font-bold disabled:opacity-60"
+          >
+            {NOMBRE_ORDEN[que]}
+          </button>
+        ))}
+      </div>
       {error && (
         <p role="alert" className="text-enemigo">
           {error}

@@ -12,6 +12,8 @@ export const FUENTES_DE_LUZ = {
   luz: { nombre: "el conjuro Luz", brillante: 20, tenue: 20 },
 } as const;
 export type FuenteDeLuz = keyof typeof FUENTES_DE_LUZ;
+/** Lo que dura encendida cada una; la linterna, con un frasco de aceite. */
+export const HORAS_DE_LUZ: Record<FuenteDeLuz, number> = { vela: 1, antorcha: 1, linterna: 6, luz: 1 };
 export const esFuenteDeLuz = (s: unknown): s is FuenteDeLuz => typeof s === "string" && s in FUENTES_DE_LUZ;
 
 /**

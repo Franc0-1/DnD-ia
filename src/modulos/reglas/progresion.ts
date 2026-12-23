@@ -422,6 +422,8 @@ const CONOCIDOS: Partial<Record<Clase, number[]>> = {
   brujo: [2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15],
   explorador: [0, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11],
 };
+/** Aprende sus conjuros de a uno (no los prepara): al subir de nivel puede cambiar uno por otro. */
+export const aprendeConjuros = (clase: Clase) => clase in CONOCIDOS;
 const CON_TRUCOS: Clase[] = ["bardo", "brujo", "clerigo", "druida", "hechicero", "mago"];
 const COMPLETOS: Clase[] = ["bardo", "clerigo", "druida", "hechicero", "mago"];
 /** Los que preparan sus conjuros cada día: el atributo y si suman el nivel entero o la mitad. */
