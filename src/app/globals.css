@@ -219,3 +219,39 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/*
+ * Barras de desplazamiento finas, del color del cuero y sin fondo. Solo con mouse: en el celu ya son finas y se
+ * esconden solas.
+ */
+@media (hover: hover) and (pointer: fine) {
+  ::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  /* Que no toque las esquinas redondeadas de los paneles. */
+  ::-webkit-scrollbar-track {
+    margin: 10px;
+  }
+  /* El borde transparente la deja de 6 px a la vista, pero con 12 para agarrarla. */
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--color-cuero) 65%, transparent) padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover,
+  ::-webkit-scrollbar-thumb:active {
+    background-color: var(--color-cuero);
+  }
+  /* Firefox no tiene lo de arriba. */
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--color-cuero) transparent;
+    }
+  }
+}
