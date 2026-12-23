@@ -6,6 +6,7 @@ import {
   aLaVista,
   camino,
   cobertura,
+  enArea,
   distanciaPies,
   explorar,
   generarMapa,
@@ -187,5 +188,22 @@ describe("grilla de combate", () => {
         lentas: [],
       }),
     ).toEqual(medio);
+  });
+
+  it("el cono se abre con la distancia, la línea es angosta y la esfera va alrededor del punto", () => {
+    const o = { x: 5, y: 5 };
+    const este = { x: 8, y: 5 };
+    const da = (forma: "cono" | "linea" | "esfera", x: number, y: number) =>
+      enArea(forma, 15, o, este, { x, y });
+    expect([da("cono", 6, 5), da("cono", 7, 6), da("cono", 6, 6), da("cono", 9, 5)]).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+    expect([da("cono", 4, 5), da("cono", 5, 5)]).toEqual([false, false]);
+    expect([da("linea", 8, 5), da("linea", 7, 6)]).toEqual([true, false]);
+    expect([da("esfera", 8, 8), da("esfera", 11, 5), da("esfera", 5, 5)]).toEqual([true, true, true]);
+    expect(da("esfera", 4, 5)).toBe(false);
   });
 });

@@ -174,7 +174,7 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
   it("el mismo monstruo pedido en partes se numera seguido: no quedan dos con el mismo nombre", async () => {
     const codigo = await crearSala({ perfilId: solo, nombre: "Nombres", modoMuerte: "suave" });
     salas.push(codigo);
-    await guardarPersonaje(solo, codigo, ficha("Solo"));
+    await guardarPersonaje(solo, codigo, ficha("Solo", 200));
     const campania = await campaniaDe(codigo);
     await herramienta(campania, "iniciar_combate", {
       enemigos: [{ monstruo: "goblin" }, { monstruo: "lobo" }, { monstruo: "goblin", cantidad: 2 }],
@@ -186,7 +186,7 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
   it("en la grilla: cada uno se mueve en su turno hasta su velocidad y el cuerpo a cuerpo llega a 5 pies", async () => {
     const codigo = await crearSala({ perfilId: solo, nombre: "Grilla", modoMuerte: "suave" });
     salas.push(codigo);
-    await guardarPersonaje(solo, codigo, ficha("Solo"));
+    await guardarPersonaje(solo, codigo, ficha("Solo", 200));
     const campania = await campaniaDe(codigo);
     const inicio = await herramienta(campania, "iniciar_combate", { enemigos: [{ monstruo: "goblin" }] });
     // Arrancan a 40 pies, uno de cada lado.
@@ -244,11 +244,10 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
       /turno de Solo/,
     );
 
-    // El goblin no llega (30 pies de 40): se acerca y no ataca.
+    // El goblin no llega (30 pies de 40): se acerca y le tira con el arco.
     const paso = await herramienta(campania, "pasar_turno", {});
-    expect(paso.datos.acciones_enemigos).toEqual([
-      { se_acerca: "Goblin", hacia: "Solo", llego_a: "F4", queda_a_pies: 10 },
-    ]);
+    expect(paso.datos.acciones_enemigos).toMatchObject([{ atacante: "Goblin", con: "Arco corto" }]);
+    expect((await verCombate(campania))!.participantes.find((p) => p.enemigo)!.pos).toEqual({ x: 5, y: 3 });
     await expect(moverMiFicha(solo, codigo, { x: 2, y: 3 })).resolves.toBe(campania);
 
     // De nuevo el turno de Solo, con todo su movimiento: el DM lo acerca y ahora el ataque llega.
@@ -432,7 +431,8 @@ describe.skipIf(!process.env.DATABASE_URL)("combate (base real)", () => {
     salas.push(codigo);
     await guardarPersonaje(solo, codigo, ficha("Solo", 3));
     const campania = await campaniaDe(codigo);
-    await herramienta(campania, "iniciar_combate", { enemigos: [{ monstruo: "goblin" }] });
+    // Un zombi: no llega ni dispara antes de la trampa.
+    await herramienta(campania, "iniciar_combate", { enemigos: [{ monstruo: "zombi" }] });
     await herramienta(campania, "poner_trampa", { peligro: "mortal", tipo: "Foso oculto" });
     await herramienta(campania, "disparar_trampa", { trampa: "Foso oculto", personajes: ["Solo"] });
     await tirarPedida(solo, codigo, () => 0.001);

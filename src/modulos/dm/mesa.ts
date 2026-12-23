@@ -52,8 +52,8 @@ export async function enviarMensaje(
 
 /**
  * Para que un ausente no trabe la pelea: si hace rato que no pasa nada, cualquiera del grupo le pide al DM que
- * pase el turno de quien lo tiene; si lo que falta es su iniciativa o su salvación de muerte, el servidor la tira
- * por él, y si es su reacción, la deja pasar. Devuelve la campaña, para correr el DM.
+ * pase el turno de quien lo tiene; si lo que falta es su iniciativa, su salvación de muerte o la que le saca una parálisis, el
+ * servidor la tira por él, y si es su reacción, la deja pasar. Devuelve la campaña, para correr el DM.
  */
 export async function saltearTurno(
   perfilId: string,
@@ -65,6 +65,8 @@ export async function saltearTurno(
     const [t] = await tx`select co.campania_id, tp.nombre, tp.perfil_id,
         exists (select 1 from participante where combate_id = co.id and iniciativa is null) as sin_orden,
         exists (select 1 from tirada where personaje_id = tp.id and estado = 'pendiente' and tipo = 'muerte') as muerte,
+        (select case when bool_or(datos ? 'traba') then count(*)::int else 0 end from tirada
+          where personaje_id = tp.id and estado in ('pendiente', 'espera')) as trabado,
         (select coalesce(jsonb_agg(jsonb_build_object('nombre', f.nombre, 'perfil', f.perfil_id)), '[]')
           from tirada i join personaje f on f.id = i.personaje_id
           where i.campania_id = co.campania_id and i.estado = 'pendiente' and (i.tipo = 'iniciativa'
@@ -91,9 +93,16 @@ export async function saltearTurno(
     // Cayó y no contesta si reacciona: deja pasar el golpe.
     if (faltan.length) return { campania, tipo: "reaccion" as const, faltan };
     if (t.muerte) return { campania, tipo: "muerte" as const, faltan: [{ nombre, perfil: t.perfil_id }] };
+    // Paralizado: su turno es la salvación para que se le pase. Se tiran todas las suyas, en orden.
+    if (t.trabado)
+      return {
+        campania,
+        tipo: undefined,
+        faltan: Array.from({ length: t.trabado }, () => ({ nombre, perfil: t.perfil_id })),
+      };
     await tx`insert into mensaje (campania_id, autor_tipo, contenido) values (${campania}, 'sistema',
       ${`${nombre} no contesta: el grupo pide saltear su turno. Esta ronda se queda en guardia.`})`;
-    return { campania, tipo: null, faltan: [] };
+    return { campania, tipo: undefined, faltan: [] };
   });
   for (const f of faltan)
     await tirarPedida(f.perfil, codigoSala, rng, false, [], tipo).catch((e) => {

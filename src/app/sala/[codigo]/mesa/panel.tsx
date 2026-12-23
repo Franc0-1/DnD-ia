@@ -676,7 +676,7 @@ function Luchador({
   de: Mesa["grupo"][number] | undefined;
 }) {
   const [pv, max] = (p.pv ?? "").split("/").map(Number);
-  const fuera = p.estado === "caído" || p.estado === "muerto";
+  const fuera = ["caído", "muerto", "huyó"].includes(p.estado);
   return (
     <li
       className={`flex min-h-11 max-w-full shrink-0 items-center gap-2 rounded-xl border-2 py-1 pr-3 pl-1.5 text-sm ${
@@ -826,7 +826,9 @@ function Mapa({ codigo, combate }: { codigo: string; combate: NonNullable<Mesa["
   const [moviendo, startTransition] = useTransition();
   const [zoom, setZoom] = useState(0);
   const marco = useRef<HTMLDivElement>(null);
-  const fichas = combate.participantes.filter((p) => p.pos && p.estado !== "muerto" && p.estado !== "caído");
+  const fichas = combate.participantes.filter(
+    (p) => p.pos && !["caído", "muerto", "huyó"].includes(p.estado),
+  );
   const mia = combate.miTurno ? fichas.find((p) => p.mio && p.actual) : undefined;
   const { tipo, filas, vista, luces } = combate.mapa;
   // Solo se marca adonde se llega por terreno conocido: lo sin explorar cuenta como pared.

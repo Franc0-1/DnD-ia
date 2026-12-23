@@ -29,7 +29,9 @@ import {
   enPie,
   gastarReaccion,
   gastarRecurso,
+  guardarCondiciones,
   guardarEfectosDe,
+  guardarExpiran,
   puedeReaccionar,
   quedan,
   type Combate,
@@ -239,6 +241,22 @@ async function recontar(c: Contexto, co: Combate, nombre: string, g: GolpeRecibi
     (cayo ? Math.min(0, cayo.antes.pv + cayo.antes.temp - cayo.danio) : v.pv) + devuelve,
   );
   const seLevanta = !!cayo && pv > 0;
+  // Lo que traía el golpe que al final no le pegó: el veneno, el agarre.
+  if (nuevo === 0) {
+    await c.tx`update tirada set estado = 'cancelada', updated_at = now() where personaje_id = ${pj.id}
+      and tipo = 'salvacion' and estado in ('pendiente', 'espera')
+      and datos->>'porGolpe' = ${`${g.turno}:${g.deId}:${g.total}`}`;
+    if (!g.antes.condiciones.includes("agarrado") && yo.condiciones.includes("agarrado")) {
+      co.expiran = co.expiran.filter((x) => !(x.tipo === "agarre" && x.quien === yo.id && x.de === g.deId));
+      await guardarExpiran(c, co);
+      if (!co.expiran.some((x) => x.tipo === "agarre" && x.quien === yo.id))
+        await guardarCondiciones(
+          c,
+          yo,
+          yo.condiciones.filter((x) => x !== "agarrado"),
+        );
+    }
+  }
   if (v.estado === "consciente" || seLevanta) {
     let vida = { ...v, pv, estado: "consciente" as const, exitos: 0, fallos: 0 };
     if (devuelveTemp > 0)

@@ -69,6 +69,8 @@ describe.skipIf(!process.env.DATABASE_URL)("armadura, ataques por turno, agua y 
     if (combate) {
       await usar("iniciar_combate", { enemigos: [{ monstruo: "goblin" }], ...combate }, fijo(0.99));
       await turnoDeAna();
+      // El goblin pudo dispararle de entrada.
+      await db()`update personaje set pv_actual = pv_max where campania_id = ${campania}`;
       await db()`update participante set pos_y = 1, movido = 0, pos_x = case when personaje_id is null then 2 else 1 end
         where combate_id = (select id from combate where campania_id = ${campania})`;
       await db()`update participante set pv_actual = 99, pv_max = 99 where personaje_id is null

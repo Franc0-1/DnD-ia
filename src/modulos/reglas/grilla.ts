@@ -226,6 +226,30 @@ export function lineaDeVision(m: Mapa, a: Casilla, b: Casilla): boolean {
   }
 }
 
+export type FormaDeArea = "cono" | "linea" | "esfera";
+
+/**
+ * Si `c` queda dentro del área. El cono y la línea salen de `origen` (que queda afuera) hacia `hacia`, con `pies` de
+ * largo; la esfera tiene su centro en `hacia` y `pies` de radio. No mira paredes.
+ */
+export function enArea(
+  forma: FormaDeArea,
+  pies: number,
+  origen: Casilla,
+  hacia: Casilla,
+  c: Casilla,
+): boolean {
+  if (forma === "esfera") return distanciaPies(hacia, c) <= pies;
+  const v = { x: hacia.x - origen.x, y: hacia.y - origen.y };
+  const u = { x: c.x - origen.x, y: c.y - origen.y };
+  const largo = Math.hypot(v.x, v.y);
+  const adelante = (u.x * v.x + u.y * v.y) / largo;
+  if (!largo || distanciaPies(origen, c) > pies || adelante <= 0) return false;
+  const alCostado = Math.abs(u.x * v.y - u.y * v.x) / largo;
+  // El cono es tan ancho como largo a cada distancia; la línea, de una casilla.
+  return alCostado <= (forma === "cono" ? adelante / 2 : 0.5) + 1e-9;
+}
+
 /** Lo que suma a la CA cada cobertura. La total no se puede atacar. */
 export const COBERTURA = { ninguna: 0, media: 2, tres_cuartos: 5 } as const;
 

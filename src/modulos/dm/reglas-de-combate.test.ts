@@ -159,6 +159,8 @@ describe.skipIf(!process.env.DATABASE_URL)("reglas de combate del Manual (base r
       ficha("Clara", "clérigo", 5, { conjuros: ["Inmovilizar persona"] }),
     );
     await pelea(campania, ["Goblin"], "Clara");
+    // El goblin pudo dispararle de entrada.
+    await db()`update personaje set pv_actual = 40 where campania_id = ${campania}`;
     const a = await usar(
       campania,
       "hacer_salvar",
@@ -427,7 +429,7 @@ describe.skipIf(!process.env.DATABASE_URL)("reglas de combate del Manual (base r
         },
         fijo(0),
       );
-      // En el catálogo no hay feéricos ni infernales a los que expulsar.
+      // Pelea contra un lobo y un esqueleto: no hay feéricos ni infernales a los que expulsar.
       if (id === "expulsar_a_los_infieles") expect(u.texto).toMatch(/no hay nadie de estos tipos/);
       else if (u.error) fallan.push(`${id}: ${u.texto}`);
       else if (r.usos || r.costo)

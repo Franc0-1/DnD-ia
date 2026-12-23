@@ -32,6 +32,8 @@ import {
   type Efectos,
   type Modo,
   type Puesto,
+  puedeActuar,
+  type Condicion,
 } from "@/modulos/reglas";
 import {
   activo,
@@ -122,9 +124,16 @@ export async function salvaEnemigo(
     modo: combinarModos(
       x.modo ?? "normal",
       arcano ? "desventaja" : "normal",
+      x.conjuroDe && o.datos?.resiste_magia ? "ventaja" : "normal",
       atributo === "des" && s.ventajaDes ? "ventaja" : "normal",
     ),
   });
+  // Un jefe legendario pasa igual unas pocas de las que falla.
+  const usadas = o.efectos.resistidas ?? 0;
+  if (!r.exito && usadas < (o.datos?.legendario?.resiste ?? 0)) {
+    await guardarEfectosDe(c, o, { ...o.efectos, resistidas: usadas + 1 });
+    return { pasa: true, texto: `${o.nombre} falla, pero lo resiste igual (resistencia legendaria)` };
+  }
   return {
     pasa: r.exito,
     texto: r.tirada
@@ -133,7 +142,7 @@ export async function salvaEnemigo(
   };
 }
 
-/** Le deja la condición a un enemigo y anota cuándo se le va. Devuelve si le entró (hay quien es inmune). */
+/** Le deja la condición a alguien de la pelea y anota cuándo se le va. Devuelve si le entró (hay quien es inmune). */
 export async function dejarCondicion(
   c: Contexto,
   co: Combate,
@@ -144,6 +153,7 @@ export async function dejarCondicion(
   if (o.datos?.inmune_condiciones?.includes(pone.condicion)) return false;
   if (!o.condiciones.includes(pone.condicion))
     await guardarCondiciones(c, o, [...o.condiciones, pone.condicion]);
+  if (o.personajeId) await sueltaTodo(c, o.personajeId, pone.condicion);
   co.expiran = [
     ...co.expiran.filter(
       (x) => !(x.tipo === "salvacion" && x.quien === o.id && x.condicion === pone.condicion),
@@ -152,6 +162,77 @@ export async function dejarCondicion(
   ];
   await guardarExpiran(c, co);
   return true;
+}
+
+/** El personaje que no puede actuar pierde la concentración, y el derribado se cae de su montura. */
+export async function sueltaTodo(c: Contexto, personajeId: string, condicion: string) {
+  if (!puedeActuar([condicion as Condicion]))
+    await c.tx`update personaje set concentracion = null where id = ${personajeId}`;
+  if (condicion === "derribado")
+    await c.tx`update personaje set efectos = jsonb_set(efectos, '{montura,montado}', 'false')
+      where id = ${personajeId} and efectos->'montura' is not null`;
+}
+
+/** Le saca una condición que duraba hasta que salvara (y la deja de contar). */
+export async function sacarCondicion(c: Contexto, co: Combate, o: Participante, condicion: string) {
+  co.expiran = co.expiran.filter(
+    (x) => !(x.tipo === "salvacion" && x.quien === o.id && x.condicion === condicion),
+  );
+  await guardarExpiran(c, co);
+  await guardarCondiciones(
+    c,
+    o,
+    o.condiciones.filter((k) => k !== condicion),
+  );
+}
+
+/** Lastimaron a un enemigo que se concentra en algo: si cae o falla su salvación, se corta. */
+export async function revisarConcentracionDe(c: Contexto, co: Combate, o: Participante, danio: number) {
+  const suyas = co.expiran.filter((x): x is DeSalvacion => x.tipo === "salvacion" && x.concentra === o.id);
+  if (!suyas.length || danio <= 0) return;
+  if (enPie(o) && (await salvaEnemigo(c, o, "con", Math.max(10, Math.floor(danio / 2)))).pasa) return;
+  await sacar(c, co, suyas);
+}
+
+/**
+ * Lo que le dejó un enemigo a un personaje: baja un turno y, si se le puede pasar, le pide que salve de nuevo.
+ * `traba`: por eso pierde su turno, así que la pelea espera la tirada. Devuelve si le pidió alguna.
+ */
+export async function salvaDeNuevo(c: Contexto, co: Combate, o: Participante, traba = false) {
+  const suyas = co.expiran.filter((x): x is DeSalvacion => x.tipo === "salvacion" && x.quien === o.id);
+  if (!suyas.length) return false;
+  const pj = await personaje(c, o.nombre);
+  // Las que ya no tiene (se la sacó el DM o un conjuro) no cuentan más.
+  const fuera = suyas.filter((x) => --x.turnos <= 0 || !o.condiciones.includes(x.condicion));
+  await sacar(c, co, fuera);
+  await guardarExpiran(c, co);
+  const pendientes = await c.tx`select datos->>'quita' as quita from tirada where personaje_id = ${pj.id}
+    and tipo = 'salvacion' and estado in ('pendiente', 'espera') and datos ? 'quita'`;
+  let pidio = false;
+  for (const x of suyas) {
+    if (fuera.includes(x) || !x.repite) continue;
+    if (traba && puedeActuar([x.condicion as Condicion])) continue;
+    pidio = true;
+    if (pendientes.some((p) => p.quita === x.condicion)) continue;
+    const { nombre, bono } = await bonoDe(c, pj, { tipo: "salvacion", atributo: x.atributo });
+    await pedirTirada({ ...c, privado: null }, pj.id, {
+      tipo: "salvacion",
+      nombre,
+      bono,
+      cd: x.cd,
+      modo: modoPorRasgos(pj, x.atributo, "normal", true),
+      contra: `seguir ${x.condicion}`,
+      danio: "0",
+      tipoDanio: "fuerza",
+      atributo: x.atributo,
+      siPasa: "nada",
+      enemigo: true,
+      quita: x.condicion,
+      ...(x.empeora && { empeora: x.empeora }),
+      ...(traba && { traba: true }),
+    });
+  }
+  return pidio;
 }
 
 type DeSalvacion = Extract<Expira, { tipo: "salvacion" }>;
@@ -309,6 +390,12 @@ export async function pedirSalvacion(
     solo?: boolean;
     trampa?: boolean;
     modo?: Modo;
+    /** Lo de un ataque o un poder de un enemigo (ver `Pedido`). */
+    enemigo?: boolean;
+    dura?: { turnos: number; repite?: boolean };
+    empeora?: string;
+    concentra?: string;
+    porGolpe?: string;
   },
 ) {
   const porque = fallaSola(p, s.atributo);
@@ -319,8 +406,15 @@ export async function pedirSalvacion(
     const total = Math.max(0, tirar(s.danio, c.rng).total);
     const resiste = (s.conjuro && resisteConjuros(co, p)) || explorador ? [s.tipo as never] : [];
     const r = await daniarPersonaje(c, p, total, s.tipo, false, resiste);
-    if (yo) Object.assign(yo, { pv: r.vida.pv, estado: r.vida.estado, efectos: r.efectos });
-    if (s.condicion)
+    if (yo)
+      Object.assign(yo, {
+        pv: r.vida.pv,
+        estado: r.vida.estado,
+        efectos: r.efectos,
+        condiciones: r.condiciones,
+      });
+    if (s.condicion && s.dura && co && yo) await dejarCondicion(c, co, yo, poneDe(s as never), null);
+    else if (s.condicion)
       await c.tx`update personaje set condiciones = array_append(array_remove(condiciones, ${s.condicion}), ${s.condicion})
         where id = ${p.id as string}`;
     const texto = `${p.nombre} no puede evitar ${s.contra} (${porque}): falla la salvación${total ? ` · ${r.danio} de daño ${s.tipo}, ${r.vida.estado === "consciente" ? `le quedan ${r.vida.pv} de ${r.vida.pvMax} PV` : `queda ${r.vida.estado}`}` : ""}${s.condicion ? ` · queda ${s.condicion}` : ""}`;
@@ -357,10 +451,33 @@ export async function pedirSalvacion(
     ...(s.condicion && { condicion: s.condicion }),
     ...(s.conjuro && { conjuro: true }),
     ...(explorador && { resiste: true }),
+    ...(s.enemigo && { enemigo: true }),
+    ...(s.dura && { dura: s.dura }),
+    ...(s.empeora && { empeora: s.empeora }),
+    ...(s.concentra && { concentra: s.concentra }),
+    ...(s.porGolpe && { porGolpe: s.porGolpe }),
     ...(extras.length && { extras }),
   });
   return { tira: p.nombre as string, texto: null };
 }
+
+/** Lo que queda anotado de una salvación que falló un personaje contra un enemigo. */
+export const poneDe = (s: {
+  condicion: string;
+  atributo: Atributo;
+  cd: number;
+  dura: { turnos: number; repite?: boolean };
+  empeora?: string;
+  concentra?: string;
+}): Pone => ({
+  condicion: s.condicion as Condicion,
+  atributo: s.atributo,
+  cd: s.cd,
+  conjuro: null,
+  ...s.dura,
+  ...(s.empeora && { empeora: s.empeora }),
+  ...(s.concentra && { concentra: s.concentra }),
+});
 
 const DURA = {
   repite: { turnos: 10, repite: true },

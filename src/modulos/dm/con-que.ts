@@ -38,6 +38,8 @@ export interface ConQue {
   /** Es un conjuro (o el aliento de un dracónido): puede pegar sin tirar el ataque. */
   sinTirar?: boolean;
   conjuro?: boolean;
+  /** Un arma mágica: le hace daño entero a quien resiste las comunes. */
+  magica?: boolean;
 }
 
 type Entrada = { con?: string; bono?: number; dados?: string; tipo?: string };
@@ -95,6 +97,7 @@ export async function conQueAtaca(
     raza: pj.raza as string,
     rasgos: (pj.rasgos as string[] | null) ?? [],
   };
+  const magicas = new Set(inv.filter((x) => x.arma).map((x) => normalizar(x.nombre)));
   const cosas = [...(pj.equipo as string[]), ...inv.map((x) => x.nombre)];
 
   const lineas = [
@@ -130,6 +133,7 @@ export async function conQueAtaca(
       danio: dosManos ? a.danio.replace(/^\d+d\d+/, v) : a.danio,
       tipo: a.tipo,
       ...(a.arma && { alcance: alcanceDe(a.arma, lejos) }),
+      ...(magicas.has(normalizar(a.nombre)) && { magica: true }),
     };
   };
   const desarmado = (): ConQue => {

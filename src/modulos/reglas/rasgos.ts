@@ -372,6 +372,17 @@ export interface Efectos {
   golpe_arcano?: string;
   /** (Enemigos) Ya jugó su turno: la pelea esperaba la reacción de alguien. */
   jugo?: boolean;
+  /** (Enemigos) Cuántas veces usó cada poder (un aliento, un conjuro) desde que lo tiene. */
+  poderes?: Record<string, number>;
+  /** (Enemigos) Lo quemaron: en su próximo turno no se regenera. */
+  sin_regenerar?: boolean;
+  /** (Enemigos) Malherido y cobarde: se está yendo; y ya se fue. */
+  huye?: boolean;
+  huyo?: boolean;
+  /** (Enemigos) Las acciones legendarias que usó en la ronda, y tras el turno de quién fue la última. */
+  legendarias?: { n: number; turno: string };
+  /** (Enemigos) Las salvaciones falladas que pasó igual, por legendario. */
+  resistidas?: number;
   /** El semiorco ya usó su Resistencia implacable: vuelve con el descanso largo. */
   implacable?: boolean;
   /** Las caras del dado de inspiración bárdica que le dieron. */

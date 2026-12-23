@@ -84,7 +84,7 @@ export function sugerirAcciones(
   }
 
   if (combate.turnoDe !== p.nombre) return [];
-  const enPie = combate.participantes.filter((c) => c.enemigo && c.estado !== "caído");
+  const enPie = combate.participantes.filter((c) => c.enemigo && c.estado !== "caído" && c.estado !== "huyó");
   // Primero el más golpeado: es el que se puede tumbar este turno.
   const objetivo = enPie.find((c) => c.estado === "muy herido") ?? enPie[0];
   const caido = combate.participantes.find((c) => !c.enemigo && c.estado === "inconsciente");

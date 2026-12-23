@@ -165,6 +165,8 @@ export type Pedido =
       espera?: boolean;
       /** Lo que puede sumar para pegar (Ataque de precisión, Impacto guiado…): elige él. */
       extras?: Extra[];
+      /** El arma es mágica (o la potencia un rasgo). */
+      magica?: boolean;
       /** Gasta una munición al tirar. */
       municion?: boolean;
       /** Centinela: si pega, el que se iba se queda en esta casilla. */
@@ -178,6 +180,8 @@ export type Pedido =
       danio: string;
       tipoDanio: string;
       critico: boolean;
+      /** Un arma que no es mágica: hay quien la resiste. */
+      comun?: boolean;
       /** Lo que puede sumar el jugador al tirar (ataque furtivo, castigo divino…): elige él. */
       extras?: Extra[];
       /** Dados que se suman sin duplicar por el crítico (el crítico brutal). */
@@ -205,6 +209,8 @@ export type Pedido =
         turnos: number;
         repite?: boolean;
         alDanio?: boolean;
+        empeora?: string;
+        concentra?: string;
       };
       extras?: Extra[];
     }
@@ -226,6 +232,19 @@ export type Pedido =
       siPasa?: "mitad" | "nada";
       /** Queda así si la falla. */
       condicion?: string;
+      /** Hasta cuándo le dura (en turnos suyos) y si vuelve a salvar al final de cada uno. */
+      dura?: { turnos: number; repite?: boolean };
+      /** Si vuelve a fallar, queda así para siempre. */
+      empeora?: string;
+      /** El enemigo que se concentra en eso. */
+      concentra?: string;
+      /** Se la hizo un enemigo en su turno: la pelea no la espera. */
+      enemigo?: boolean;
+      /** El golpe del que viene: si una reacción lo evita, no hay nada que salvar. */
+      porGolpe?: string;
+      /** Salva de nuevo para sacarse esta condición. `traba`: por ella pierde este turno, y la pelea lo espera. */
+      quita?: string;
+      traba?: boolean;
       /** Es un conjuro: a algunos les hace la mitad. */
       conjuro?: boolean;
       /** Recibe la mitad de ese daño (Explorador de mazmorras). */
@@ -451,6 +470,11 @@ function enCriollo(p: Pedido): { boton: string; explica: string } {
       boton: `Atacar a ${p.objetivo}${p.con ? ` con ${p.con}` : ""}`,
       explica: `Primero se ve si le pegás. ${dado} Si llegás a su armadura, le diste y después tirás el daño.`,
     };
+  if (p.tipo === "salvacion" && p.quita)
+    return {
+      boton: "Tirar para sacártelo",
+      explica: `Estás ${p.quita}. ${dado} Si te sale, se te pasa${p.empeora ? `; si no, quedás ${p.empeora}` : ""}.`,
+    };
   if (p.tipo === "salvacion")
     return {
       boton: `Tirar ${p.nombre}`,
@@ -557,20 +581,24 @@ export async function daniarPersonaje(
   critico = false,
   /** Otras resistencias del momento (el fuego bajo el agua). */
   resiste: TipoDanio[] = [],
+  /** El mismo golpe trae más daño, de otro tipo. */
+  mas: { danio: number; tipo: string } | null = null,
 ) {
   const ef = { ...efectosDe(p) };
   // Petrificado resiste todo; la furia, el daño físico; y lo de su raza. Aunque se junten, es una sola mitad.
-  let recibe = esTipoDanio(tipo)
-    ? ajustarDanio(danio, tipo, {
-        condiciones: condicionesDePj(p),
-        resistencias: [
-          ...resiste,
-          ...(ef.furia ? RESISTE_EN_FURIA : []),
-          ...resistenciasDeSubclase(p as never, !!ef.furia),
-          ...resistenciasDeRaza({ raza: (p.raza as string) ?? "", rasgos: p.rasgos as string[] | null }),
-        ],
-      })
-    : danio;
+  const ajustado = (n: number, t: string) =>
+    esTipoDanio(t)
+      ? ajustarDanio(n, t, {
+          condiciones: condicionesDePj(p),
+          resistencias: [
+            ...resiste,
+            ...(ef.furia ? RESISTE_EN_FURIA : []),
+            ...resistenciasDeSubclase(p as never, !!ef.furia),
+            ...resistenciasDeRaza({ raza: (p.raza as string) ?? "", rasgos: p.rasgos as string[] | null }),
+          ],
+        })
+      : n;
+  let recibe = ajustado(danio, tipo) + (mas ? ajustado(mas.danio, mas.tipo) : 0);
   // Guardián arcano (Abjuración): la barrera recibe el daño primero.
   if (ef.guardian && ef.guardian.pv > 0 && recibe > 0) {
     const frena = Math.min(ef.guardian.pv, recibe);

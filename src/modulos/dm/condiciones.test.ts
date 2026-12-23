@@ -266,8 +266,8 @@ describe.skipIf(!process.env.DATABASE_URL)("condiciones, agotamiento y defensas 
     });
     const [pocion] = await db()`select i.objeto_id as id from inventario i
       join personaje p on p.id = i.personaje_id where p.campania_id = ${campania}`;
-    await db()`update personaje set pv_actual = 5 where campania_id = ${campania}`;
     await pelea(campania, "Goblin");
+    await db()`update personaje set pv_actual = 5 where campania_id = ${campania}`;
     await usar(campania, "accion_de_combate", { personaje: "Ana", accion: "esquivar" });
     await expect(tomarPocion(yo, codigo, pocion!.id)).rejects.toThrow(/ya usó su acción/);
     expect((await ana(campania)).pv_actual).toBe(5);
@@ -354,10 +354,11 @@ describe.skipIf(!process.env.DATABASE_URL)("condiciones, agotamiento y defensas 
     const r = await usar(campania, "armar_encuentro", { dificultad: "media", de: ["muerto viviente"] });
     expect(r.error).toBe(false);
     expect(r.datos.dificultad).toBe("media");
-    for (const x of r.datos.enemigos) expect(["Esqueleto", "Zombi", "Necrófago"]).toContain(x.monstruo);
+    const muertos = await db()`select nombre from monstruo where tipo = 'muerto viviente'`;
+    for (const x of r.datos.enemigos) expect(muertos.map((m) => m.nombre)).toContain(x.monstruo);
     const inicio = await usar(campania, "iniciar_combate", { enemigos: r.datos.enemigos });
     expect(inicio.datos.dificultad).toBe("media");
-    expect((await usar(campania, "armar_encuentro", { de: ["dragón"] })).texto).toMatch(
+    expect((await usar(campania, "armar_encuentro", { de: ["aberración"] })).texto).toMatch(
       /Tipos: .*muerto viviente/,
     );
   });

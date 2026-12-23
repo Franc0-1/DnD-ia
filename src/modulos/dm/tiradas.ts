@@ -14,6 +14,7 @@ import {
   espaciosDe,
   gastarDadoDeGolpe,
   modificador,
+  puedeActuar,
   rngDelSistema,
   tirar,
   tirarD20,
@@ -32,18 +33,30 @@ import {
   guardarDados,
 } from "@/modulos/reglas";
 import { resolverConcurso } from "./acciones";
-import { cosechaSombria, resistenciaAConjuros, tirarArea } from "./area";
+import {
+  cosechaSombria,
+  dejarCondicion,
+  poneDe,
+  resistenciaAConjuros,
+  sacarCondicion,
+  sueltaTodo,
+  tirarArea,
+} from "./area";
 import { resolverReaccion } from "./reacciones";
 import {
   combateActivo,
+  condicionesDe,
+  enPie,
   gastarReaccion,
   gastarRecurso,
+  guardarCondiciones,
   puedeReaccionar,
   quedan,
   revisarFinDelCombate,
   tirarAtaque,
   tirarDanioPedido,
   tirarSuIniciativa,
+  turnoActual,
   type ParteDanio,
 } from "./combate";
 import {
@@ -408,13 +421,40 @@ export async function tirarPedida(
               ? await resistenciaAConjuros(c, pj, p.tipoDanio)
               : [],
         );
-        if (!exito && p.condicion)
-          await tx`update personaje set condiciones = array_append(array_remove(condiciones, ${p.condicion}), ${p.condicion})
-            where id = ${pj.id}`;
+        const co = p.enemigo ? await combateActivo(c) : null;
+        const yo = co && [...co.participantes.values()].find((x) => x.personajeId === pj.id);
+        let queda = "";
+        if (p.quita) {
+          const sigue = exito ? null : (p.empeora ?? p.quita);
+          if (sigue !== p.quita && co && yo) await sacarCondicion(c, co, yo, p.quita);
+          else if (sigue !== p.quita)
+            await tx`update personaje set condiciones = array_remove(condiciones, ${p.quita}) where id = ${pj.id}`;
+          if (sigue && sigue !== p.quita && yo) await guardarCondiciones(c, yo, [...yo.condiciones, sigue]);
+          queda = ` · ${!sigue ? `ya no está ${p.quita}` : sigue === p.quita ? `sigue ${sigue}` : `queda ${sigue}`}${p.traba ? "; su turno se terminó" : ""}`;
+        } else if (!exito && p.condicion) {
+          queda = ` · queda ${p.condicion}`;
+          // La pelea terminó antes de que tirara: lo que dura unos turnos ya no importa.
+          if (p.dura && !yo) queda = "";
+          else if (p.dura) await dejarCondicion(c, co!, yo!, poneDe(p as never), null);
+          else {
+            await tx`update personaje set condiciones = array_append(array_remove(condiciones, ${p.condicion}), ${p.condicion})
+              where id = ${pj.id}`;
+            await sueltaTodo(c, pj.id, p.condicion);
+          }
+        }
         const { vida: v, danio } = r;
-        const queda = v.estado === "consciente" ? `le quedan ${v.pv} de ${v.pvMax} PV` : `queda ${v.estado}`;
+        const pvs = v.estado === "consciente" ? `le quedan ${v.pv} de ${v.pvMax} PV` : `queda ${v.estado}`;
         const fin = await revisarFinDelCombate(c);
-        detalle = `${p.nombre} contra ${p.contra}: ${d.total} contra ${p.cd} (${dado(d.d20)}, ${signo(p.bono)}) · ${exito ? "la pasa" : "fallo"}${tirado ? `${nada ? ": nada de daño" : recibe < tirado ? ": la mitad del daño" : ""}${como ? ` (${como})` : ""} · ${danio} de daño ${p.tipoDanio}, ${queda}` : ""}${!exito && p.condicion ? ` · queda ${p.condicion}` : ""}${r.volvio ? ` · pierde la forma de ${r.volvio}` : ""}${fin ? " · cayeron todos los personajes" : ""}`;
+        // Lo que le hizo un enemigo se tira sin frenar la pelea: el DM solo tiene que seguir si lo deja sin su turno.
+        if (p.enemigo && !fin) {
+          const sigue = await combateActivo(c);
+          const suyo = sigue && turnoActual(sigue);
+          avisarDm =
+            !!p.traba ||
+            (!!suyo && suyo.personajeId === pj.id && !(enPie(suyo) && puedeActuar(condicionesDe(suyo))));
+          alPaso = !avisarDm;
+        }
+        detalle = `${p.nombre} contra ${p.contra}: ${d.total} contra ${p.cd} (${dado(d.d20)}, ${signo(p.bono)}) · ${exito ? "la pasa" : "fallo"}${tirado ? `${nada ? ": nada de daño" : recibe < tirado ? ": la mitad del daño" : ""}${como ? ` (${como})` : ""} · ${danio} de daño ${p.tipoDanio}, ${pvs}` : ""}${queda}${r.volvio ? ` · pierde la forma de ${r.volvio}` : ""}${fin ? " · cayeron todos los personajes" : ""}`;
       } else if (p.tipo === "reaccion") {
         const r = await resolverReaccion(c, pj, p, extras[0]);
         dados = r.dados;
